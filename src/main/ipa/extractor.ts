@@ -121,20 +121,45 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 	const binaries: BinaryInfo[] = [];
 	const seenRealPaths = new Set<string>();
 
-	// Determine main executable name from the .app folder name
+	// Info.plist names the executable iOS launches; re-signed bundles rename it,
+	// so the folder name is only a fallback.
 	const appName = path.basename(appBundlePath, ".app");
-	const mainBinaryPath = path.join(appBundlePath, appName);
+	const execName = readCFBundleExecutable(path.join(appBundlePath, "Info.plist")) ?? appName;
+	const mainBinaryPath =
+		[execName, appName]
+			.map((name) => safeJoin(appBundlePath, name))
+			.find((candidate) => candidate !== null && isMachOFile(candidate)) ?? null;
 
-	if (fs.existsSync(mainBinaryPath)) {
+	if (mainBinaryPath) {
 		addBinary(
 			{
-				name: appName,
+				name: path.basename(mainBinaryPath),
 				path: mainBinaryPath,
 				type: "main"
 			},
 			binaries,
 			seenRealPaths
 		);
+	}
+
+	// Remaining Mach-O files at the bundle root — helper executables and dylibs
+	// the Info.plist does not name (obfuscated bundles hide their payload there).
+	try {
+		for (const name of fs.readdirSync(appBundlePath).sort()) {
+			const fullPath = path.join(appBundlePath, name);
+			if (fullPath === mainBinaryPath || !isMachOFile(fullPath)) continue;
+			addBinary(
+				{
+					name,
+					path: fullPath,
+					type: "framework"
+				},
+				binaries,
+				seenRealPaths
+			);
+		}
+	} catch {
+		// Ignore errors reading the bundle root
 	}
 
 	// Discover frameworks and dylibs in Frameworks/
