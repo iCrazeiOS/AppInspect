@@ -47,6 +47,15 @@ export async function extractIPA(
 	}
 }
 
+/** Windows `tar.exe` receives argv through the ANSI code page, mangling non-ASCII paths. */
+function hasNonAscii(p: string): boolean {
+	return [...p].some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f);
+}
+
+function psLiteral(value: string): string {
+	return value.replace(/'/g, "''");
+}
+
 function extractWithSystem(
 	ipaPath: string,
 	destDir: string
@@ -55,12 +64,34 @@ function extractWithSystem(
 		const args: string[] = [];
 		let cmd: string;
 
-		if (process.platform === "win32") {
+		// windows with non ascii paths
+		if (process.platform === "win32" && (hasNonAscii(ipaPath) || hasNonAscii(destDir))) {
+			// bsdtar's ANSI argv conversion cannot open Unicode paths. Fall back
+			// to .NET's ZIP extractor, which handles them natively.
+			cmd = path.join(
+				process.env.SYSTEMROOT ?? "C:\\Windows",
+				"System32",
+				"WindowsPowerShell",
+				"v1.0",
+				"powershell.exe"
+			);
+			args.push(
+				"-NoProfile",
+				"-NonInteractive",
+				"-Command",
+				`Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
+					`[System.IO.Compression.ZipFile]::ExtractToDirectory('${psLiteral(ipaPath)}', '${psLiteral(destDir)}')`
+			);
+		}
+		// windows with ascii paths
+		else if (process.platform === "win32") {
 			// bsdtar ships in System32 (Windows 10 1803+) and reads ZIP archives
 			// directly — no PowerShell startup or .NET decompression on the path.
 			cmd = path.join(process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe");
 			args.push("xf", ipaPath, "-C", destDir);
-		} else {
+		}
+		// normal operating systems
+		else {
 			cmd = "unzip";
 			args.push("-o", "-q", ipaPath, "-d", destDir);
 		}
