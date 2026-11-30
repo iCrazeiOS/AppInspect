@@ -11,7 +11,6 @@
  *   data.tar.*      — installed file tree
  */
 
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,6 +18,7 @@ import type { DEBControlInfo } from "../../shared/types";
 import { type ArMember, parseArArchive } from "../parser/ar";
 import { isMachOFile } from "../parser/macho";
 import { removeEscapingSymlinks, safeJoin } from "../util/safe-path";
+import { runSystemTool } from "../util/system-exec";
 
 export interface DEBBinaryInfo {
 	name: string;
@@ -95,7 +95,7 @@ function parseControlFile(text: string): DEBControlInfo {
 
 // ── Tar extraction helpers ─────────────────────────────────────────
 
-function extractTar(tarPath: string, destDir: string): Promise<void> {
+async function extractTar(tarPath: string, destDir: string): Promise<void> {
 	fs.mkdirSync(destDir, { recursive: true });
 
 	// On Windows, use bsdtar from System32 (supports gz/xz/lzma/bz2/zst via libarchive).
@@ -105,12 +105,7 @@ function extractTar(tarPath: string, destDir: string): Promise<void> {
 			? path.join(process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe")
 			: "tar";
 
-	return new Promise((resolve, reject) => {
-		execFile(tarBin, ["xf", tarPath, "-C", destDir], { timeout: 60000 }, (err) => {
-			if (err) reject(err);
-			else resolve();
-		});
-	});
+	await runSystemTool(tarBin, ["xf", tarPath, "-C", destDir], { timeoutMs: 60000 });
 }
 
 // ── Binary discovery ───────────────────────────────────────────────
