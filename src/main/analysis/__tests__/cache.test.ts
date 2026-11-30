@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache, getCacheInfo } from "../cache";
+import { clearCache, extractToCache, getCacheInfo, pruneCache } from "../cache";
 
 const tempDirs: string[] = [];
 
@@ -116,5 +116,47 @@ describe("clearCache", () => {
 		expect(result.removedEntries).toBe(1);
 		expect(result.removedBytes).toBe(100);
 		expect(fs.readdirSync(base)).toEqual(["aaa"]);
+	});
+});
+
+describe("extractToCache", () => {
+	it("removes the temp directory when extraction fails", async () => {
+		const base = makeTempDir();
+		const cacheDir = path.join(base, "cache");
+		const result = await extractToCache(cacheDir, async () => ({ success: false as const }));
+		expect(result.cached).toBe(false);
+		// A leftover `cache-tmp-<pid>` directory would show up as a cache entry.
+		expect(fs.readdirSync(base)).toEqual([]);
+	});
+
+	it("moves the temp directory into place on success", async () => {
+		const base = makeTempDir();
+		const cacheDir = path.join(base, "cache");
+		const result = await extractToCache(cacheDir, async (dest) => {
+			fs.mkdirSync(dest, { recursive: true });
+			fs.writeFileSync(path.join(dest, "file"), "x");
+			return { success: true as const };
+		});
+		expect(result.cached).toBe(false);
+		expect(fs.readdirSync(base)).toEqual(["cache"]);
+		expect(fs.readdirSync(cacheDir)).toEqual(["file"]);
+	});
+});
+
+describe("pruneCache", () => {
+	it("removes stale temp directories and old entries, keeps fresh ones", () => {
+		const base = makeTempDir();
+		makeEntry(base, "aaa-tmp-1", [10]);
+		makeEntry(base, "bbb-tmp-2", [10]);
+		const old = makeEntry(base, "ccc", [10]);
+
+		const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+		const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+		fs.utimesSync(path.join(base, "aaa-tmp-1"), hourAgo, hourAgo);
+		fs.utimesSync(old, eightDaysAgo, eightDaysAgo);
+
+		pruneCache(7, base);
+
+		expect(fs.readdirSync(base)).toEqual(["bbb-tmp-2"]);
 	});
 });
