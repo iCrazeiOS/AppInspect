@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isMachOFile } from "../parser/macho";
 import { parsePlistBuffer } from "../parser/plist";
 import { removeEscapingSymlinks, safeJoin } from "../util/safe-path";
+import { runSystemTool } from "../util/system-exec";
 
 export interface BinaryInfo {
 	name: string;
@@ -56,55 +56,52 @@ function psLiteral(value: string): string {
 	return value.replace(/'/g, "''");
 }
 
-function extractWithSystem(
+async function extractWithSystem(
 	ipaPath: string,
 	destDir: string
 ): Promise<ExtractionResult | ExtractionError> {
-	return new Promise((resolve) => {
-		const args: string[] = [];
-		let cmd: string;
+	const args: string[] = [];
+	let cmd: string;
 
-		// windows with non ascii paths
-		if (process.platform === "win32" && (hasNonAscii(ipaPath) || hasNonAscii(destDir))) {
-			// bsdtar's ANSI argv conversion cannot open Unicode paths. Fall back
-			// to .NET's ZIP extractor, which handles them natively.
-			cmd = path.join(
-				process.env.SYSTEMROOT ?? "C:\\Windows",
-				"System32",
-				"WindowsPowerShell",
-				"v1.0",
-				"powershell.exe"
-			);
-			args.push(
-				"-NoProfile",
-				"-NonInteractive",
-				"-Command",
-				`Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-					`[System.IO.Compression.ZipFile]::ExtractToDirectory('${psLiteral(ipaPath)}', '${psLiteral(destDir)}')`
-			);
-		}
-		// windows with ascii paths
-		else if (process.platform === "win32") {
-			// bsdtar ships in System32 (Windows 10 1803+) and reads ZIP archives
-			// directly — no PowerShell startup or .NET decompression on the path.
-			cmd = path.join(process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe");
-			args.push("xf", ipaPath, "-C", destDir);
-		}
-		// normal operating systems
-		else {
-			cmd = "unzip";
-			args.push("-o", "-q", ipaPath, "-d", destDir);
-		}
+	// windows with non ascii paths
+	if (process.platform === "win32" && (hasNonAscii(ipaPath) || hasNonAscii(destDir))) {
+		// bsdtar's ANSI argv conversion cannot open Unicode paths. Fall back
+		// to .NET's ZIP extractor, which handles them natively.
+		cmd = path.join(
+			process.env.SYSTEMROOT ?? "C:\\Windows",
+			"System32",
+			"WindowsPowerShell",
+			"v1.0",
+			"powershell.exe"
+		);
+		args.push(
+			"-NoProfile",
+			"-NonInteractive",
+			"-Command",
+			`Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
+				`[System.IO.Compression.ZipFile]::ExtractToDirectory('${psLiteral(ipaPath)}', '${psLiteral(destDir)}')`
+		);
+	}
+	// windows with ascii paths
+	else if (process.platform === "win32") {
+		// bsdtar ships in System32 (Windows 10 1803+) and reads ZIP archives
+		// directly — no PowerShell startup or .NET decompression on the path.
+		cmd = path.join(process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe");
+		args.push("xf", ipaPath, "-C", destDir);
+	}
+	// normal operating systems
+	else {
+		cmd = "unzip";
+		args.push("-o", "-q", ipaPath, "-d", destDir);
+	}
 
-		execFile(cmd, args, { timeout: 120000 }, (err) => {
-			if (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				resolve({ success: false, error: `Failed to extract IPA: ${message}` });
-			} else {
-				resolve({ success: true, extractedDir: destDir });
-			}
-		});
-	});
+	try {
+		await runSystemTool(cmd, args, { timeoutMs: 120000 });
+		return { success: true, extractedDir: destDir };
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		return { success: false, error: `Failed to extract IPA: ${message}` };
+	}
 }
 
 /**

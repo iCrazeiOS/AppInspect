@@ -2,6 +2,7 @@ import path from "node:path";
 import { app, BrowserWindow, Menu } from "electron";
 import { pruneCache } from "./analysis/orchestrator";
 import { registerIPCHandlers } from "./ipc/handlers";
+import { killActiveSystemTools } from "./util/system-exec";
 
 const APP_ROOT = path.join(app.getAppPath());
 
@@ -171,3 +172,7 @@ app.on("window-all-closed", () => {
 		app.quit();
 	}
 });
+
+// Extraction tools must not survive the app — an orphaned `unzip` can keep
+// running (and burning CPU) long after the window is gone.
+app.on("before-quit", killActiveSystemTools);
