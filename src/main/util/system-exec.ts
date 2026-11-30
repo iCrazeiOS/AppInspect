@@ -80,7 +80,9 @@ export function runSystemTool(
 			timeout: options.timeoutMs,
 			killSignal: "SIGKILL",
 			detached: process.platform !== "win32",
-			windowsHide: true
+			windowsHide: true,
+			// No stdin: tools like `unzip` must not block on a password prompt.
+			stdio: ["ignore", "pipe", "pipe"]
 		});
 		if (child.pid !== undefined) activePids.add(child.pid);
 

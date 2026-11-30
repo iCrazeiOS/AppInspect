@@ -68,40 +68,51 @@ export async function extractToCache<T extends { success: boolean }>(
 		try {
 			fs.renameSync(tempDir, cacheDir);
 		} catch {
-			fs.rmSync(tempDir, { recursive: true, force: true });
+			/* another instance won the race */
 		}
 
 		return { cached: false, result };
-	} catch (err) {
+	} finally {
+		// Remove the temp dir on every path — a failed or interrupted extraction
+		// would otherwise leave an empty directory that the settings panel counts
+		// as a cache entry. After a successful rename this is a no-op.
 		try {
 			fs.rmSync(tempDir, { recursive: true, force: true });
 		} catch {
 			/* best-effort */
 		}
-		throw err;
 	}
 }
 
 /**
+ * Interrupted-extraction directories younger than this may still be written to.
+ */
+const TEMP_GRACE_MS = 10 * 60 * 1000;
+
+/**
  * Remove cache entries older than `maxAgeDays` days.
+ * Interrupted `-tmp-` directories are removed once they are no longer young
+ * enough to belong to a running extraction, regardless of `maxAgeDays`.
  * Runs best-effort — errors on individual entries are silently ignored.
  */
-export function pruneCache(maxAgeDays = 7): void {
+export function pruneCache(maxAgeDays = 7, baseDir = CACHE_BASE): void {
 	const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
 	const now = Date.now();
 
 	let entries: string[];
 	try {
-		entries = fs.readdirSync(CACHE_BASE);
+		entries = fs.readdirSync(baseDir);
 	} catch {
 		return; // cache dir doesn't exist yet
 	}
 
 	for (const entry of entries) {
 		try {
-			const entryPath = path.join(CACHE_BASE, entry);
+			const entryPath = path.join(baseDir, entry);
 			const stat = fs.statSync(entryPath);
-			if (stat.isDirectory() && now - stat.mtimeMs > maxAgeMs) {
+			if (!stat.isDirectory()) continue;
+			const staleTemp = entry.includes("-tmp-") && now - stat.mtimeMs > TEMP_GRACE_MS;
+			if (staleTemp || now - stat.mtimeMs > maxAgeMs) {
 				fs.rmSync(entryPath, { recursive: true, force: true });
 			}
 		} catch {
@@ -114,9 +125,6 @@ export function pruneCache(maxAgeDays = 7): void {
 export function getCacheBase(): string {
 	return CACHE_BASE;
 }
-
-/** Interrupted-extraction directories younger than this may still be written to. */
-const TEMP_GRACE_MS = 10 * 60 * 1000;
 
 export interface CacheInfo {
 	path: string;

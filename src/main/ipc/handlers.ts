@@ -570,11 +570,11 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	// ── get-cache-info ──
 	ipcMain.handle("get-cache-info", async () => {
 		const info = await getCacheInfo();
-		const { removedEntries, keptInUse } = await clearCache({
+		const { removedEntries, keptInUse, keptRecentTemp } = await clearCache({
 			inUse: inUseCacheDirs,
 			dryRun: true
 		});
-		return { ...info, clearableEntries: removedEntries, keptInUse };
+		return { ...info, clearableEntries: removedEntries, keptInUse, keptRecentTemp };
 	});
 
 	// ── clear-cache ──

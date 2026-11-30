@@ -226,6 +226,8 @@ export type InvokeChannelMap = {
 			/** Entries a clear would remove right now. */
 			clearableEntries: number;
 			keptInUse: number;
+			/** `-tmp-` entries kept because an extraction may still be writing to them. */
+			keptRecentTemp: number;
 		};
 	};
 	"clear-cache": {

@@ -55,7 +55,7 @@ import { renderSize } from "./tabs/size";
 import { renderStrings } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
-import { formatCount, formatSize, plural } from "./utils/format";
+import { formatCount, formatSize } from "./utils/format";
 import { CPU_TYPE_NAMES, cpuSubtypeName } from "./utils/macho";
 
 // ── Types ──
@@ -1220,7 +1220,7 @@ btnSettings.addEventListener("click", () => {
 
 async function refreshCacheSize(): Promise<void> {
 	try {
-		const { totalBytes, entryCount, clearableEntries, keptInUse } =
+		const { totalBytes, entryCount, clearableEntries, keptInUse, keptRecentTemp } =
 			await window.api.getCacheInfo();
 		cacheSize.textContent = `${formatSize(totalBytes)} · ${formatCount(entryCount, "entry", "entries")}`;
 		btnClearCache.disabled = clearableEntries === 0;
@@ -1229,7 +1229,9 @@ async function refreshCacheSize(): Promise<void> {
 				? ""
 				: entryCount === 0
 					? "Cache is empty"
-					: `Nothing to clear: ${keptInUse} ${plural(keptInUse, "entry")} ${keptInUse === 1 ? "is" : "are"} used by open files`;
+					: keptRecentTemp > 0
+						? `Nothing to clear: ${formatCount(keptRecentTemp, "extraction", "extractions")} still in progress`
+						: `Nothing to clear: ${formatCount(keptInUse, "entry", "entries")} used by open files`;
 	} catch {
 		cacheSize.textContent = "Unavailable";
 		btnClearCache.disabled = true;
