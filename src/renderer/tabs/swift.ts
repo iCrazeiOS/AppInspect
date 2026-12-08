@@ -414,6 +414,9 @@ export function renderSwift(
 			hint.className = "cls-cross-loading";
 			if (searchBar.getValue()) {
 				hint.textContent = "No Swift types found across binaries.";
+			} else if (xbin.exhausted) {
+				// Swept every binary and found none — a dead end, not a prompt to search again.
+				hint.textContent = `No Swift types in any of the ${formatCount(binaryCount, "binary", "binaries")}.`;
 			} else {
 				hint.textContent = "Type a Swift type name to search across all binaries.";
 				const showAll = buildShowAllLink(sessionId, "Swift types", "swift", xbin, () => {
