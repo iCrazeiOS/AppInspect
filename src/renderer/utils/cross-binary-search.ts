@@ -12,12 +12,26 @@ export interface CrossBinaryState {
 	results: CrossBinarySearchResult[];
 	loading: boolean;
 	debounce: ReturnType<typeof setTimeout> | null;
+	/**
+	 * Set once a "list everything" sweep (see {@link showAllAcrossBinaries}) has
+	 * come back empty, proving no binary in this file holds any entries for the
+	 * section. A monotonic fact for the session's binary set: callers use it to
+	 * show a terminal "none anywhere" message instead of re-offering the sweep.
+	 */
+	exhausted: boolean;
 	/** @internal generation counter to discard stale results */
 	_gen: number;
 }
 
 export function createCrossBinaryState(): CrossBinaryState {
-	return { active: false, results: [], loading: false, debounce: null, _gen: 0 };
+	return {
+		active: false,
+		results: [],
+		loading: false,
+		debounce: null,
+		exhausted: false,
+		_gen: 0
+	};
 }
 
 /**
@@ -56,7 +70,9 @@ export function doCrossBinarySearch(
 	state: CrossBinaryState,
 	onResults: () => void,
 	isRegex?: boolean,
-	caseSensitive?: boolean
+	caseSensitive?: boolean,
+	/** This is the wildcard "list everything" sweep, not a user query. */
+	listAll = false
 ): void {
 	if (state.debounce) clearTimeout(state.debounce);
 
@@ -86,6 +102,9 @@ export function doCrossBinarySearch(
 		// Only apply if this is still the latest search
 		if (state._gen !== gen) return;
 		state.loading = false;
+		// An exhaustive sweep that finds nothing proves the section is empty in
+		// every binary — a permanent fact for this session, so only ever set it.
+		if (listAll && state.results.length === 0) state.exhausted = true;
 		onResults();
 	}, 400);
 }
@@ -161,11 +180,18 @@ export function updateCrossBinaryHint(
 ): void {
 	if (state.active && !searchValue && state.results.length === 0 && !state.loading) {
 		hint.innerHTML = "";
-		const singular = label.endsWith("ies") ? `${label.slice(0, -3)}y` : label.slice(0, -1);
-		const text = document.createElement("span");
-		text.textContent = `Type a ${singular} name to search across all binaries.`;
-		hint.appendChild(text);
-		hint.appendChild(buildShowAllLink(sessionId, label, section, state, onResults));
+		if (state.exhausted) {
+			// Already swept every binary and found nothing — don't re-offer the sweep.
+			const text = document.createElement("span");
+			text.textContent = `No ${label} in any binary.`;
+			hint.appendChild(text);
+		} else {
+			const singular = label.endsWith("ies") ? `${label.slice(0, -3)}y` : label.slice(0, -1);
+			const text = document.createElement("span");
+			text.textContent = `Type a ${singular} name to search across all binaries.`;
+			hint.appendChild(text);
+			hint.appendChild(buildShowAllLink(sessionId, label, section, state, onResults));
+		}
 		hint.style.display = "flex";
 	} else {
 		hint.style.display = "none";
@@ -207,5 +233,5 @@ export function showAllAcrossBinaries(
 	state: CrossBinaryState,
 	onResults: () => void
 ): void {
-	doCrossBinarySearch(sessionId, ".", section, state, onResults, true, false);
+	doCrossBinarySearch(sessionId, ".", section, state, onResults, true, false, true);
 }

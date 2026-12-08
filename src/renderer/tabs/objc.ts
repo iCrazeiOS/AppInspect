@@ -478,6 +478,9 @@ export function renderObjC(
 			hint.className = "cls-cross-loading";
 			if (searchBar.getValue()) {
 				hint.textContent = "No classes found across binaries.";
+			} else if (xbin.exhausted) {
+				// Swept every binary and found none — a dead end, not a prompt to search again.
+				hint.textContent = `No Objective-C classes in any of the ${formatCount(binaryCount, "binary", "binaries")}.`;
 			} else {
 				hint.textContent = "Type a class name to search across all binaries.";
 				const showAll = buildShowAllLink(sessionId, "classes", "objc", xbin, () => {
