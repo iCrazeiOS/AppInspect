@@ -88,11 +88,8 @@ describe("parseArgs", () => {
 		expect(() => parseArgs(["/tmp/App.ipa", "/tmp/Other.ipa"])).toThrow(UsageError);
 	});
 
-	it("defaults noClobber to false", () => {
-		expect(parseArgs(["x"]).noClobber).toBe(false);
-	});
-
 	it("parses --no-clobber", () => {
+		expect(parseArgs(["x"]).noClobber).toBe(false);
 		expect(parseArgs(["--no-clobber", "x"]).noClobber).toBe(true);
 	});
 

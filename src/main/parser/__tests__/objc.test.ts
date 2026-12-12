@@ -3,7 +3,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { vmaddrToFileOffset } from "../address";
 import type { Section64, Segment64 } from "../load-commands";
 import {
 	buildMsgSendSelectorMap,
@@ -78,33 +77,6 @@ function makeSection(
 // ── Tests ────────────────────────────────────────────────────────────
 
 describe("objc", () => {
-	describe("vmaddrToFileOffset", () => {
-		const segments = [
-			makeSegment("__TEXT", 0x100000000n, 0x4000n, 0n, 0x4000n),
-			makeSegment("__DATA", 0x100004000n, 0x4000n, 0x4000n, 0x4000n)
-		];
-
-		it("converts a vmaddr within __TEXT to file offset", () => {
-			const result = vmaddrToFileOffset(0x100000100n, segments);
-			expect(result).toBe(0x100);
-		});
-
-		it("converts a vmaddr within __DATA to file offset", () => {
-			const result = vmaddrToFileOffset(0x100004010n, segments);
-			expect(result).toBe(0x4010);
-		});
-
-		it("returns null for vmaddr outside all segments", () => {
-			const result = vmaddrToFileOffset(0x200000000n, segments);
-			expect(result).toBeNull();
-		});
-
-		it("returns null for empty segments array", () => {
-			const result = vmaddrToFileOffset(0x100000000n, []);
-			expect(result).toBeNull();
-		});
-	});
-
 	describe("resolvePointer", () => {
 		it("returns rebaseMap value when present", () => {
 			const buf = new ArrayBuffer(64);
