@@ -48,13 +48,15 @@ process.on("exit", killActiveSystemTools);
  * tool. It also exits once the tool finishes normally.
  *
  * `$0` is the command, `$1` is the parent PID, the rest are tool arguments.
+ * The watchdog's own stdio is discarded so it does not keep the caller's pipes
+ * open: `close` must fire as soon as the tool exits, not a poll tick later.
  */
 const WATCHDOG_SCRIPT = `
 parent="$1"
 shift
 self=$$
 ( while kill -0 "$parent" 2>/dev/null && kill -0 "$self" 2>/dev/null; do sleep 1; done
-  kill -9 "$self" 2>/dev/null ) &
+  kill -9 "$self" 2>/dev/null ) >/dev/null 2>&1 &
 exec "$0" "$@"
 `;
 
