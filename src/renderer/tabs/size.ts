@@ -7,6 +7,7 @@
 import type { SizeBreakdown, SizeModule, SizeModuleKind } from "../../shared/types";
 import { EmptyState } from "../components";
 import { showToast } from "../components/toast";
+import { getFileTab } from "../file-tabs";
 import { getTabState, setTabState } from "../tab-state";
 import { el } from "../utils/dom";
 import { formatCount, formatSize, plural } from "../utils/format";
@@ -27,8 +28,8 @@ const KIND_LABELS: Record<SizeModuleKind, string> = {
 
 type View = "modules" | "sections" | "blocks";
 
-/** Disposes the mounted treemap's resize observer when the view changes. */
-let disposeTreemap: (() => void) | null = null;
+/** Mounted treemap disposers, keyed by session so a parked file tab keeps its treemap alive. */
+const disposeTreemaps = new Map<string, () => void>();
 
 function percent(part: number, whole: number): string {
 	if (whole <= 0) return "0%";
@@ -181,30 +182,36 @@ async function renderBlocks(container: HTMLElement, sessionId: string): Promise<
 	container.appendChild(stage);
 	try {
 		const tree = await window.api.getSizeTree(sessionId);
-		if (!stage.isConnected) return;
+		// Abort if the session closed or the size view was re-rendered meanwhile.
+		// A parked tab's stage is detached but still live.
+		const tab = getFileTab(sessionId);
+		if (!tab || !(stage.isConnected || tab.parked)) return;
 		const hidden =
 			getTabState<Set<string>>(sessionId, "size", "hiddenBlocks") ?? new Set<string>();
 		setTabState(sessionId, "size", "hiddenBlocks", hidden);
-		disposeTreemap = mountTreemap(
-			stage,
-			tree,
-			async (root, chain, hiddenBlocks) => {
-				try {
-					// Let the button repaint before the (synchronous) render blocks the thread
-					await new Promise((resolve) =>
-						requestAnimationFrame(() => setTimeout(resolve, 0))
-					);
-					const png = await renderTreemapPng(root, chain, hiddenBlocks);
-					const saved = await window.api.savePNG(`${root.name}-size`, png);
-					if (saved.success) showToast(`Saved ${saved.path}`, "success");
-				} catch (err) {
-					showToast(
-						`PNG export failed: ${err instanceof Error ? err.message : err}`,
-						"error"
-					);
-				}
-			},
-			hidden
+		disposeTreemaps.set(
+			sessionId,
+			mountTreemap(
+				stage,
+				tree,
+				async (root, chain, hiddenBlocks) => {
+					try {
+						// Let the button repaint before the (synchronous) render blocks the thread
+						await new Promise((resolve) =>
+							requestAnimationFrame(() => setTimeout(resolve, 0))
+						);
+						const png = await renderTreemapPng(root, chain, hiddenBlocks);
+						const saved = await window.api.savePNG(`${root.name}-size`, png);
+						if (saved.success) showToast(`Saved ${saved.path}`, "success");
+					} catch (err) {
+						showToast(
+							`PNG export failed: ${err instanceof Error ? err.message : err}`,
+							"error"
+						);
+					}
+				},
+				hidden
+			)
 		);
 	} catch (err) {
 		stage.innerHTML = "";
@@ -219,8 +226,8 @@ export function renderSize(
 	data: SizeBreakdown | null,
 	sessionId = ""
 ): void {
-	disposeTreemap?.();
-	disposeTreemap = null;
+	disposeTreemaps.get(sessionId)?.();
+	disposeTreemaps.delete(sessionId);
 	container.innerHTML = "";
 
 	if (!data || data.binarySize === 0) {
@@ -281,8 +288,8 @@ export function renderSize(
 		modulesBtn.classList.toggle("lib-toggle-btn--active", next === "modules");
 		sectionsBtn.classList.toggle("lib-toggle-btn--active", next === "sections");
 		blocksBtn.classList.toggle("lib-toggle-btn--active", next === "blocks");
-		disposeTreemap?.();
-		disposeTreemap = null;
+		disposeTreemaps.get(sessionId)?.();
+		disposeTreemaps.delete(sessionId);
 		content.innerHTML = "";
 		if (next === "modules") renderModules(content, data, sessionId);
 		else if (next === "sections") renderSections(content, data);
@@ -292,4 +299,10 @@ export function renderSize(
 	sectionsBtn.addEventListener("click", () => show("sections"));
 	blocksBtn.addEventListener("click", () => show("blocks"));
 	show(view);
+}
+
+/** Dispose the mounted treemap for a session (call when closing a file tab). */
+export function cleanupSizeSession(sessionId: string): void {
+	disposeTreemaps.get(sessionId)?.();
+	disposeTreemaps.delete(sessionId);
 }
