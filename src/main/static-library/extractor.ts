@@ -32,9 +32,7 @@ const SNIFF_BYTES = 4096;
 
 /** Debian packages share the ar format; their first member is always `debian-binary`. */
 function isDebianArchive(bytes: Uint8Array, offset: number): boolean {
-	const name = Buffer.from(
-		bytes.subarray(offset + AR_MAGIC.length, offset + AR_MAGIC.length + 16)
-	)
+	const name = Buffer.from(bytes.subarray(offset + AR_MAGIC.length, offset + AR_MAGIC.length + 16))
 		.toString("ascii")
 		.trim();
 	return name === "debian-binary" || name === "debian-binary/";
@@ -71,10 +69,7 @@ function isMachOObject(bytes: Uint8Array): boolean {
 	if (bytes.length < 4) return false;
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const magic = view.getUint32(0, false);
-	return (
-		magic !== FAT_MAGIC &&
-		(MACHO_MAGICS.has(magic) || MACHO_MAGICS.has(view.getUint32(0, true)))
-	);
+	return magic !== FAT_MAGIC && (MACHO_MAGICS.has(magic) || MACHO_MAGICS.has(view.getUint32(0, true)));
 }
 
 /** A member name usable as a file name on every platform. */
@@ -127,10 +122,7 @@ function buildUniversal(slices: { cputype: number; cpusubtype: number; data: Uin
  * one file per member name. Fails when the file is not a static library or holds
  * no Mach-O objects.
  */
-export async function extractStaticLibrary(
-	libraryPath: string,
-	destDir: string
-): Promise<StaticLibraryExtraction> {
+export async function extractStaticLibrary(libraryPath: string, destDir: string): Promise<StaticLibraryExtraction> {
 	let bytes: Buffer;
 	try {
 		bytes = fs.readFileSync(libraryPath);
@@ -147,9 +139,7 @@ export async function extractStaticLibrary(
 		if (!fat.ok || fat.data[0]?.cputype === 0) {
 			return { success: false, error: "Not a static library (no ar archive found)" };
 		}
-		slices = fat.data.filter(
-			(s) => s.offset + s.size <= bytes.length && hasArMagic(bytes, s.offset)
-		);
+		slices = fat.data.filter((s) => s.offset + s.size <= bytes.length && hasArMagic(bytes, s.offset));
 		if (slices.length === 0) {
 			return { success: false, error: "Not a static library (no ar archive found)" };
 		}
@@ -230,11 +220,9 @@ export function memberArchitectures(members: StaticLibraryMember[]): string[] {
 			const bytesRead = fs.readSync(fd, head, 0, head.length, 0);
 			if (bytesRead >= 4 && head.readUInt32BE(0) === FAT_MAGIC) {
 				const fat = parseFatHeader(new Uint8Array(head.subarray(0, bytesRead)).buffer);
-				if (fat.ok)
-					for (const a of fat.data) names.add(formatArch(a.cputype, a.cpusubtype));
+				if (fat.ok) for (const a of fat.data) names.add(formatArch(a.cputype, a.cpusubtype));
 			} else if (bytesRead >= 12 && isMachOObject(head)) {
-				const le =
-					head.readUInt32BE(0) !== MH_MAGIC_64 && head.readUInt32BE(0) !== MH_MAGIC;
+				const le = head.readUInt32BE(0) !== MH_MAGIC_64 && head.readUInt32BE(0) !== MH_MAGIC;
 				const cputype = le ? head.readUInt32LE(4) : head.readUInt32BE(4);
 				const cpusubtype = le ? head.readUInt32LE(8) : head.readUInt32BE(8);
 				names.add(formatArch(cputype, cpusubtype));

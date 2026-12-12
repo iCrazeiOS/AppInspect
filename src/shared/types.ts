@@ -496,14 +496,7 @@ export interface SizeBreakdown {
  * - overhead: binary bytes no module owns (unattributed section data, link-edit, headers, other slices)
  * - asar: an Electron app.asar archive, split into its packed contents
  */
-export type SizeTreeKind =
-	| "directory"
-	| "file"
-	| "mlmodel"
-	| "binary"
-	| "module"
-	| "overhead"
-	| "asar";
+export type SizeTreeKind = "directory" | "file" | "mlmodel" | "binary" | "module" | "overhead" | "asar";
 
 /** Bundle contents for the treemap: files with the active binary split into its modules. */
 export interface SizeTreeNode {

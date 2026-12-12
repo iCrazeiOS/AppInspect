@@ -16,19 +16,7 @@ import initSwiftDemangle from "swift-demangle-wasm/dist/index.browser.js";
 const WASM_FILENAME = "swift-demangle.wasm";
 const NODE_MODULES_WASM = path.join("node_modules", "swift-demangle-wasm", "dist", WASM_FILENAME);
 
-const MANGLING_PREFIXES = [
-	"_$s",
-	"__$s",
-	"_$S",
-	"$s",
-	"$S",
-	"_T0",
-	"_Tt",
-	"_$e",
-	"__$e",
-	"@__swiftmacro_",
-	"$e"
-];
+const MANGLING_PREFIXES = ["_$s", "__$s", "_$S", "$s", "$S", "_T0", "_Tt", "_$e", "__$e", "@__swiftmacro_", "$e"];
 
 // ── State ─────────────────────────────────────────────────────────────
 

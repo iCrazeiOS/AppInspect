@@ -126,10 +126,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	// ── analyse-binary ──
 	ipcMain.handle(
 		"analyse-binary",
-		async (
-			_event,
-			args: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number }
-		) => {
+		async (_event, args: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number }) => {
 			const { sessionId } = args;
 			try {
 				const session = getSession(sessionId);
@@ -159,112 +156,108 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	);
 
 	// ── get-section-data ──
-	ipcMain.handle(
-		"get-section-data",
-		async (_event, args: { sessionId: string; section: SectionName }) => {
-			const { sessionId } = args;
-			try {
-				const session = getSession(sessionId);
-				const cached = session.getResult();
-				if (!cached) {
-					throw new Error("No analysis result available");
-				}
-
-				const { section } = args;
-
-				switch (section) {
-					case "overview":
-						return sanitizeBigInts({
-							section: "overview",
-							data: {
-								...cached.overview,
-								hooks: cached.hooks,
-								electron: cached.electron
-							}
-						});
-					case "strings":
-						return sanitizeBigInts({
-							section: "strings",
-							data: {
-								binary: cached.strings,
-								localisation: cached.localisationStrings ?? []
-							}
-						});
-					case "headers":
-						return sanitizeBigInts({
-							section: "headers",
-							data: cached.headers
-						});
-					case "libraries":
-						return sanitizeBigInts({
-							section: "libraries",
-							data: cached.libraries
-						});
-					case "symbols":
-						return sanitizeBigInts({
-							section: "symbols",
-							data: cached.symbols
-						});
-					case "swift":
-						return sanitizeBigInts({
-							section: "swift",
-							data: cached.swift
-						});
-					case "objc":
-						return sanitizeBigInts({
-							section: "objc",
-							data: cached.objc
-						});
-					case "entitlements":
-						return sanitizeBigInts({
-							section: "entitlements",
-							data: {
-								entries: entitlementsToObject(cached.entitlements),
-								raw: cached.entitlementsRaw
-							}
-						});
-					case "infoPlist":
-						return sanitizeBigInts({
-							section: "infoPlist",
-							data: cached.infoPlist
-						});
-					case "electron":
-						if (!cached.electron)
-							throw new Error("No Electron bundle in this analysis");
-						return sanitizeBigInts({
-							section: "electron",
-							data: { info: cached.electron, files: session.getAsarTree() }
-						});
-					case "security":
-						return sanitizeBigInts({
-							section: "security",
-							data: cached.security
-						});
-					case "files":
-						return sanitizeBigInts({
-							section: "files",
-							data: cached.files
-						});
-					case "hooks":
-						return sanitizeBigInts({
-							section: "hooks",
-							data: cached.hooks
-						});
-					case "size":
-						return sanitizeBigInts({
-							section: "size",
-							data: cached.size
-						});
-					default:
-						throw new Error(`Unknown section: ${section}`);
-				}
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId, message });
-				return null;
+	ipcMain.handle("get-section-data", async (_event, args: { sessionId: string; section: SectionName }) => {
+		const { sessionId } = args;
+		try {
+			const session = getSession(sessionId);
+			const cached = session.getResult();
+			if (!cached) {
+				throw new Error("No analysis result available");
 			}
+
+			const { section } = args;
+
+			switch (section) {
+				case "overview":
+					return sanitizeBigInts({
+						section: "overview",
+						data: {
+							...cached.overview,
+							hooks: cached.hooks,
+							electron: cached.electron
+						}
+					});
+				case "strings":
+					return sanitizeBigInts({
+						section: "strings",
+						data: {
+							binary: cached.strings,
+							localisation: cached.localisationStrings ?? []
+						}
+					});
+				case "headers":
+					return sanitizeBigInts({
+						section: "headers",
+						data: cached.headers
+					});
+				case "libraries":
+					return sanitizeBigInts({
+						section: "libraries",
+						data: cached.libraries
+					});
+				case "symbols":
+					return sanitizeBigInts({
+						section: "symbols",
+						data: cached.symbols
+					});
+				case "swift":
+					return sanitizeBigInts({
+						section: "swift",
+						data: cached.swift
+					});
+				case "objc":
+					return sanitizeBigInts({
+						section: "objc",
+						data: cached.objc
+					});
+				case "entitlements":
+					return sanitizeBigInts({
+						section: "entitlements",
+						data: {
+							entries: entitlementsToObject(cached.entitlements),
+							raw: cached.entitlementsRaw
+						}
+					});
+				case "infoPlist":
+					return sanitizeBigInts({
+						section: "infoPlist",
+						data: cached.infoPlist
+					});
+				case "electron":
+					if (!cached.electron) throw new Error("No Electron bundle in this analysis");
+					return sanitizeBigInts({
+						section: "electron",
+						data: { info: cached.electron, files: session.getAsarTree() }
+					});
+				case "security":
+					return sanitizeBigInts({
+						section: "security",
+						data: cached.security
+					});
+				case "files":
+					return sanitizeBigInts({
+						section: "files",
+						data: cached.files
+					});
+				case "hooks":
+					return sanitizeBigInts({
+						section: "hooks",
+						data: cached.hooks
+					});
+				case "size":
+					return sanitizeBigInts({
+						section: "size",
+						data: cached.size
+					});
+				default:
+					throw new Error(`Unknown section: ${section}`);
+			}
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			win.webContents.send("analysis-error", { sessionId, message });
+			return null;
 		}
-	);
+	});
 
 	// ── search-all-binaries ──
 	ipcMain.handle(
@@ -319,34 +312,24 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	});
 
 	// ── read-hex ──
-	ipcMain.handle(
-		"read-hex",
-		(_event, args: { sessionId: string; offset: number; length: number }) => {
-			try {
-				const session = getSession(args.sessionId);
-				return session.readHex(args.offset, args.length);
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
-				return null;
-			}
+	ipcMain.handle("read-hex", (_event, args: { sessionId: string; offset: number; length: number }) => {
+		try {
+			const session = getSession(args.sessionId);
+			return session.readHex(args.offset, args.length);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+			return null;
 		}
-	);
+	});
 
 	// ── read-asar-file ──
 	ipcMain.handle(
 		"read-asar-file",
-		(
-			_event,
-			args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }
-		) => {
+		(_event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
 			try {
 				const session = getSession(args.sessionId);
-				return session.readAsarFile(
-					args.path,
-					args.maxBytes ?? FILE_PREVIEW_BYTES,
-					args.includeImage === true
-				);
+				return session.readAsarFile(args.path, args.maxBytes ?? FILE_PREVIEW_BYTES, args.includeImage === true);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
@@ -369,10 +352,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	// ── read-file-preview ──
 	ipcMain.handle(
 		"read-file-preview",
-		(
-			_event,
-			args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }
-		) => {
+		(_event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
 			try {
 				const session = getSession(args.sessionId);
 				return session.readWorkspaceFile(
@@ -403,12 +383,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 		) => {
 			try {
 				const session = getSession(args.sessionId);
-				return session.searchHex(
-					args.regionOffset,
-					args.regionSize,
-					args.pattern,
-					args.caseInsensitive
-				);
+				return session.searchHex(args.regionOffset, args.regionSize, args.pattern, args.caseInsensitive);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
@@ -418,51 +393,45 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	);
 
 	// ── export-json ──
-	ipcMain.handle(
-		"export-json",
-		async (_event, args: { sessionId: string; sections?: SectionName[] }) => {
-			const { sessionId } = args;
-			try {
-				const session = getSession(sessionId);
-				const cached = session.getResult();
-				if (!cached) {
-					throw new Error("No analysis result available");
-				}
+	ipcMain.handle("export-json", async (_event, args: { sessionId: string; sections?: SectionName[] }) => {
+		const { sessionId } = args;
+		try {
+			const session = getSession(sessionId);
+			const cached = session.getResult();
+			if (!cached) {
+				throw new Error("No analysis result available");
+			}
 
-				const jsonString = exportAnalysis(cached, args.sections);
+			const jsonString = exportAnalysis(cached, args.sections);
 
-				// Build filename from app/input name + active binary
-				const appName = cached.overview?.ipa?.appName;
-				const inputFile = cached.overview?.filePath;
-				const inputName =
-					appName ??
-					(inputFile ? path.basename(inputFile, path.extname(inputFile)) : null) ??
-					"appinspect";
-				const binaryName = session.getActiveBinaryName();
-				const needsBinarySuffix =
-					binaryName && binaryName !== appName && binaryName !== inputName;
-				const defaultPath = needsBinarySuffix
-					? `${inputName}-${binaryName}-export.json`
-					: `${inputName}-export.json`;
+			// Build filename from app/input name + active binary
+			const appName = cached.overview?.ipa?.appName;
+			const inputFile = cached.overview?.filePath;
+			const inputName =
+				appName ?? (inputFile ? path.basename(inputFile, path.extname(inputFile)) : null) ?? "appinspect";
+			const binaryName = session.getActiveBinaryName();
+			const needsBinarySuffix = binaryName && binaryName !== appName && binaryName !== inputName;
+			const defaultPath = needsBinarySuffix
+				? `${inputName}-${binaryName}-export.json`
+				: `${inputName}-export.json`;
 
-				const { canceled, filePath } = await dialog.showSaveDialog(win, {
-					defaultPath,
-					filters: [{ name: "JSON", extensions: ["json"] }]
-				});
+			const { canceled, filePath } = await dialog.showSaveDialog(win, {
+				defaultPath,
+				filters: [{ name: "JSON", extensions: ["json"] }]
+			});
 
-				if (canceled || !filePath) {
-					return { success: false };
-				}
-
-				writeFileSync(filePath, jsonString, "utf-8");
-				return { success: true, path: filePath };
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId, message });
+			if (canceled || !filePath) {
 				return { success: false };
 			}
+
+			writeFileSync(filePath, jsonString, "utf-8");
+			return { success: true, path: filePath };
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			win.webContents.send("analysis-error", { sessionId, message });
+			return { success: false };
 		}
-	);
+	});
 
 	// ── export-headers ──
 	ipcMain.handle("export-headers", async (_event, args: { sessionId: string }) => {
@@ -515,8 +484,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 
 			const { canceled, filePaths } = await dialog.showOpenDialog(win, {
 				title: "Export app.asar",
-				message:
-					"Choose a folder to extract app.asar into. Files with the same paths are overwritten.",
+				message: "Choose a folder to extract app.asar into. Files with the same paths are overwritten.",
 				buttonLabel: "Export",
 				properties: ["openDirectory", "createDirectory", "promptToCreate"]
 			});
@@ -595,8 +563,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			// Re-read the in-use set on every removal: a file may be opened while the dialog is up.
 			const options = { inUse: inUseCacheDirs };
 			const preview = await clearCache({ ...options, dryRun: true });
-			if (preview.removedEntries === 0)
-				return { ...none, entryCount, keptInUse: preview.keptInUse };
+			if (preview.removedEntries === 0) return { ...none, entryCount, keptInUse: preview.keptInUse };
 
 			const { response } = await dialog.showMessageBox(win, {
 				type: "warning",

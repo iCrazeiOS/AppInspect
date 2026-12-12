@@ -128,8 +128,7 @@ export function discoverXCFramework(xcframeworkPath: string): XCFrameworkContent
 		const libraryPath = raw.LibraryPath;
 		if (typeof identifier !== "string" || typeof libraryPath !== "string") continue;
 
-		const binaryPath =
-			typeof raw.BinaryPath === "string" ? raw.BinaryPath : defaultBinaryPath(libraryPath);
+		const binaryPath = typeof raw.BinaryPath === "string" ? raw.BinaryPath : defaultBinaryPath(libraryPath);
 		const sliceDir = safeJoin(xcframeworkPath, identifier);
 		const libAbs = sliceDir && safeJoin(sliceDir, libraryPath);
 		const binAbs = sliceDir && safeJoin(sliceDir, binaryPath);
@@ -141,9 +140,7 @@ export function discoverXCFramework(xcframeworkPath: string): XCFrameworkContent
 			identifier,
 			platform: typeof raw.SupportedPlatform === "string" ? raw.SupportedPlatform : "",
 			platformVariant:
-				typeof raw.SupportedPlatformVariant === "string"
-					? raw.SupportedPlatformVariant
-					: undefined,
+				typeof raw.SupportedPlatformVariant === "string" ? raw.SupportedPlatformVariant : undefined,
 			architectures: Array.isArray(raw.SupportedArchitectures)
 				? raw.SupportedArchitectures.filter((a): a is string => typeof a === "string")
 				: [],
@@ -156,10 +153,7 @@ export function discoverXCFramework(xcframeworkPath: string): XCFrameworkContent
 	}
 
 	// Device slices first so the default binary is the one that ships in apps
-	const ordered = [
-		...slices.filter((s) => !s.platformVariant),
-		...slices.filter((s) => s.platformVariant)
-	];
+	const ordered = [...slices.filter((s) => !s.platformVariant), ...slices.filter((s) => s.platformVariant)];
 	const analysableSlices = ordered.filter((s) => s.analysable);
 	const binaries: BinaryInfo[] = analysableSlices
 		.filter((s) => !s.isStatic)

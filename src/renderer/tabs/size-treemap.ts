@@ -215,12 +215,7 @@ function addRidge(s: Surface, rect: Rect, h: number): Surface {
 	return next;
 }
 
-function shadeLeaf(
-	image: ImageData,
-	rect: Rect,
-	s: Surface,
-	color: [number, number, number]
-): void {
+function shadeLeaf(image: ImageData, rect: Rect, s: Surface, color: [number, number, number]): void {
 	const { data, width, height } = image;
 	const x0 = Math.max(0, Math.round(rect.x));
 	const x1 = Math.min(width, Math.round(rect.x + rect.w));
@@ -284,13 +279,7 @@ export function layoutAndShade(
 ): TreemapLayout {
 	const leaves: Block[] = [];
 	const groups: Block[] = [];
-	const visit = (
-		node: SizeTreeNode,
-		r: Rect,
-		depth: number,
-		surface: Surface,
-		ancestors: SizeTreeNode[]
-	) => {
+	const visit = (node: SizeTreeNode, r: Rect, depth: number, surface: Surface, ancestors: SizeTreeNode[]) => {
 		if (r.w < 0.5 || r.h < 0.5) return;
 		const s = addRidge(surface, r, CUSHION_HEIGHT * CUSHION_FALLOFF ** depth);
 		if (!node.children || node.children.length === 0) {
@@ -310,9 +299,7 @@ export function layoutAndShade(
 		}
 
 		const chain = [...ancestors, node];
-		const visible = isHidden
-			? node.children.filter((child) => !isHidden(chain, child))
-			: node.children;
+		const visible = isHidden ? node.children.filter((child) => !isHidden(chain, child)) : node.children;
 		const rects = squarify(visible, inner);
 		visible.forEach((child, i) => {
 			visit(child, rects[i]!, depth + 1, s, chain);
@@ -405,16 +392,11 @@ export function mountTreemap(
 	let dpr = 1;
 
 	/** True when a node is hidden, keyed from the tree's root regardless of zoom. */
-	const isHidden: IsHidden = (ancestors, node) =>
-		hiddenBlocks.has(nodeKey([...viewChain, ...ancestors], node));
+	const isHidden: IsHidden = (ancestors, node) => hiddenBlocks.has(nodeKey([...viewChain, ...ancestors], node));
 
 	const renderLegend = () => {
 		legend.innerHTML = "";
-		const totals = roleTotals(
-			viewRoot,
-			{ code: 0, mlmodel: 0, file: 0, overhead: 0 },
-			isHidden
-		);
+		const totals = roleTotals(viewRoot, { code: 0, mlmodel: 0, file: 0, overhead: 0 }, isHidden);
 		for (const role of Object.keys(ROLE_LABELS) as Role[]) {
 			if (totals[role] === 0) continue;
 			const item = el("span", "sz-tm-legend-item");
@@ -510,11 +492,7 @@ export function mountTreemap(
 		chain.forEach((node, i) => {
 			if (i > 0) breadcrumb.appendChild(el("span", "sz-tm-sep", "/"));
 			const isCurrent = i === chain.length - 1;
-			const crumb = el(
-				"button",
-				isCurrent ? "sz-tm-crumb sz-tm-crumb--current" : "sz-tm-crumb",
-				node.name
-			);
+			const crumb = el("button", isCurrent ? "sz-tm-crumb sz-tm-crumb--current" : "sz-tm-crumb", node.name);
 			crumb.disabled = isCurrent;
 			crumb.addEventListener("click", () => zoomTo(chain.slice(0, i), node));
 			breadcrumb.appendChild(crumb);
@@ -563,13 +541,7 @@ export function mountTreemap(
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return;
 		const image = ctx.createImageData(canvas.width, canvas.height);
-		leaves = layoutAndShade(
-			viewRoot,
-			{ x: 0, y: 0, w: canvas.width, h: canvas.height },
-			image,
-			0,
-			isHidden
-		).leaves;
+		leaves = layoutAndShade(viewRoot, { x: 0, y: 0, w: canvas.width, h: canvas.height }, image, 0, isHidden).leaves;
 		ctx.putImageData(image, 0, 0);
 		drawLabels(ctx);
 		canvas.setAttribute(
@@ -627,9 +599,7 @@ export function mountTreemap(
 		tooltip.appendChild(el("div", "sz-tm-tip-path", pathNames.slice(0, -1).join(" / ")));
 		const facts = el("div", "sz-tm-tip-facts");
 		facts.appendChild(el("span", "", formatSize(hit.node.size)));
-		facts.appendChild(
-			el("span", "", `${((hit.node.size / tree.size) * 100).toFixed(1)}% of ${tree.name}`)
-		);
+		facts.appendChild(el("span", "", `${((hit.node.size / tree.size) * 100).toFixed(1)}% of ${tree.name}`));
 		facts.appendChild(el("span", "", describe(hit.node)));
 		tooltip.appendChild(facts);
 		tooltip.classList.remove("hidden");

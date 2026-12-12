@@ -57,9 +57,7 @@ describe("parseFatHeader", () => {
 	});
 
 	it("should handle fat header with single arch", () => {
-		const buf = buildFatHeader([
-			{ cputype: CPU_TYPE_ARM64, cpusubtype: 2, offset: 4096, size: 10000, align: 12 }
-		]);
+		const buf = buildFatHeader([{ cputype: CPU_TYPE_ARM64, cpusubtype: 2, offset: 4096, size: 10000, align: 12 }]);
 		const result = parseFatHeader(buf);
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;

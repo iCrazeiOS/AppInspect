@@ -41,10 +41,7 @@ function align4(value: number): number {
 	return (value + 3) & ~3;
 }
 
-function buildJson(
-	tree: FixtureTree,
-	state: { offset: number; chunks: Buffer[] }
-): Record<string, unknown> {
+function buildJson(tree: FixtureTree, state: { offset: number; chunks: Buffer[] }): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
 	for (const [name, item] of Object.entries(tree)) {
 		if ("files" in item) {
@@ -184,10 +181,7 @@ describe("readAsarTextFiles", () => {
 		});
 
 		const files = readAsarTextFiles(parse(filePath), LIMITS);
-		expect(files.map((f) => f.relativePath)).toEqual([
-			"app.asar/main.mjs",
-			"app.asar/preload.cjs"
-		]);
+		expect(files.map((f) => f.relativePath)).toEqual(["app.asar/main.mjs", "app.asar/preload.cjs"]);
 	});
 	it("reads key material files but not certificates or PKCS#12 stores", () => {
 		const pem = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----";
@@ -304,9 +298,7 @@ describe("scanElectron fuses", () => {
 			electronVersion: "44.0.0",
 			fuses: [{ name: "RunAsNode", state: "enabled" }]
 		});
-		expect(scanElectronMetadata(info).map(summary)).toEqual([
-			["warning", "electron-fuses", "RunAsNode=enabled"]
-		]);
+		expect(scanElectronMetadata(info).map(summary)).toEqual([["warning", "electron-fuses", "RunAsNode=enabled"]]);
 	});
 });
 
@@ -351,9 +343,7 @@ describe("scanElectron integrity and source maps", () => {
 	});
 
 	function integrity(info: Partial<ElectronInfo>): SecurityFinding[] {
-		return scanElectronMetadata(makeInfo(info)).filter(
-			(finding) => finding.category === "electron-integrity"
-		);
+		return scanElectronMetadata(makeInfo(info)).filter((finding) => finding.category === "electron-integrity");
 	}
 
 	it("warns when the integrity fuse is enabled but the entry is missing", () => {
@@ -419,9 +409,7 @@ describe("scanElectron integrity and source maps", () => {
 
 describe("scanElectron version support", () => {
 	function versions(info: Partial<ElectronInfo>): SecurityFinding[] {
-		return scanElectronMetadata(makeInfo(info)).filter(
-			(finding) => finding.category === "electron-version"
-		);
+		return scanElectronMetadata(makeInfo(info)).filter((finding) => finding.category === "electron-version");
 	}
 
 	it("warns about an end-of-support major", () => {
@@ -485,9 +473,7 @@ describe("scanElectron runtime API checks", () => {
 
 	it("ignores a certificate handler without preventDefault", () => {
 		expect(
-			scanText(
-				'app.on("certificate-error", (event, wc, url, error, cert, callback) => { callback(true); })'
-			)
+			scanText('app.on("certificate-error", (event, wc, url, error, cert, callback) => { callback(true); })')
 		).toEqual([]);
 	});
 
@@ -502,18 +488,14 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("flags a blindly accepting certificate verify proc", () => {
-		const findings = scanText(
-			"session.setCertificateVerifyProc((request, callback) => callback(0))"
-		);
+		const findings = scanText("session.setCertificateVerifyProc((request, callback) => callback(0))");
 		expect(findings[0]?.severity).toBe("critical");
 		expect(findings[0]?.evidence).toContain("setCertificateVerifyProc");
 	});
 
 	it("ignores a verify proc that rejects", () => {
 		// -2 rejects, -3 defers to Chromium; neither is a trust decision.
-		expect(
-			scanText("session.setCertificateVerifyProc((request, callback) => callback(-2))")
-		).toEqual([]);
+		expect(scanText("session.setCertificateVerifyProc((request, callback) => callback(-2))")).toEqual([]);
 	});
 
 	it("ignores a scoped certificate pin", () => {
@@ -526,9 +508,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("flags a permission request handler that grants everything", () => {
-		const findings = scanText(
-			"session.setPermissionRequestHandler((wc, permission, callback) => callback(true))"
-		);
+		const findings = scanText("session.setPermissionRequestHandler((wc, permission, callback) => callback(true))");
 		expect(findings[0]?.severity).toBe("warning");
 	});
 
@@ -611,18 +591,14 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("follows a require namespace alias", () => {
-		const findings = scanText(
-			'const electron_1 = require("electron");electron_1.shell.openExternal(target);'
-		);
+		const findings = scanText('const electron_1 = require("electron");electron_1.shell.openExternal(target);');
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.severity).toBe("info");
 		expect(findings[0]?.evidence).toContain("electron_1.shell.openExternal");
 	});
 
 	it("follows ES import aliases and destructured requires", () => {
-		const esm = scanText(
-			'import * as electron from "electron";\nelectron.shell.openExternal(target);'
-		);
+		const esm = scanText('import * as electron from "electron";\nelectron.shell.openExternal(target);');
 		expect(esm).toHaveLength(1);
 
 		const destructured = scanText(
@@ -632,20 +608,14 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("flags raw ipcRenderer exposed through contextBridge", () => {
-		const findings = scanText(
-			'contextBridge.exposeInMainWorld("api", ipcRenderer)',
-			"app.asar/preload.js"
-		);
+		const findings = scanText('contextBridge.exposeInMainWorld("api", ipcRenderer)', "app.asar/preload.js");
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.severity).toBe("warning");
 		expect(findings[0]?.source).toBe("app.asar/preload.js");
 	});
 
 	it("flags ipcRenderer exposed as an object property", () => {
-		const findings = scanText(
-			'contextBridge.exposeInMainWorld("api", { ipcRenderer })',
-			"app.asar/preload.js"
-		);
+		const findings = scanText('contextBridge.exposeInMainWorld("api", { ipcRenderer })', "app.asar/preload.js");
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.severity).toBe("warning");
 	});
@@ -666,9 +636,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("ignores a literal IPC channel", () => {
-		expect(
-			scanText('ipcRenderer.invoke("app:get-state", payload)', "app.asar/preload.js")
-		).toEqual([]);
+		expect(scanText('ipcRenderer.invoke("app:get-state", payload)', "app.asar/preload.js")).toEqual([]);
 	});
 
 	it("ignores a forwarded channel validated by an allowlist guard", () => {
@@ -695,10 +663,7 @@ describe("scanElectron runtime API checks", () => {
 
 	it("ignores a concise arrow helper called only with literal channels", () => {
 		expect(
-			scanText(
-				'const E=(_,...T)=>ipcRenderer.invoke(_,...T);E("APP_RELAUNCH");',
-				"app.asar/preload.js"
-			)
+			scanText('const E=(_,...T)=>ipcRenderer.invoke(_,...T);E("APP_RELAUNCH");', "app.asar/preload.js")
 		).toEqual([]);
 	});
 
@@ -713,10 +678,7 @@ describe("scanElectron runtime API checks", () => {
 
 	it("ignores a channel resolved from a string constant", () => {
 		expect(
-			scanText(
-				'const CHANNEL = "app:get-state";ipcRenderer.invoke(CHANNEL, payload);',
-				"app.asar/preload.js"
-			)
+			scanText('const CHANNEL = "app:get-state";ipcRenderer.invoke(CHANNEL, payload);', "app.asar/preload.js")
 		).toEqual([]);
 	});
 
@@ -898,11 +860,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("does not resolve an object constant that is mutated later", () => {
-		const content = [
-			'const CH = { A: "a" };',
-			"CH.A = userChannel;",
-			"ipcRenderer.invoke(CH.A);"
-		].join("\n");
+		const content = ['const CH = { A: "a" };', "CH.A = userChannel;", "ipcRenderer.invoke(CH.A);"].join("\n");
 		expect(scanText(content, "app.asar/preload.js")).toHaveLength(1);
 
 		const assigned = [
@@ -915,10 +873,7 @@ describe("scanElectron runtime API checks", () => {
 
 	it("does not resolve a joined prefix constant", () => {
 		expect(
-			scanText(
-				'const CH = "settings:" + userKey;ipcRenderer.invoke(CH);',
-				"app.asar/preload.js"
-			)
+			scanText('const CH = "settings:" + userKey;ipcRenderer.invoke(CH);', "app.asar/preload.js")
 		).toHaveLength(1);
 	});
 
@@ -941,11 +896,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("does not resolve an object constant updated with compound assignment", () => {
-		const content = [
-			'const CH = { A: "a" };',
-			"CH.A ||= userChannel;",
-			"ipcRenderer.invoke(CH.A);"
-		].join("\n");
+		const content = ['const CH = { A: "a" };', "CH.A ||= userChannel;", "ipcRenderer.invoke(CH.A);"].join("\n");
 		expect(scanText(content, "app.asar/preload.js")).toHaveLength(1);
 	});
 
@@ -1010,16 +961,8 @@ describe("scanElectron runtime API checks", () => {
 
 	it("does not resolve a constant shadowed by a destructuring default or nest", () => {
 		const cases = [
-			[
-				'const channel = "x";',
-				"let { a = 1, channel } = state;",
-				"ipcRenderer.invoke(channel);"
-			],
-			[
-				'const channel = "x";',
-				"let { a: { channel } } = state;",
-				"ipcRenderer.invoke(channel);"
-			]
+			['const channel = "x";', "let { a = 1, channel } = state;", "ipcRenderer.invoke(channel);"],
+			['const channel = "x";', "let { a: { channel } } = state;", "ipcRenderer.invoke(channel);"]
 		];
 		for (const lines of cases) {
 			expect(scanText(lines.join("\n"), "app.asar/preload.js")).toHaveLength(1);
@@ -1028,18 +971,9 @@ describe("scanElectron runtime API checks", () => {
 
 	it("does not resolve a constant shadowed by a destructured, catch or loop binding", () => {
 		const cases = [
-			[
-				'const channel = "x";',
-				"ipcRenderer.on(`e`, (_e, { channel }) => ipcRenderer.invoke(channel));"
-			],
-			[
-				'const channel = "x";',
-				"try { run(); } catch (channel) { ipcRenderer.send(channel, 1); }"
-			],
-			[
-				'const channel = "x";',
-				"for (const channel of channels) ipcRenderer.send(channel, 1);"
-			]
+			['const channel = "x";', "ipcRenderer.on(`e`, (_e, { channel }) => ipcRenderer.invoke(channel));"],
+			['const channel = "x";', "try { run(); } catch (channel) { ipcRenderer.send(channel, 1); }"],
+			['const channel = "x";', "for (const channel of channels) ipcRenderer.send(channel, 1);"]
 		];
 		for (const lines of cases) {
 			expect(scanText(lines.join("\n"), "app.asar/preload.js")).toHaveLength(1);
@@ -1059,17 +993,12 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("still flags a computed key on an otherwise static object", () => {
-		const content = ['const CH = { A: "a" };', "ipcRenderer.send(CH[userKey], payload);"].join(
-			"\n"
-		);
+		const content = ['const CH = { A: "a" };', "ipcRenderer.send(CH[userKey], payload);"].join("\n");
 		expect(scanText(content, "app.asar/preload.js")).toHaveLength(1);
 	});
 
 	it("still flags a member of a tainted object", () => {
-		const content = [
-			'const CH = { A: "a", B: getB() };',
-			"ipcRenderer.send(CH.A, payload);"
-		].join("\n");
+		const content = ['const CH = { A: "a", B: getB() };', "ipcRenderer.send(CH.A, payload);"].join("\n");
 		expect(scanText(content, "app.asar/preload.js")).toHaveLength(1);
 	});
 
@@ -1102,10 +1031,7 @@ describe("scanElectron runtime API checks", () => {
 
 	it("still flags a partial static object spread", () => {
 		expect(
-			scanText(
-				'const CH = { A: "a", ...other };ipcRenderer.send(CH.A, payload);',
-				"app.asar/preload.js"
-			)
+			scanText('const CH = { A: "a", ...other };ipcRenderer.send(CH.A, payload);', "app.asar/preload.js")
 		).toHaveLength(1);
 	});
 
@@ -1141,10 +1067,7 @@ describe("scanElectron runtime API checks", () => {
 
 		// A similarly named variable must not satisfy the guard for `channel`.
 		expect(
-			scanText(
-				"if (mychannel !== null) ipcRenderer.invoke(channel, payload)",
-				"app.asar/preload.js"
-			)
+			scanText("if (mychannel !== null) ipcRenderer.invoke(channel, payload)", "app.asar/preload.js")
 		).toHaveLength(1);
 	});
 
@@ -1153,17 +1076,14 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("ignores IPC wiring in node_modules", () => {
-		expect(
-			scanText("ipcRenderer.send(channel, data)", "app.asar/node_modules/vendor/preload.js")
-		).toEqual([]);
+		expect(scanText("ipcRenderer.send(channel, data)", "app.asar/node_modules/vendor/preload.js")).toEqual([]);
 	});
 
 	it("treats a referenced preload path as a preload", () => {
 		const findings = scanElectron(makeInfo(), [
 			{
 				relativePath: "app.asar/main.js",
-				content:
-					'new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "bridge.js") } })'
+				content: 'new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "bridge.js") } })'
 			},
 			{ relativePath: "app.asar/bridge.js", content: "ipcRenderer.send(channel, data)" }
 		]);
@@ -1176,9 +1096,7 @@ describe("scanElectron runtime API checks", () => {
 			relativePath: `app.asar/preload-${index}.js`,
 			content: 'contextBridge.exposeInMainWorld("api", ipcRenderer)'
 		}));
-		const findings = scanElectron(makeInfo(), files).filter(
-			(finding) => finding.category === "electron-runtime"
-		);
+		const findings = scanElectron(makeInfo(), files).filter((finding) => finding.category === "electron-runtime");
 		expect(findings).toHaveLength(3);
 	});
 
@@ -1194,14 +1112,10 @@ describe("scanElectron runtime API checks", () => {
 
 		const findings = scanElectron(makeInfo(), files);
 		const critical = findings.find(
-			(finding) =>
-				finding.severity === "critical" &&
-				finding.message.includes("setCertificateVerifyProc")
+			(finding) => finding.severity === "critical" && finding.message.includes("setCertificateVerifyProc")
 		);
 		expect(critical?.source).toBe("app.asar/session.js");
-		expect(findings.filter((finding) => finding.category === "electron-runtime")).toHaveLength(
-			20
-		);
+		expect(findings.filter((finding) => finding.category === "electron-runtime")).toHaveLength(20);
 	});
 });
 
@@ -1231,9 +1145,7 @@ describe("scanElectron command-line switches", () => {
 		const inspect = scanText('app.commandLine.appendArgument("--inspect=9229")');
 		expect(inspect[0]?.severity).toBe("info");
 
-		const prefs = scanText(
-			'new BrowserWindow({ webPreferences: { additionalArguments: ["--inspect=9229"] } })'
-		);
+		const prefs = scanText('new BrowserWindow({ webPreferences: { additionalArguments: ["--inspect=9229"] } })');
 		expect(prefs[0]?.severity).toBe("info");
 		expect(prefs[0]?.message).toContain("launch-time argv");
 	});
@@ -1244,12 +1156,8 @@ describe("scanElectron command-line switches", () => {
 
 	it("handles whitespace and quote variants", () => {
 		expect(scanText('app.commandLine.appendSwitch( "disable-web-security" )')).toHaveLength(1);
-		expect(scanText("app.commandLine.appendSwitch('ignore-certificate-errors')")).toHaveLength(
-			1
-		);
-		expect(
-			scanText("app.commandLine.appendSwitch(\n\t'allow-running-insecure-content'\n)")
-		).toHaveLength(1);
+		expect(scanText("app.commandLine.appendSwitch('ignore-certificate-errors')")).toHaveLength(1);
+		expect(scanText("app.commandLine.appendSwitch(\n\t'allow-running-insecure-content'\n)")).toHaveLength(1);
 	});
 
 	it("matches minified call sites", () => {
@@ -1330,9 +1238,7 @@ describe("scanElectron command-line switches", () => {
 	});
 
 	it("ignores switches and cleartext loads in vendor code", () => {
-		const content =
-			'app.commandLine.appendSwitch("disable-web-security");' +
-			'win.loadURL("http://example.com")';
+		const content = 'app.commandLine.appendSwitch("disable-web-security");' + 'win.loadURL("http://example.com")';
 		const findings = scanElectron(makeInfo(), [
 			{ relativePath: "app.asar/node_modules/vendor/index.js", content },
 			{ relativePath: "app.asar/main.js", content }
@@ -1437,9 +1343,7 @@ describe("scanElectron webPreferences", () => {
 		expect(combos[0]?.evidence).toContain("app.asar/context.js");
 
 		const bySource = new Map(
-			findings
-				.filter((finding) => finding.severity !== "critical")
-				.map((finding) => [finding.source, finding])
+			findings.filter((finding) => finding.severity !== "critical").map((finding) => [finding.source, finding])
 		);
 		expect([...bySource.keys()].sort()).toEqual([
 			"app.asar/context.js",
@@ -1531,9 +1435,7 @@ describe("scanElectron renderer detection", () => {
 		expect(scanPrefs("// nodeIntegration: true")).toEqual([]);
 		expect(scanPrefs("/* sandbox: false */")).toEqual([]);
 		expect(scanPrefs("/*\n * contextIsolation: false\n */")).toEqual([]);
-		expect(
-			scanPrefs("<html><!-- <webview allowpopups> --></html>", "app.asar/index.html")
-		).toEqual([]);
+		expect(scanPrefs("<html><!-- <webview allowpopups> --></html>", "app.asar/index.html")).toEqual([]);
 	});
 
 	it("only scans configuration-capable extensions", () => {
@@ -1615,10 +1517,7 @@ describe("scanElectron renderer detection", () => {
 	});
 
 	it("reads webview markup", () => {
-		const [popups] = scanPrefs(
-			'<webview src="x" allowpopups></webview>',
-			"app.asar/index.html"
-		);
+		const [popups] = scanPrefs('<webview src="x" allowpopups></webview>', "app.asar/index.html");
 		expect(popups?.severity).toBe("info");
 		expect(popups?.message).toContain("allowpopups");
 
@@ -1645,9 +1544,7 @@ describe("scanElectron renderer detection", () => {
 			]
 		});
 		const findings = scanElectron(info, files);
-		expect(findings.filter((finding) => finding.category === "electron-renderer")).toHaveLength(
-			20
-		);
+		expect(findings.filter((finding) => finding.category === "electron-renderer")).toHaveLength(20);
 		expect(findings.filter((finding) => finding.category === "electron-fuses")).toHaveLength(5);
 	});
 });
@@ -1682,9 +1579,7 @@ describe("scanElectron content security policy", () => {
 	});
 
 	it("accepts a strong policy", () => {
-		expect(
-			scanCsp(`${meta("default-src 'self'; script-src 'self'")}<script></script>`)
-		).toEqual([]);
+		expect(scanCsp(`${meta("default-src 'self'; script-src 'self'")}<script></script>`)).toEqual([]);
 	});
 
 	it("flags an effective 'unsafe-inline' script source", () => {
@@ -1694,22 +1589,16 @@ describe("scanElectron content security policy", () => {
 	});
 
 	it("treats 'unsafe-inline' as inert next to a nonce", () => {
-		expect(
-			scanCsp(`${meta("script-src 'self' 'unsafe-inline' 'nonce-abc'")}<script></script>`)
-		).toEqual([]);
+		expect(scanCsp(`${meta("script-src 'self' 'unsafe-inline' 'nonce-abc'")}<script></script>`)).toEqual([]);
 	});
 
 	it("treats 'unsafe-inline' as inert next to 'strict-dynamic'", () => {
-		expect(
-			scanCsp(`${meta("script-src 'unsafe-inline' 'strict-dynamic'")}<script></script>`)
-		).toEqual([]);
+		expect(scanCsp(`${meta("script-src 'unsafe-inline' 'strict-dynamic'")}<script></script>`)).toEqual([]);
 	});
 
 	it("ignores style-src 'unsafe-inline'", () => {
 		expect(
-			scanCsp(
-				`${meta("default-src 'self'; script-src 'self'; style-src 'unsafe-inline'")}<script></script>`
-			)
+			scanCsp(`${meta("default-src 'self'; script-src 'self'; style-src 'unsafe-inline'")}<script></script>`)
 		).toEqual([]);
 	});
 
@@ -1720,15 +1609,11 @@ describe("scanElectron content security policy", () => {
 	});
 
 	it("ignores non-script directives with weak sources", () => {
-		expect(scanCsp(`${meta("default-src 'self'; img-src data:")}<script></script>`)).toEqual(
-			[]
-		);
+		expect(scanCsp(`${meta("default-src 'self'; img-src data:")}<script></script>`)).toEqual([]);
 	});
 
 	it("uses script-src over default-src for script elements", () => {
-		expect(
-			scanCsp(`${meta("script-src 'self'; default-src 'unsafe-inline'")}<script></script>`)
-		).toEqual([]);
+		expect(scanCsp(`${meta("script-src 'self'; default-src 'unsafe-inline'")}<script></script>`)).toEqual([]);
 	});
 
 	it("parses uppercase and minified policy attributes", () => {
@@ -1745,38 +1630,26 @@ describe("scanElectron content security policy", () => {
 	});
 
 	it("treats multiple policies as an intersection", () => {
-		const html = `${meta("script-src 'unsafe-inline'")}${meta(
-			"script-src 'self'"
-		)}<script></script>`;
+		const html = `${meta("script-src 'unsafe-inline'")}${meta("script-src 'self'")}<script></script>`;
 		expect(scanCsp(html)).toEqual([]);
 	});
 
 	it("flags multiple policies when every one is weak", () => {
-		const html = `${meta("script-src 'unsafe-inline'")}${meta(
-			"script-src 'unsafe-inline'"
-		)}<script></script>`;
+		const html = `${meta("script-src 'unsafe-inline'")}${meta("script-src 'unsafe-inline'")}<script></script>`;
 		const findings = scanCsp(html);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.severity).toBe("warning");
 	});
 
 	it("ignores duplicate directives after the first", () => {
-		expect(
-			scanCsp(`${meta("script-src 'self'; script-src 'unsafe-inline'")}<script></script>`)
-		).toEqual([]);
+		expect(scanCsp(`${meta("script-src 'self'; script-src 'unsafe-inline'")}<script></script>`)).toEqual([]);
 	});
 
 	it("flags wildcard and scheme script sources", () => {
 		expect(scanCsp(`${meta("script-src *")}<script></script>`)[0]?.severity).toBe("warning");
-		expect(scanCsp(`${meta("script-src http:")}<script></script>`)[0]?.severity).toBe(
-			"warning"
-		);
-		expect(scanCsp(`${meta("script-src https:")}<script></script>`)[0]?.severity).toBe(
-			"warning"
-		);
-		expect(scanCsp(`${meta("script-src data:")}<script></script>`)[0]?.severity).toBe(
-			"warning"
-		);
+		expect(scanCsp(`${meta("script-src http:")}<script></script>`)[0]?.severity).toBe("warning");
+		expect(scanCsp(`${meta("script-src https:")}<script></script>`)[0]?.severity).toBe("warning");
+		expect(scanCsp(`${meta("script-src data:")}<script></script>`)[0]?.severity).toBe("warning");
 	});
 
 	it("reports lower-risk scheme script sources as info", () => {
@@ -1796,9 +1669,7 @@ describe("scanElectron content security policy", () => {
 	});
 
 	it("ignores host and scheme sources beside 'strict-dynamic'", () => {
-		expect(scanCsp(`${meta("script-src 'strict-dynamic' https:")}<script></script>`)).toEqual(
-			[]
-		);
+		expect(scanCsp(`${meta("script-src 'strict-dynamic' https:")}<script></script>`)).toEqual([]);
 	});
 
 	it("uses script-src-elem for script elements", () => {
@@ -1833,9 +1704,7 @@ describe("scanElectron content security policy", () => {
 			relativePath: `app.asar/page-${index}.html`,
 			content: "<script></script>"
 		}));
-		const findings = scanElectron(makeInfo(), files).filter(
-			(finding) => finding.category === "electron-csp"
-		);
+		const findings = scanElectron(makeInfo(), files).filter((finding) => finding.category === "electron-csp");
 		expect(findings).toHaveLength(20);
 	});
 
@@ -1858,14 +1727,8 @@ describe("scanElectron content security policy", () => {
 		const packed = readAsarTextFiles(archive, LIMITS);
 		const unpacked = readAsarUnpackedHtmlFiles(archive, LIMITS);
 
-		expect(unpacked).toEqual([
-			{ relativePath: "app.asar.unpacked/unpacked.html", content: "<script></script>" }
-		]);
-		const sources = scanElectron(makeInfo(), [...packed, ...unpacked]).map(
-			(finding) => finding.source
-		);
-		expect(new Set(sources)).toEqual(
-			new Set(["app.asar/index.htm", "app.asar.unpacked/unpacked.html"])
-		);
+		expect(unpacked).toEqual([{ relativePath: "app.asar.unpacked/unpacked.html", content: "<script></script>" }]);
+		const sources = scanElectron(makeInfo(), [...packed, ...unpacked]).map((finding) => finding.source);
+		expect(new Set(sources)).toEqual(new Set(["app.asar/index.htm", "app.asar.unpacked/unpacked.html"]));
 	});
 });

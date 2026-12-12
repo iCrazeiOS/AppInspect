@@ -10,9 +10,7 @@ import {
 describe("navigation pending targets", () => {
 	it("is a no-op before a host is registered", () => {
 		const session = "session-no-host";
-		expect(() =>
-			navigateTo(session, { sectionTab: "strings", kind: "string", offset: 16 })
-		).not.toThrow();
+		expect(() => navigateTo(session, { sectionTab: "strings", kind: "string", offset: 16 })).not.toThrow();
 		expect(takePendingTarget(session, "strings")).toBeUndefined();
 	});
 

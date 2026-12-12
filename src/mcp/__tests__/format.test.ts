@@ -152,9 +152,7 @@ describe("buildLibraryGraphResult", () => {
 
 	it("keeps matching nodes, touching edges and their endpoints", () => {
 		const r = buildLibraryGraphResult(graph, "system");
-		expect(r.edges).toEqual([
-			{ source: "app", target: "/usr/lib/libSystem.B.dylib", weak: false }
-		]);
+		expect(r.edges).toEqual([{ source: "app", target: "/usr/lib/libSystem.B.dylib", weak: false }]);
 		expect(r.nodes.map((n) => n.id).sort()).toEqual(["/usr/lib/libSystem.B.dylib", "app"]);
 	});
 

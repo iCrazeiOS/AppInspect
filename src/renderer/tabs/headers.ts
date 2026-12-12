@@ -2,12 +2,7 @@
  * Headers tab renderer — Mach-O header summary, load commands table, segments tree.
  */
 
-import {
-	CPU_SUBTYPE_X86_64_ALL,
-	CPU_SUBTYPE_X86_ALL,
-	CPU_TYPE_X86,
-	CPU_TYPE_X86_64
-} from "../../shared/arch";
+import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../../shared/arch";
 import { decodeLCName } from "../../shared/macho";
 import type { AnalysisResult, LoadCommand } from "../../shared/types";
 import { EmptyState } from "../components";
@@ -158,11 +153,7 @@ function buildSegmentTree(loadCommands: LoadCommand[]): HTMLElement {
 				secRow.appendChild(el("span", "hdr-sec-name", `${sec.segname},${sec.sectname}`));
 				const sizeVal = typeof sec.size === "string" ? Number(sec.size) : Number(sec.size);
 				secRow.appendChild(
-					el(
-						"span",
-						"hdr-sec-detail",
-						`${formatSize(sizeVal)} | offset ${hexStr(sec.offset)}`
-					)
+					el("span", "hdr-sec-detail", `${formatSize(sizeVal)} | offset ${hexStr(sec.offset)}`)
 				);
 				sectionsWrap.appendChild(secRow);
 			}
@@ -209,14 +200,10 @@ export function renderHeaders(container: HTMLElement, data: HeadersData | null):
 	const hdr = data.machO;
 	summaryBody.appendChild(buildSummaryRow("Magic", hexStr(hdr.magic)));
 	summaryBody.appendChild(buildSummaryRow("CPU Type", decodeCpuType(hdr.cputype)));
-	summaryBody.appendChild(
-		buildSummaryRow("CPU Subtype", decodeCpuSubtype(hdr.cputype, hdr.cpusubtype))
-	);
+	summaryBody.appendChild(buildSummaryRow("CPU Subtype", decodeCpuSubtype(hdr.cputype, hdr.cpusubtype)));
 	summaryBody.appendChild(buildSummaryRow("File Type", decodeFileType(hdr.filetype)));
 	summaryBody.appendChild(buildSummaryRow("Load Commands", String(hdr.ncmds)));
-	summaryBody.appendChild(
-		buildSummaryRow("Size of Commands", formatCount(hdr.sizeofcmds, "byte"))
-	);
+	summaryBody.appendChild(buildSummaryRow("Size of Commands", formatCount(hdr.sizeofcmds, "byte")));
 
 	// Flags
 	const flagsRow = el("div", "hdr-kv");
@@ -230,11 +217,7 @@ export function renderHeaders(container: HTMLElement, data: HeadersData | null):
 	// ── Load Commands table ──
 	const lcCard = el("div", "hdr-card");
 	lcCard.appendChild(
-		el(
-			"h3",
-			"hdr-card-title",
-			`${plural(data.loadCommands.length, "Load Command")} (${data.loadCommands.length})`
-		)
+		el("h3", "hdr-card-title", `${plural(data.loadCommands.length, "Load Command")} (${data.loadCommands.length})`)
 	);
 
 	const lcTable = el("table", "hdr-lc-table");

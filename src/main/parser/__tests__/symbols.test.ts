@@ -1,11 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import {
-	countStabsSymbols,
-	parseExportTrie,
-	parseSymbolTable,
-	readULEB128,
-	type SymtabInfo
-} from "../symbols";
+import { countStabsSymbols, parseExportTrie, parseSymbolTable, readULEB128, type SymtabInfo } from "../symbols";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 

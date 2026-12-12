@@ -48,24 +48,16 @@ export function isTweakDep(libName: string): boolean {
  * Lightweight: read a binary and parse only its load commands to extract
  * linked libraries. Skips strings, symbols, ObjC, signatures, etc.
  */
-export function parseLibrariesOnly(
-	binaryPath: string,
-	preferredArch?: ArchPreference
-): LinkedLibrary[] {
+export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPreference): LinkedLibrary[] {
 	try {
 		const fileBuf = fs.readFileSync(binaryPath);
-		let buffer = fileBuf.buffer.slice(
-			fileBuf.byteOffset,
-			fileBuf.byteOffset + fileBuf.byteLength
-		);
+		let buffer = fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
 
 		// Handle fat binary — use the requested slice, else arm64, else first arch
 		const fatResult = parseFatHeader(buffer);
 		const headerOffset = 0;
 		if (fatResult.ok) {
-			const requested = preferredArch
-				? fatResult.data.find((a) => archMatches(a, preferredArch))
-				: undefined;
+			const requested = preferredArch ? fatResult.data.find((a) => archMatches(a, preferredArch)) : undefined;
 			const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
 			const arch = requested ?? arm64 ?? fatResult.data[0];
 			if (arch && arch.offset > 0) {
@@ -153,9 +145,7 @@ export function buildLibraryGraph(
 		nodes.set(binId, { id: binId, label: bin.name, type: "binary", binaryType });
 
 		for (const lib of libs) {
-			const matchedBinary = binaries.find(
-				(b) => b.name !== bin.name && lib.name.includes(path.basename(b.name))
-			);
+			const matchedBinary = binaries.find((b) => b.name !== bin.name && lib.name.includes(path.basename(b.name)));
 
 			if (matchedBinary) {
 				edges.push({ source: binId, target: matchedBinary.name, weak: lib.weak });

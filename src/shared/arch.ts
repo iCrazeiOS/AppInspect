@@ -106,10 +106,7 @@ const GENERIC_SUBTYPES: Record<number, ReadonlySet<number>> = {
 };
 
 /** Whether a fat slice or Mach-O header matches an architecture preference. */
-export function archMatches(
-	arch: { cputype: number; cpusubtype: number },
-	preference: ArchPreference
-): boolean {
+export function archMatches(arch: { cputype: number; cpusubtype: number }, preference: ArchPreference): boolean {
 	if (arch.cputype !== preference.cpuType) return false;
 	const sub = arch.cpusubtype & 0x00ffffff;
 	if (preference.cpuSubtype != null) {

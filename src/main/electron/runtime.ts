@@ -111,9 +111,7 @@ function splitArguments(args: string): string[] {
 
 function evidence(text: string): string {
 	const normalized = text.replace(/\s+/g, " ").trim();
-	return normalized.length > MAX_EVIDENCE
-		? `${normalized.slice(0, MAX_EVIDENCE - 1)}…`
-		: normalized;
+	return normalized.length > MAX_EVIDENCE ? `${normalized.slice(0, MAX_EVIDENCE - 1)}…` : normalized;
 }
 
 interface FunctionScope {
@@ -197,8 +195,7 @@ function functionScopes(content: string): FunctionScope[] {
 		});
 	}
 
-	const arrows =
-		/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\s*)?\(/g;
+	const arrows = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\s*)?\(/g;
 	for (const match of content.matchAll(arrows)) {
 		const headerStart = match.index ?? 0;
 		const open = headerStart + match[0].length - 1;
@@ -269,11 +266,7 @@ interface ParameterOwner {
 }
 
 /** The scope whose parameter list names `name`, innermost first. */
-function parameterOwner(
-	scopes: FunctionScope[],
-	index: number,
-	name: string
-): ParameterOwner | null {
+function parameterOwner(scopes: FunctionScope[], index: number, name: string): ParameterOwner | null {
 	for (const scope of enclosingScopes(scopes, index)) {
 		const position = parameterIndex(scope.params, name);
 		if (position !== -1) return { scope, position };
@@ -281,8 +274,7 @@ function parameterOwner(
 	return null;
 }
 
-const VALUE_CONTEXT_RE =
-	/(?:^|[:(,=[!&|?;{}]|\breturn|\btypeof|\bnew|\bawait|\byield|\bcase|=>)\s*$/;
+const VALUE_CONTEXT_RE = /(?:^|[:(,=[!&|?;{}]|\breturn|\btypeof|\bnew|\bawait|\byield|\bcase|=>)\s*$/;
 /** `.x` or `?.x`: a property, never this local binding. */
 const PROPERTY_ACCESS_RE = /(?:\?\.|\.)\s*$/;
 /** Call arguments may be longer than an argument list we merely inspect. */
@@ -474,12 +466,7 @@ function collectBindingTarget(segment: string, name: string, base: number, out: 
  * parameters (Signal's settings factory) shadow the name before the body's
  * opening brace, so they need their own attribution entry.
  */
-function parameterBindings(
-	content: string,
-	scope: FunctionScope,
-	name: string,
-	mask: Uint8Array
-): Binding[] {
+function parameterBindings(content: string, scope: FunctionScope, name: string, mask: Uint8Array): Binding[] {
 	const paramsStart = content.indexOf(scope.params, scope.headerStart);
 	if (paramsStart === -1) return [];
 
@@ -591,20 +578,11 @@ function nearestBinding(bindings: Binding[], at: number): Binding | null {
  * Minified bundles reuse short names, so an occurrence only counts when the
  * nearest binding covering it is this helper's declaration.
  */
-function staticWrapperCalls(
-	content: string,
-	scope: FunctionScope,
-	positions: number[],
-	values: StaticValues
-): boolean {
+function staticWrapperCalls(content: string, scope: FunctionScope, positions: number[], values: StaticValues): boolean {
 	const index = values.wrapperIndex(scope.name);
-	const occurrences = index.occurrences.filter(
-		(at) => at < scope.headerStart || at >= scope.bodyStart
-	);
+	const occurrences = index.occurrences.filter((at) => at < scope.headerStart || at >= scope.bodyStart);
 	const bindings = index.bindings;
-	const ours = bindings.find(
-		(binding) => binding.pos >= scope.headerStart && binding.pos < scope.bodyStart
-	);
+	const ours = bindings.find((binding) => binding.pos >= scope.headerStart && binding.pos < scope.bodyStart);
 	if (ours === undefined) return false;
 
 	let calls = 0;
@@ -835,11 +813,7 @@ function identifierBefore(content: string, end: number): { name: string; start: 
  * Wrappers such as `this.shell`/`SafeShell` are local APIs that may validate
  * the URL first, so they are left alone.
  */
-function electronShellCallStart(
-	content: string,
-	index: number,
-	aliases: ElectronShellAliases
-): number | null {
+function electronShellCallStart(content: string, index: number, aliases: ElectronShellAliases): number | null {
 	let cursor = index;
 	while (cursor > 0 && /\s/.test(content[cursor - 1]!)) cursor--;
 	if (cursor === 0 || content[cursor - 1] !== ".") return null;
@@ -1107,10 +1081,8 @@ const BINDING_RE = /\b(?:function\s*\*?\s*|class\s+|const\s+|let\s+|var\s+)([A-Z
 const STRING_LITERAL_AT_RE = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`)/;
 const MEMBER_RE =
 	/^([A-Za-z_$][\w$]*)\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*\])$/;
-const OBJECT_PROPERTY_RE =
-	/^(?:([A-Za-z_$][\w$]*)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*:\s*([\s\S]+)$/;
-const METHOD_HEADER_RE =
-	/(?:^|[{,};\n])\s*(?:static\s+)?(?:async\s+)?(?:get\s+|set\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*\(/g;
+const OBJECT_PROPERTY_RE = /^(?:([A-Za-z_$][\w$]*)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*:\s*([\s\S]+)$/;
+const METHOD_HEADER_RE = /(?:^|[{,};\n])\s*(?:static\s+)?(?:async\s+)?(?:get\s+|set\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*\(/g;
 const SINGLE_ARROW_PARAM_RE = /([A-Za-z_$][\w$]*)\s*=>/g;
 const DESTRUCTURING_RE = /(?:const|let|var)\s*([{[][^;]{0,500}?[}\]])\s*=/g;
 const IMPORT_CLAUSE_RE = /\bimport\s+([^;]+?)\s+from\b/g;
@@ -1278,8 +1250,7 @@ function staticValues(content: string, scopes: FunctionScope[]): StaticValues {
 		else tables.set(name, parsed.keys);
 	}
 
-	const safe = (name: string): boolean =>
-		counts.get(name) === 1 && !otherBindings.has(name) && !mutated.has(name);
+	const safe = (name: string): boolean => counts.get(name) === 1 && !otherBindings.has(name) && !mutated.has(name);
 
 	const wrapperIndexes = new Map<string, WrapperIndex>();
 	const scopeEnd = (at: number): number => {
@@ -1419,9 +1390,7 @@ function forwardedChannelHits(content: string): RuntimeHit[] {
 				if (isStaticOnlyWrapper(content, known.scopes, site.index, channel, known.values)) {
 					continue;
 				}
-			} else if (
-				isStaticTemplateWrapper(content, known.scopes, site.index, channel, known.values)
-			) {
+			} else if (isStaticTemplateWrapper(content, known.scopes, site.index, channel, known.values)) {
 				continue;
 			}
 			hits.push({

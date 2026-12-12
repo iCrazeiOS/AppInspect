@@ -160,9 +160,7 @@ export class DataTable {
 
 		// Freeze all non-last columns to their current pixel widths so that
 		// resizing one column doesn't cause flex/% neighbours to reflow.
-		const headerCells = this.headerRow
-			? (Array.from(this.headerRow.children) as HTMLElement[])
-			: [];
+		const headerCells = this.headerRow ? (Array.from(this.headerRow.children) as HTMLElement[]) : [];
 		const lastCol = this.columns.length - 1;
 		for (let i = 0; i < this.columns.length; i++) {
 			if (i === lastCol) continue; // last column stays flex
@@ -198,8 +196,7 @@ export class DataTable {
 		const prevSelect = document.body.style.userSelect;
 		document.body.style.userSelect = "none";
 
-		const clampWidth = (delta: number): number =>
-			Math.max(50, Math.min(maxWidth, startWidth + delta));
+		const clampWidth = (delta: number): number => Math.max(50, Math.min(maxWidth, startWidth + delta));
 
 		const onMouseMove = (ev: MouseEvent): void => {
 			const newWidth = clampWidth(ev.clientX - startX);
@@ -305,9 +302,7 @@ export class DataTable {
 	}
 
 	private applyFilter(): void {
-		this.filteredData = this.filterFn
-			? this.allData.filter(this.filterFn)
-			: this.allData.slice();
+		this.filteredData = this.filterFn ? this.allData.filter(this.filterFn) : this.allData.slice();
 	}
 
 	private updateSpacer(): void {
@@ -326,12 +321,7 @@ export class DataTable {
 
 	private handleKeyDown(e: KeyboardEvent): void {
 		const target = e.target as HTMLElement;
-		if (
-			target.tagName === "INPUT" ||
-			target.tagName === "TEXTAREA" ||
-			target.tagName === "SELECT"
-		)
-			return;
+		if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
 		if (this.filteredData.length === 0) return;
 
 		switch (e.key) {
@@ -353,17 +343,13 @@ export class DataTable {
 				break;
 			case "PageDown": {
 				e.preventDefault();
-				const page = Math.floor(
-					(this.scrollContainer?.clientHeight ?? 200) / this.rowHeight
-				);
+				const page = Math.floor((this.scrollContainer?.clientHeight ?? 200) / this.rowHeight);
 				this.moveSelection(page);
 				break;
 			}
 			case "PageUp": {
 				e.preventDefault();
-				const page = Math.floor(
-					(this.scrollContainer?.clientHeight ?? 200) / this.rowHeight
-				);
+				const page = Math.floor((this.scrollContainer?.clientHeight ?? 200) / this.rowHeight);
 				this.moveSelection(-page);
 				break;
 			}

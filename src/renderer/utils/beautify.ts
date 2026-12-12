@@ -9,14 +9,7 @@ import * as typescript from "prettier/plugins/typescript";
 import { format } from "prettier/standalone";
 
 /** Prettier parser used to beautify a previewed file. */
-export type BeautifyParser =
-	| "babel"
-	| "typescript"
-	| "json-stringify"
-	| "css"
-	| "scss"
-	| "less"
-	| "html";
+export type BeautifyParser = "babel" | "typescript" | "json-stringify" | "css" | "scss" | "less" | "html";
 
 const PARSERS: Record<string, BeautifyParser> = {
 	json: "json-stringify",

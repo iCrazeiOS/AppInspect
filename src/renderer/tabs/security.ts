@@ -288,9 +288,7 @@ export function renderSecurity(
 		}
 
 		// Sort: critical first, then warning, then info
-		filtered.sort(
-			(a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)
-		);
+		filtered.sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
 
 		return filtered;
 	}
@@ -304,9 +302,7 @@ export function renderSecurity(
 			const empty = document.createElement("div");
 			empty.className = "sec-no-findings";
 			empty.textContent =
-				findings.length === 0
-					? "No security findings."
-					: "No findings match the current filters.";
+				findings.length === 0 ? "No security findings." : "No findings match the current filters.";
 			findingsList.appendChild(empty);
 			return;
 		}
@@ -408,13 +404,7 @@ export function renderSecurity(
 			// Source
 			if (finding.source) {
 				card.appendChild(
-					buildReference(
-						sessionId,
-						"Source: ",
-						finding.source,
-						targets.source ?? null,
-						() => finding.source!
-					)
+					buildReference(sessionId, "Source: ", finding.source, targets.source ?? null, () => finding.source!)
 				);
 			}
 
@@ -442,13 +432,7 @@ export function renderSecurity(
 			const hardeningTarget = resolveHardeningTarget(finding);
 			if (hardeningTarget) {
 				card.appendChild(
-					buildReference(
-						sessionId,
-						"",
-						"View in Overview",
-						hardeningTarget,
-						() => finding.message
-					)
+					buildReference(sessionId, "", "View in Overview", hardeningTarget, () => finding.message)
 				);
 			}
 

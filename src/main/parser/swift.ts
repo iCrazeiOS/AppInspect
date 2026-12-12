@@ -129,9 +129,7 @@ function hexAddress(value: bigint): string {
 }
 
 function isTypeContextKind(kind: number): boolean {
-	return (
-		kind === CONTEXT_KIND_CLASS || kind === CONTEXT_KIND_STRUCT || kind === CONTEXT_KIND_ENUM
-	);
+	return kind === CONTEXT_KIND_CLASS || kind === CONTEXT_KIND_STRUCT || kind === CONTEXT_KIND_ENUM;
 }
 
 function typeKindFor(kind: number): SwiftTypeKind | null {
@@ -175,9 +173,7 @@ function isMangledTypeName(value: string): boolean {
 	for (let i = 0; i < value.length; i++) {
 		const code = value.charCodeAt(i);
 		const isAlphaNum =
-			(code >= 0x30 && code <= 0x39) ||
-			(code >= 0x41 && code <= 0x5a) ||
-			(code >= 0x61 && code <= 0x7a);
+			(code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
 		if (!isAlphaNum && code !== 0x5f && code !== 0x24) return false;
 	}
 	return true;
@@ -194,24 +190,15 @@ class SwiftMetadataReader {
 	private readonly symbolByAddress = new Map<bigint, SwiftSymbol>();
 	private readonly typeByFullName = new Map<string, SwiftType>();
 	private readonly protocolByFullName = new Map<string, SwiftProtocol>();
-	private readonly protocolRequirementsByDescriptor = new Map<
-		number,
-		SwiftProtocolRequirement[]
-	>();
+	private readonly protocolRequirementsByDescriptor = new Map<number, SwiftProtocolRequirement[]>();
 	private readonly demangleCache = new Map<string, string | null>();
 	private readonly typeBodyCache = new Map<number, string | null>();
 	private readonly contextFragmentCache = new Map<number, string>();
 	private readonly contextResolving = new Set<number>();
 	private readonly methodNameByImpl = new Map<bigint, string>();
 	private readonly methodNameByDescriptor = new Map<bigint, string>();
-	private readonly classMetadataByDescriptor = new Map<
-		number,
-		{ metadataAddress: bigint; metadataOffset: number }
-	>();
-	private readonly metadataSymbolByFullName = new Map<
-		string,
-		{ address: bigint; full: boolean }
-	>();
+	private readonly classMetadataByDescriptor = new Map<number, { metadataAddress: bigint; metadataOffset: number }>();
+	private readonly metadataSymbolByFullName = new Map<string, { address: bigint; full: boolean }>();
 	private lazyWitnessAccessors: SwiftSymbol[] | undefined;
 	private fieldBudget = MAX_TOTAL_FIELDS;
 
@@ -262,8 +249,7 @@ class SwiftMetadataReader {
 		types.sort((a, b) => a.fullName.localeCompare(b.fullName));
 		protocols.sort((a, b) => a.fullName.localeCompare(b.fullName));
 		conformances.sort(
-			(a, b) =>
-				a.typeName.localeCompare(b.typeName) || a.protocolName.localeCompare(b.protocolName)
+			(a, b) => a.typeName.localeCompare(b.typeName) || a.protocolName.localeCompare(b.protocolName)
 		);
 		for (const type of types) {
 			type.protocols.sort();
@@ -387,9 +373,7 @@ class SwiftMetadataReader {
 	private demangledSymbolName(symbol: SwiftSymbol | undefined): string | undefined {
 		if (!symbol) return undefined;
 		if (symbol.demangled) return symbol.demangled;
-		return looksLikeSwiftSymbol(symbol.name)
-			? (demangleSwiftSymbol(symbol.name) ?? undefined)
-			: undefined;
+		return looksLikeSwiftSymbol(symbol.name) ? (demangleSwiftSymbol(symbol.name) ?? undefined) : undefined;
 	}
 
 	private demangleMangledType(body: string): string | undefined {
@@ -471,10 +455,7 @@ class SwiftMetadataReader {
 				const description = this.resolvePointer(metadataOffset + offsets.description);
 				if (description?.vmaddr === undefined) continue;
 				const descriptorOffset = vmaddrToFileOffset(description.vmaddr, this.segments);
-				if (
-					descriptorOffset === null ||
-					this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_CLASS
-				) {
+				if (descriptorOffset === null || this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_CLASS) {
 					continue;
 				}
 
@@ -595,11 +576,7 @@ class SwiftMetadataReader {
 	 * Generic classes place their generic parameter and requirement descriptors
 	 * between the class descriptor and its own trailing objects.
 	 */
-	private readVTableMethods(
-		descriptorOffset: number,
-		flags: number,
-		generic: boolean
-	): SwiftMethod[] {
+	private readVTableMethods(descriptorOffset: number, flags: number, generic: boolean): SwiftMethod[] {
 		const typeFlags = (flags >>> 16) & 0xffff;
 		if ((typeFlags & TYPE_FLAG_HAS_VTABLE) === 0) return [];
 
@@ -647,9 +624,7 @@ class SwiftMetadataReader {
 
 			const descriptorVm = this.fileOffsetToVmaddr(descriptor);
 			const name =
-				(descriptorVm === null
-					? undefined
-					: this.methodNameByDescriptor.get(descriptorVm)) ??
+				(descriptorVm === null ? undefined : this.methodNameByDescriptor.get(descriptorVm)) ??
 				this.methodNameByImpl.get(implVm) ??
 				this.demangledSymbolName(this.symbolAt(implVm)) ??
 				`vtable[${slot}]`;
@@ -677,21 +652,12 @@ class SwiftMetadataReader {
 	}
 
 	/** Attach runtime metadata facts and field offsets to a class. */
-	private applyClassMetadata(
-		type: SwiftType,
-		descriptorOffset: number,
-		flags: number,
-		declaredFields: number
-	): void {
+	private applyClassMetadata(type: SwiftType, descriptorOffset: number, flags: number, declaredFields: number): void {
 		const typeFlags = (flags >>> 16) & 0xffff;
 		if ((typeFlags & TYPE_FLAG_HAS_RESILIENT_SUPERCLASS) !== 0) return;
 
 		const negativeSizeInWords = this.u32(descriptorOffset + 24);
-		const metadata = this.classMetadataFor(
-			descriptorOffset,
-			type.fullName,
-			negativeSizeInWords
-		);
+		const metadata = this.classMetadataFor(descriptorOffset, type.fullName, negativeSizeInWords);
 		if (!metadata) return;
 
 		const offsets = this.classMetadataOffsets();
@@ -703,11 +669,7 @@ class SwiftMetadataReader {
 		type.classSize = this.u32(metadataOffset + offsets.classSize);
 
 		const fieldOffsetVector = this.u32(descriptorOffset + 40);
-		if (
-			fieldOffsetVector === 0 ||
-			declaredFields === 0 ||
-			type.fields.length !== declaredFields
-		) {
+		if (fieldOffsetVector === 0 || declaredFields === 0 || type.fields.length !== declaredFields) {
 			return;
 		}
 
@@ -723,10 +685,7 @@ class SwiftMetadataReader {
 
 	// ── Protocol requirements ────────────────────────────────────────
 
-	private readProtocolRequirements(
-		descriptorOffset: number,
-		count: number
-	): SwiftProtocolRequirement[] {
+	private readProtocolRequirements(descriptorOffset: number, count: number): SwiftProtocolRequirement[] {
 		if (count <= 0 || count > MAX_REQUIREMENTS) return [];
 
 		const flags = this.u32(descriptorOffset);
@@ -797,18 +756,14 @@ class SwiftMetadataReader {
 		return this.lazyWitnessAccessors;
 	}
 
-	private findLazyWitnessAccessor(
-		typeName: string,
-		protocolName: string
-	): SwiftSymbol | undefined {
+	private findLazyWitnessAccessor(typeName: string, protocolName: string): SwiftSymbol | undefined {
 		const needle = `lazy protocol witness table accessor for type ${typeName} and conformance ${typeName} : ${protocolName}`;
 		const accessors = this.getLazyWitnessAccessors();
 		return (
 			accessors.find((symbol) => symbol.demangled?.startsWith(needle)) ??
 			accessors.find(
 				(symbol) =>
-					symbol.demangled?.includes(`for type ${typeName}`) &&
-					symbol.demangled.includes(protocolName)
+					symbol.demangled?.includes(`for type ${typeName}`) && symbol.demangled.includes(protocolName)
 			)
 		);
 	}
@@ -838,10 +793,7 @@ class SwiftMetadataReader {
 			// symbol. Record that the table is runtime-instantiated rather than
 			// pretending the conformance has no witness table.
 			const runtimeInstantiated =
-				(flags &
-					(CONFORMANCE_FLAG_RESILIENT_WITNESSES |
-						CONFORMANCE_FLAG_GENERIC_WITNESS_TABLE)) !==
-				0;
+				(flags & (CONFORMANCE_FLAG_RESILIENT_WITNESSES | CONFORMANCE_FLAG_GENERIC_WITNESS_TABLE)) !== 0;
 			return runtimeInstantiated ? { lazy: true, entries: [] } : undefined;
 		}
 
@@ -866,11 +818,7 @@ class SwiftMetadataReader {
 			protocolDescriptorOffset === null
 				? undefined
 				: this.protocolRequirementsByDescriptor.get(protocolDescriptorOffset);
-		table.entries = this.readWitnessEntries(
-			tableOffset,
-			requirements,
-			protocolDescriptorOffset
-		);
+		table.entries = this.readWitnessEntries(tableOffset, requirements, protocolDescriptorOffset);
 		return table;
 	}
 
@@ -891,8 +839,7 @@ class SwiftMetadataReader {
 			count = -1;
 		}
 
-		const limit =
-			count >= 0 ? Math.min(count, MAX_WITNESS_ENTRIES) : MAX_EXTERNAL_WITNESS_ENTRIES;
+		const limit = count >= 0 ? Math.min(count, MAX_WITNESS_ENTRIES) : MAX_EXTERNAL_WITNESS_ENTRIES;
 		const entries: SwiftWitnessEntry[] = [];
 
 		for (let index = 0; index < limit; index++) {
@@ -962,10 +909,7 @@ class SwiftMetadataReader {
 		return entries;
 	}
 
-	private requirementNameFromWitness(
-		demangled: string | undefined,
-		protocolName: string
-	): string | undefined {
+	private requirementNameFromWitness(demangled: string | undefined, protocolName: string): string | undefined {
 		if (!demangled) return undefined;
 		const marker = "protocol witness for ";
 		if (!demangled.startsWith(marker)) return undefined;
@@ -1036,8 +980,7 @@ class SwiftMetadataReader {
 			return false;
 		}
 		if (relative.includes("(closure ") || relative.includes("partial apply")) return false;
-		if (relative.includes("with unmangled suffix") || relative.includes(".resume."))
-			return false;
+		if (relative.includes("with unmangled suffix") || relative.includes(".resume.")) return false;
 		if (relative.includes("(")) return true;
 		return /\.(?:getter|setter|modify|read)\b/.test(relative) || relative.endsWith(".deinit");
 	}
@@ -1093,9 +1036,7 @@ class SwiftMetadataReader {
 			if (!this.isMethodLike(relative)) continue;
 
 			const type = owner.type;
-			const existing = type.methods?.find(
-				(method) => method.address === hexAddress(symbol.address)
-			);
+			const existing = type.methods?.find((method) => method.address === hexAddress(symbol.address));
 			if (existing) {
 				if (existing.source === "vtable" && /^vtable\[\d+\]$/.test(existing.name)) {
 					existing.name = name;
@@ -1164,8 +1105,7 @@ class SwiftMetadataReader {
 		if (cached !== undefined) return cached;
 
 		const plain = this.readStringAt(blobOffset);
-		const body =
-			plain && isMangledTypeName(plain) ? plain : this.parseSymbolicMangling(blobOffset);
+		const body = plain && isMangledTypeName(plain) ? plain : this.parseSymbolicMangling(blobOffset);
 		this.typeBodyCache.set(blobOffset, body);
 		return body;
 	}
@@ -1315,8 +1255,7 @@ class SwiftMetadataReader {
 		) {
 			const name = this.mangleIdentifier(this.descriptorName(descriptorOffset));
 			const parentOffset = this.relativeTarget(descriptorOffset + 4, true);
-			const parent =
-				parentOffset === null ? null : this.contextFragment(parentOffset, depth + 1);
+			const parent = parentOffset === null ? null : this.contextFragment(parentOffset, depth + 1);
 			if (name !== null && parent !== null) {
 				const suffix =
 					kind === CONTEXT_KIND_PROTOCOL
@@ -1373,11 +1312,7 @@ class SwiftMetadataReader {
 	 * Walk a context descriptor's parent chain. Module descriptors terminate the
 	 * chain; extensions and anonymous contexts are transparent.
 	 */
-	private resolveOwner(
-		descriptorOffset: number,
-		depth = 0,
-		seen = new Set<number>()
-	): ContextPath {
+	private resolveOwner(descriptorOffset: number, depth = 0, seen = new Set<number>()): ContextPath {
 		if (
 			depth > MAX_CONTEXT_DEPTH ||
 			seen.has(descriptorOffset) ||
@@ -1397,8 +1332,7 @@ class SwiftMetadataReader {
 			const name = this.descriptorName(descriptorOffset);
 			if (!name) return { module: "", path: [] };
 			const parentOffset = this.relativeTarget(descriptorOffset + 4, true);
-			const parent =
-				parentOffset === null ? null : this.resolveOwner(parentOffset, depth + 1, seen);
+			const parent = parentOffset === null ? null : this.resolveOwner(parentOffset, depth + 1, seen);
 			return {
 				module: parent?.module ?? "",
 				path: [...(parent?.path ?? []), name]
@@ -1412,9 +1346,7 @@ class SwiftMetadataReader {
 			// declared inside the extension.
 			const parentOffset = this.relativeTarget(descriptorOffset + 4, true);
 			const parent =
-				parentOffset === null
-					? { module: "", path: [] }
-					: this.resolveOwner(parentOffset, depth + 1, seen);
+				parentOffset === null ? { module: "", path: [] } : this.resolveOwner(parentOffset, depth + 1, seen);
 			const extended = this.typeAtPointer(descriptorOffset + 8);
 			if (!extended) return parent;
 
@@ -1425,9 +1357,7 @@ class SwiftMetadataReader {
 
 		if (kind === CONTEXT_KIND_ANONYMOUS) {
 			const parentOffset = this.relativeTarget(descriptorOffset + 4, true);
-			return parentOffset === null
-				? { module: "", path: [] }
-				: this.resolveOwner(parentOffset, depth + 1, seen);
+			return parentOffset === null ? { module: "", path: [] } : this.resolveOwner(parentOffset, depth + 1, seen);
 		}
 
 		return { module: "", path: [] };
@@ -1438,14 +1368,11 @@ class SwiftMetadataReader {
 		return this.contextFullName(context) || (this.descriptorName(descriptorOffset) ?? "");
 	}
 
-	private protocolNameAndOwner(
-		descriptorOffset: number
-	): { name: string; fullName: string; module: string } | null {
+	private protocolNameAndOwner(descriptorOffset: number): { name: string; fullName: string; module: string } | null {
 		const name = this.descriptorName(descriptorOffset);
 		if (!name) return null;
 		const parentOffset = this.relativeTarget(descriptorOffset + 4, true);
-		const owner =
-			parentOffset === null ? { module: "", path: [] } : this.resolveOwner(parentOffset);
+		const owner = parentOffset === null ? { module: "", path: [] } : this.resolveOwner(parentOffset);
 		return {
 			name,
 			fullName: this.contextFullName({ module: owner.module, path: [...owner.path, name] }),
@@ -1463,11 +1390,7 @@ class SwiftMetadataReader {
 
 	private parseFields(descriptorOffset: number): ParsedFields {
 		const fieldDescriptor = this.relativeTarget(descriptorOffset + 16);
-		if (
-			fieldDescriptor === null ||
-			fieldDescriptor + 16 > this.view.byteLength ||
-			this.fieldBudget <= 0
-		) {
+		if (fieldDescriptor === null || fieldDescriptor + 16 > this.view.byteLength || this.fieldBudget <= 0) {
 			return { fields: [], declared: 0 };
 		}
 
@@ -1546,16 +1469,10 @@ class SwiftMetadataReader {
 				if (entry + 4 > this.view.byteLength) break;
 
 				let descriptorOffset = this.relativeTarget(entry);
-				if (
-					descriptorOffset === null ||
-					!isTypeContextKind(this.descriptorKind(descriptorOffset))
-				) {
+				if (descriptorOffset === null || !isTypeContextKind(this.descriptorKind(descriptorOffset))) {
 					descriptorOffset = this.relativeTarget(entry, true);
 				}
-				if (
-					descriptorOffset === null ||
-					!isTypeContextKind(this.descriptorKind(descriptorOffset))
-				) {
+				if (descriptorOffset === null || !isTypeContextKind(this.descriptorKind(descriptorOffset))) {
 					continue;
 				}
 
@@ -1597,16 +1514,10 @@ class SwiftMetadataReader {
 				if (entry + 4 > this.view.byteLength) break;
 
 				let descriptorOffset = this.relativeTarget(entry);
-				if (
-					descriptorOffset === null ||
-					this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_PROTOCOL
-				) {
+				if (descriptorOffset === null || this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_PROTOCOL) {
 					descriptorOffset = this.relativeTarget(entry, true);
 				}
-				if (
-					descriptorOffset === null ||
-					this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_PROTOCOL
-				) {
+				if (descriptorOffset === null || this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_PROTOCOL) {
 					continue;
 				}
 
@@ -1619,9 +1530,7 @@ class SwiftMetadataReader {
 					fullName: parsed.fullName,
 					module: parsed.module,
 					requirementCount:
-						requirementCount > 0 && requirementCount <= MAX_REQUIREMENTS
-							? requirementCount
-							: 0,
+						requirementCount > 0 && requirementCount <= MAX_REQUIREMENTS ? requirementCount : 0,
 					conformingTypes: []
 				};
 				const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
@@ -1629,10 +1538,7 @@ class SwiftMetadataReader {
 
 				if (this.protocolByFullName.has(protocol.fullName)) continue;
 
-				const requirements = this.readProtocolRequirements(
-					descriptorOffset,
-					protocol.requirementCount
-				);
+				const requirements = this.readProtocolRequirements(descriptorOffset, protocol.requirementCount);
 				if (requirements.length > 0) protocol.requirements = requirements;
 				this.protocolRequirementsByDescriptor.set(descriptorOffset, requirements);
 
@@ -1679,10 +1585,7 @@ class SwiftMetadataReader {
 		}
 
 		const protocolOffset = vmaddrToFileOffset(protocolVm, this.segments);
-		if (
-			protocolOffset === null ||
-			this.descriptorKind(protocolOffset) !== CONTEXT_KIND_PROTOCOL
-		) {
+		if (protocolOffset === null || this.descriptorKind(protocolOffset) !== CONTEXT_KIND_PROTOCOL) {
 			return null;
 		}
 
@@ -1811,13 +1714,5 @@ export function extractSwiftMetadata(
 	rebaseMap: Map<number, bigint> = new Map(),
 	symbols: readonly SwiftSymbol[] = []
 ): SwiftMetadata {
-	return new SwiftMetadataReader(
-		buffer,
-		segments,
-		littleEndian,
-		is64Bit,
-		bindMap,
-		rebaseMap,
-		symbols
-	).extract();
+	return new SwiftMetadataReader(buffer, segments, littleEndian, is64Bit, bindMap, rebaseMap, symbols).extract();
 }

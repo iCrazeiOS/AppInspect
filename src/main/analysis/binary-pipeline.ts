@@ -8,13 +8,7 @@
 
 import * as fs from "node:fs";
 
-import {
-	type ArchPreference,
-	archMatches,
-	CPU_TYPE_ARM64,
-	describeArchs,
-	formatArch
-} from "../../shared/arch";
+import { type ArchPreference, archMatches, CPU_TYPE_ARM64, describeArchs, formatArch } from "../../shared/arch";
 import type {
 	AnalysisResult,
 	BinaryHardening,
@@ -71,8 +65,7 @@ import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./sec
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
 
 /** Yield to the event loop so the UI stays responsive during heavy parsing. */
-export const yieldToEventLoop = (): Promise<void> =>
-	new Promise((resolve) => setImmediate(resolve));
+export const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 export interface BinaryAnalysisResult {
 	header: MachOHeader;
@@ -213,9 +206,7 @@ export async function analyseBinaryFile(
 	let machoFile: MachOFile | null = null;
 	let archError: string | null = null;
 	const preference: ArchPreference | null =
-		preferredCpuType != null
-			? { cpuType: preferredCpuType, cpuSubtype: preferredCpuSubtype }
-			: null;
+		preferredCpuType != null ? { cpuType: preferredCpuType, cpuSubtype: preferredCpuSubtype } : null;
 
 	try {
 		const fatResult = parseFatHeader(buffer);
@@ -230,9 +221,7 @@ export async function analyseBinaryFile(
 
 			// Select the requested arch when one was supplied, otherwise prefer
 			// arm64 and fall back to the first available slice.
-			const preferredArch = preference
-				? parsedSlices.find((a) => archMatches(a, preference))
-				: undefined;
+			const preferredArch = preference ? parsedSlices.find((a) => archMatches(a, preference)) : undefined;
 			if (preference && !preferredArch && !isThinPlaceholder) {
 				archError = `Requested architecture ${formatArch(
 					preference.cpuType,
@@ -250,10 +239,7 @@ export async function analyseBinaryFile(
 				// For thin binaries (offset=0, size=full), this is a no-op.
 				fatSliceOffset = selectedArch.offset;
 				if (selectedArch.offset > 0) {
-					buffer = buffer.slice(
-						selectedArch.offset,
-						selectedArch.offset + selectedArch.size
-					);
+					buffer = buffer.slice(selectedArch.offset, selectedArch.offset + selectedArch.size);
 				}
 
 				const headerResult = parseMachOHeader(buffer, 0);
@@ -399,8 +385,7 @@ export async function analyseBinaryFile(
 
 	// Strings (CFString resolution), ObjC and Swift need the fixup maps.
 	// Header/symbol/size-only scans can skip them.
-	const needsFixups =
-		!isEncrypted && (!options.skipStrings || !options.skipObjC || !options.skipSwift);
+	const needsFixups = !isEncrypted && !(options.skipStrings && options.skipObjC && options.skipSwift);
 	const needsObjectImage = header.filetype === MH_OBJECT && (needsFixups || !options.skipSize);
 
 	// Step 7: Build chained fixup map
@@ -416,13 +401,7 @@ export async function analyseBinaryFile(
 	const fileSize = buffer.byteLength;
 	try {
 		if (needsObjectImage) {
-			const image = buildObjectImage(
-				buffer,
-				lcResult,
-				header.cputype,
-				machoFile.littleEndian,
-				machoFile.is64Bit
-			);
+			const image = buildObjectImage(buffer, lcResult, header.cputype, machoFile.littleEndian, machoFile.is64Bit);
 			buffer = image.buffer;
 			segments = image.segments;
 			sizeLayout = {
@@ -444,12 +423,7 @@ export async function analyseBinaryFile(
 		} else if (needsFixups && lcResult.bindInfo) {
 			// Classic LC_DYLD_INFO binaries (older or dual-arch tweaks) describe external
 			// pointer binds with opcodes instead of chained fixups.
-			bindMap = buildClassicBindMap(
-				buffer,
-				lcResult.bindInfo,
-				lcResult.segments,
-				machoFile.is64Bit
-			);
+			bindMap = buildClassicBindMap(buffer, lcResult.bindInfo, lcResult.segments, machoFile.is64Bit);
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -563,13 +537,7 @@ export async function analyseBinaryFile(
 			machoFile.littleEndian,
 			machoFile.is64Bit
 		);
-		enrichMethodsFromSymbols(
-			classes,
-			rawSymbols,
-			categories,
-			protocolDetails,
-			msgSendSelectors
-		);
+		enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors);
 	}
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)
@@ -598,11 +566,10 @@ export async function analyseBinaryFile(
 			// Export-trie entries are offsets from the image base (the __TEXT vmaddr)
 			const imageBase = textSeg?.vmaddr ?? 0n;
 			const exports = lcResult.exportTrieInfo
-				? parseExportTrie(
-						buffer,
-						lcResult.exportTrieInfo.offset,
-						lcResult.exportTrieInfo.size
-					).map((e) => ({ ...e, address: e.address + imageBase }))
+				? parseExportTrie(buffer, lcResult.exportTrieInfo.offset, lcResult.exportTrieInfo.size).map((e) => ({
+						...e,
+						address: e.address + imageBase
+					}))
 				: [];
 			// ObjC method lists name implementations even in fully stripped binaries
 			const methodSymbols: ParserSymbol[] = classes.flatMap((cls) =>
@@ -635,10 +602,7 @@ export async function analyseBinaryFile(
 	// absent) a readable prototype decoded from its type encoding, and drop internals.
 	// Class methods are already filtered to named-only by enrichment, so only categories
 	// and protocols still carry unnamed entries.
-	const describeIfUnnamed = (
-		m: (typeof classes)[number]["methods"][number],
-		isInstance: boolean
-	) => {
+	const describeIfUnnamed = (m: (typeof classes)[number]["methods"][number], isInstance: boolean) => {
 		if (m.selector === "") m.signature = describeUnnamedMethod(m.signature, isInstance);
 		delete m._imp;
 		delete m._nameOffset;
@@ -757,8 +721,7 @@ export async function analyseBinaryFile(
 							const names = stringXrefs.get(offset);
 							if (names && names.length > 0) {
 								const raw = names[0]!;
-								finding.functionName =
-									demangleSwiftSymbol(raw) ?? formatFunctionName(raw);
+								finding.functionName = demangleSwiftSymbol(raw) ?? formatFunctionName(raw);
 							}
 						}
 					}

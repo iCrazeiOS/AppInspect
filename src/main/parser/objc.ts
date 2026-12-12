@@ -251,12 +251,7 @@ export function resolvePointer(
 
 	// If segments provided and raw pointer doesn't resolve, try shared cache fixup
 	// (only relevant for 64-bit, 32-bit binaries don't use shared cache)
-	if (
-		is64Bit &&
-		segments &&
-		raw !== 0n &&
-		vmaddrToFileOffset(raw & POINTER_MASK, segments) === null
-	) {
+	if (is64Bit && segments && raw !== 0n && vmaddrToFileOffset(raw & POINTER_MASK, segments) === null) {
 		return resolveSharedCachePointer(raw, segments);
 	}
 
@@ -417,11 +412,7 @@ function parseTypeEncoding(enc: string): string[] {
  * Build a full ObjC method signature string from selector and type encoding.
  * e.g. "-(void)initWithFrame:(CGRect)frame style:(NSInteger)style"
  */
-export function buildMethodSignature(
-	selector: string,
-	typeEncoding: string,
-	isInstance = true
-): string {
+export function buildMethodSignature(selector: string, typeEncoding: string, isInstance = true): string {
 	const types = parseTypeEncoding(typeEncoding);
 	const prefix = isInstance ? "-" : "+";
 
@@ -726,18 +717,13 @@ export function enrichMethodsFromSymbols(
 	const collateralNeedsEnrichment =
 		categories.some((c) => c.methods.some((m) => m.selector === "")) ||
 		protocols.some((p) =>
-			[
-				p.instanceMethods,
-				p.classMethods,
-				p.optionalInstanceMethods,
-				p.optionalClassMethods
-			].some((methods) => methods.some((m) => m.selector === ""))
+			[p.instanceMethods, p.classMethods, p.optionalInstanceMethods, p.optionalClassMethods].some((methods) =>
+				methods.some((m) => m.selector === "")
+			)
 		);
 
 	if (
-		(classesNeedingEnrichment.length === 0 &&
-			classesWithNoMethods.length === 0 &&
-			!collateralNeedsEnrichment) ||
+		(classesNeedingEnrichment.length === 0 && classesWithNoMethods.length === 0 && !collateralNeedsEnrichment) ||
 		symbols.length === 0
 	) {
 		return;
@@ -810,9 +796,7 @@ export function enrichMethodsFromSymbols(
 		if (!byAddress) continue;
 		for (const m of cls.methods) {
 			if (m.selector !== "" || m._imp === undefined) continue;
-			const candidates = byAddress
-				.get(m._imp)
-				?.filter((s) => (s.prefix === "+") === !!m._isClassMethod);
+			const candidates = byAddress.get(m._imp)?.filter((s) => (s.prefix === "+") === !!m._isClassMethod);
 			if (!candidates || candidates.length !== 1) continue;
 			const selector = candidates[0]!.selector;
 			nameMethod(m, selector, !m._isClassMethod);
@@ -885,10 +869,8 @@ export function enrichMethodsFromSymbols(
 		if (selector !== undefined) nameMethod(m, selector, isInstance);
 	};
 	if (offsetToSelector.size > 0) {
-		for (const cls of classesNeedingEnrichment)
-			for (const m of cls.methods) fillFromOffset(m, !m._isClassMethod);
-		for (const cat of categories)
-			for (const m of cat.methods) fillFromOffset(m, !m._isClassMethod);
+		for (const cls of classesNeedingEnrichment) for (const m of cls.methods) fillFromOffset(m, !m._isClassMethod);
+		for (const cat of categories) for (const m of cat.methods) fillFromOffset(m, !m._isClassMethod);
 		for (const p of protocols) {
 			for (const m of p.instanceMethods) fillFromOffset(m, true);
 			for (const m of p.classMethods) fillFromOffset(m, false);
@@ -940,10 +922,8 @@ export function enrichMethodsFromSymbols(
 			if (countArgsFromEncoding(m.signature) !== (selector.match(/:/g) || []).length) return;
 			nameMethod(m, selector, isInstance);
 		};
-		for (const cls of classesNeedingEnrichment)
-			for (const m of cls.methods) fillFromPool(m, !m._isClassMethod);
-		for (const cat of categories)
-			for (const m of cat.methods) fillFromPool(m, !m._isClassMethod);
+		for (const cls of classesNeedingEnrichment) for (const m of cls.methods) fillFromPool(m, !m._isClassMethod);
+		for (const cat of categories) for (const m of cat.methods) fillFromPool(m, !m._isClassMethod);
 		for (const p of protocols) {
 			for (const m of p.instanceMethods) fillFromPool(m, true);
 			for (const m of p.classMethods) fillFromPool(m, false);
@@ -960,15 +940,9 @@ export function enrichMethodsFromSymbols(
 			continue;
 		}
 		// Symbols already placed by the offset pass are off the table.
-		const assigned = new Set(
-			cls.methods.filter((m) => m.selector !== "").map((m) => m.selector)
-		);
-		const symInstanceMethods = symMethods.filter(
-			(m) => m.prefix === "-" && !assigned.has(m.selector)
-		);
-		const symClassMethods = symMethods.filter(
-			(m) => m.prefix === "+" && !assigned.has(m.selector)
-		);
+		const assigned = new Set(cls.methods.filter((m) => m.selector !== "").map((m) => m.selector));
+		const symInstanceMethods = symMethods.filter((m) => m.prefix === "-" && !assigned.has(m.selector));
+		const symClassMethods = symMethods.filter((m) => m.prefix === "+" && !assigned.has(m.selector));
 
 		const matchMethodGroup = (symGroup: typeof symInstanceMethods, isClassMethod: boolean) => {
 			const byArgCount = new Map<number, { method: ObjCMethod; enc: string }[]>();
@@ -985,10 +959,7 @@ export function enrichMethodsFromSymbols(
 			for (const [argc, entries] of byArgCount) {
 				const matchingSyms = symGroup
 					.map((s, i) => ({ s, i }))
-					.filter(
-						({ s, i }) =>
-							!usedSymbols.has(i) && (s.selector.match(/:/g) || []).length === argc
-					);
+					.filter(({ s, i }) => !usedSymbols.has(i) && (s.selector.match(/:/g) || []).length === argc);
 
 				const limit = Math.min(entries.length, matchingSyms.length);
 				for (let j = 0; j < limit; j++) {
@@ -1009,8 +980,7 @@ export function enrichMethodsFromSymbols(
 			);
 			for (let j = 0; j < Math.min(remainingMethods.length, remainingSyms.length); j++) {
 				remainingMethods[j]!.selector = remainingSyms[j]!.selector;
-				remainingMethods[j]!.signature =
-					`${remainingSyms[j]!.prefix}${remainingSyms[j]!.selector}`;
+				remainingMethods[j]!.signature = `${remainingSyms[j]!.prefix}${remainingSyms[j]!.selector}`;
 			}
 		};
 
@@ -1116,14 +1086,7 @@ function parseMethodList(
 
 			if (selectorRefFileOffset >= 0 && selectorRefFileOffset + ptrSize <= view.byteLength) {
 				// Normal case: selref is within the file
-				const selectorVmaddr = resolvePointer(
-					view,
-					selectorRefFileOffset,
-					rebaseMap,
-					le,
-					segments,
-					is64Bit
-				);
+				const selectorVmaddr = resolvePointer(view, selectorRefFileOffset, rebaseMap, le, segments, is64Bit);
 				if (selectorVmaddr !== 0n) {
 					const selectorFileOffset = vmaddrToFileOffset(selectorVmaddr, segments);
 					if (selectorFileOffset !== null) {
@@ -1143,14 +1106,7 @@ function parseMethodList(
 				// within our file. Try looking up the selref in our local selrefs.
 				const localSelrefOff = vmaddrToFileOffset(selrefVmaddr, segments);
 				if (localSelrefOff !== null) {
-					const selVmaddr = resolvePointer(
-						view,
-						localSelrefOff,
-						rebaseMap,
-						le,
-						segments,
-						is64Bit
-					);
+					const selVmaddr = resolvePointer(view, localSelrefOff, rebaseMap, le, segments, is64Bit);
 					if (selVmaddr !== 0n) {
 						const selOff = vmaddrToFileOffset(selVmaddr, segments);
 						if (selOff !== null) name = readString(view, selOff);
@@ -1166,9 +1122,7 @@ function parseMethodList(
 			const typesRelOffset = view.getInt32(entryOffset + 4, le);
 			const typesFileOffset = entryOffset + 4 + typesRelOffset;
 			const typeEncoding =
-				typesFileOffset >= 0 && typesFileOffset < view.byteLength
-					? readString(view, typesFileOffset)
-					: "";
+				typesFileOffset >= 0 && typesFileOffset < view.byteLength ? readString(view, typesFileOffset) : "";
 
 			// imp_offset is relative to its own position (zero for protocol methods)
 			const impRelOffset = view.getInt32(entryOffset + 8, le);
@@ -1182,10 +1136,7 @@ function parseMethodList(
 			// offset so identical selectors in other method lists can be back-filled.
 			methods.push({
 				selector: name,
-				signature:
-					name.length > 0
-						? buildMethodSignature(name, typeEncoding, isInstance)
-						: typeEncoding,
+				signature: name.length > 0 ? buildMethodSignature(name, typeEncoding, isInstance) : typeEncoding,
 				...(!isInstance && { _isClassMethod: true }),
 				...(imp !== 0n && { _imp: imp }),
 				...(name.length === 0 && { _nameOffset: nameRelOffset })
@@ -1211,14 +1162,7 @@ function parseMethodList(
 			if (name.length === 0) continue;
 
 			// types pointer at offset ptrSize within the entry
-			const typesVmaddr = resolvePointer(
-				view,
-				entryOffset + ptrSize,
-				rebaseMap,
-				le,
-				segments,
-				is64Bit
-			);
+			const typesVmaddr = resolvePointer(view, entryOffset + ptrSize, rebaseMap, le, segments, is64Bit);
 			let typeEncoding = "";
 			if (typesVmaddr !== 0n) {
 				const typesFileOffset = vmaddrToFileOffset(typesVmaddr, segments);
@@ -1229,14 +1173,7 @@ function parseMethodList(
 
 			const imp =
 				entryOffset + ptrSize * 3 <= view.byteLength
-					? resolvePointer(
-							view,
-							entryOffset + ptrSize * 2,
-							rebaseMap,
-							le,
-							segments,
-							is64Bit
-						)
+					? resolvePointer(view, entryOffset + ptrSize * 2, rebaseMap, le, segments, is64Bit)
 					: 0n;
 
 			methods.push({
@@ -1292,29 +1229,14 @@ function parseIvarList(
 			}
 		}
 
-		const nameVmaddr = resolvePointer(
-			view,
-			entryOffset + ptrSize,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const nameVmaddr = resolvePointer(view, entryOffset + ptrSize, rebaseMap, le, segments, is64Bit);
 		const nameFileOffset = nameVmaddr !== 0n ? vmaddrToFileOffset(nameVmaddr, segments) : null;
 		const name = nameFileOffset !== null ? readString(view, nameFileOffset) : "";
 		if (name.length === 0) continue;
 
-		const typeVmaddr = resolvePointer(
-			view,
-			entryOffset + ptrSize * 2,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const typeVmaddr = resolvePointer(view, entryOffset + ptrSize * 2, rebaseMap, le, segments, is64Bit);
 		const typeFileOffset = typeVmaddr !== 0n ? vmaddrToFileOffset(typeVmaddr, segments) : null;
-		const type =
-			typeFileOffset !== null ? decodeSingleType(readString(view, typeFileOffset)) : "";
+		const type = typeFileOffset !== null ? decodeSingleType(readString(view, typeFileOffset)) : "";
 
 		ivars.push({ name, type, offset });
 	}
@@ -1355,14 +1277,7 @@ function parsePropertyList(
 		const name = nameFileOffset !== null ? readString(view, nameFileOffset) : "";
 		if (name.length === 0) continue;
 
-		const attrVmaddr = resolvePointer(
-			view,
-			entryOffset + ptrSize,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const attrVmaddr = resolvePointer(view, entryOffset + ptrSize, rebaseMap, le, segments, is64Bit);
 		const attrFileOffset = attrVmaddr !== 0n ? vmaddrToFileOffset(attrVmaddr, segments) : null;
 		const attributes = attrFileOffset !== null ? readString(view, attrFileOffset) : "";
 		const { type, attributeList, ivar } = decodePropertyAttributes(attributes);
@@ -1395,16 +1310,7 @@ function parseMethodListField(
 	if (listVmaddr === 0n) return [];
 	const listFileOffset = vmaddrToFileOffset(listVmaddr, segments);
 	if (listFileOffset === null) return [];
-	return parseMethodList(
-		view,
-		listFileOffset,
-		segments,
-		rebaseMap,
-		le,
-		listVmaddr,
-		isInstance,
-		is64Bit
-	);
+	return parseMethodList(view, listFileOffset, segments, rebaseMap, le, listVmaddr, isInstance, is64Bit);
 }
 
 /** Resolve an ivar-list pointer field to its parsed ivars, or []. */
@@ -1461,28 +1367,14 @@ function readClassNameAt(
 	const dataOffset = is64Bit ? CLASS_T_DATA_OFFSET_64 : CLASS_T_DATA_OFFSET_32;
 	const roNameOffset = is64Bit ? CLASS_RO_NAME_OFFSET_64 : CLASS_RO_NAME_OFFSET_32;
 
-	let dataVmaddr = resolvePointer(
-		view,
-		classFileOffset + dataOffset,
-		rebaseMap,
-		le,
-		segments,
-		is64Bit
-	);
+	let dataVmaddr = resolvePointer(view, classFileOffset + dataOffset, rebaseMap, le, segments, is64Bit);
 	if (is64Bit) dataVmaddr = dataVmaddr & POINTER_MASK;
 	if (dataVmaddr === 0n) return "";
 
 	const roFileOffset = vmaddrToFileOffset(dataVmaddr, segments);
 	if (roFileOffset === null) return "";
 
-	const nameVmaddr = resolvePointer(
-		view,
-		roFileOffset + roNameOffset,
-		rebaseMap,
-		le,
-		segments,
-		is64Bit
-	);
+	const nameVmaddr = resolvePointer(view, roFileOffset + roNameOffset, rebaseMap, le, segments, is64Bit);
 	if (nameVmaddr === 0n) return "";
 	const nameFileOffset = vmaddrToFileOffset(nameVmaddr, segments);
 	if (nameFileOffset === null) return "";
@@ -1543,13 +1435,9 @@ function parseClass(
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
 	const roNameOffset = is64Bit ? CLASS_RO_NAME_OFFSET_64 : CLASS_RO_NAME_OFFSET_32;
 	const roMethodsOffset = is64Bit ? CLASS_RO_METHODS_OFFSET_64 : CLASS_RO_METHODS_OFFSET_32;
-	const roBaseProtocolsOffset = is64Bit
-		? CLASS_RO_BASEPROTOCOLS_OFFSET_64
-		: CLASS_RO_BASEPROTOCOLS_OFFSET_32;
+	const roBaseProtocolsOffset = is64Bit ? CLASS_RO_BASEPROTOCOLS_OFFSET_64 : CLASS_RO_BASEPROTOCOLS_OFFSET_32;
 	const roIvarsOffset = is64Bit ? CLASS_RO_IVARS_OFFSET_64 : CLASS_RO_IVARS_OFFSET_32;
-	const roBasePropertiesOffset = is64Bit
-		? CLASS_RO_BASEPROPERTIES_OFFSET_64
-		: CLASS_RO_BASEPROPERTIES_OFFSET_32;
+	const roBasePropertiesOffset = is64Bit ? CLASS_RO_BASEPROPERTIES_OFFSET_64 : CLASS_RO_BASEPROPERTIES_OFFSET_32;
 	const superclassOffset = is64Bit ? CLASS_T_SUPERCLASS_OFFSET_64 : CLASS_T_SUPERCLASS_OFFSET_32;
 
 	// Read class_t.data pointer
@@ -1595,14 +1483,7 @@ function parseClass(
 
 	// baseMethods pointer within class_ro_t
 	const baseMethodsFieldOffset = roFileOffset + roMethodsOffset;
-	const baseMethodsVmaddr = resolvePointer(
-		view,
-		baseMethodsFieldOffset,
-		rebaseMap,
-		le,
-		segments,
-		is64Bit
-	);
+	const baseMethodsVmaddr = resolvePointer(view, baseMethodsFieldOffset, rebaseMap, le, segments, is64Bit);
 
 	let methods: ObjCMethod[] = [];
 	if (baseMethodsVmaddr !== 0n) {
@@ -1625,38 +1506,17 @@ function parseClass(
 	let protocols: string[] = [];
 	const baseProtocolsFieldOffset = roFileOffset + roBaseProtocolsOffset;
 	if (baseProtocolsFieldOffset + ptrSize <= view.byteLength) {
-		const baseProtocolsVmaddr = resolvePointer(
-			view,
-			baseProtocolsFieldOffset,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const baseProtocolsVmaddr = resolvePointer(view, baseProtocolsFieldOffset, rebaseMap, le, segments, is64Bit);
 		if (baseProtocolsVmaddr !== 0n) {
 			const protocolListFileOffset = vmaddrToFileOffset(baseProtocolsVmaddr, segments);
 			if (protocolListFileOffset !== null) {
-				protocols = parseProtocolListAt(
-					view,
-					protocolListFileOffset,
-					segments,
-					rebaseMap,
-					le,
-					is64Bit
-				);
+				protocols = parseProtocolListAt(view, protocolListFileOffset, segments, rebaseMap, le, is64Bit);
 			}
 		}
 	}
 
 	// ivars within class_ro_t
-	const ivars = parseIvarListField(
-		view,
-		roFileOffset + roIvarsOffset,
-		segments,
-		rebaseMap,
-		le,
-		is64Bit
-	);
+	const ivars = parseIvarListField(view, roFileOffset + roIvarsOffset, segments, rebaseMap, le, is64Bit);
 
 	// baseProperties within class_ro_t
 	const properties = parsePropertyListField(
@@ -1677,14 +1537,7 @@ function parseClass(
 	if (isaVmaddr !== 0n) {
 		const metaclassOff = vmaddrToFileOffset(isaVmaddr, segments);
 		if (metaclassOff !== null && metaclassOff + classSize <= view.byteLength) {
-			let metaDataVmaddr = resolvePointer(
-				view,
-				metaclassOff + dataOffset,
-				rebaseMap,
-				le,
-				segments,
-				is64Bit
-			);
+			let metaDataVmaddr = resolvePointer(view, metaclassOff + dataOffset, rebaseMap, le, segments, is64Bit);
 			if (is64Bit) {
 				metaDataVmaddr = metaDataVmaddr & POINTER_MASK;
 			}
@@ -1752,19 +1605,14 @@ function parseCategories(
 
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
 	const clsOffset = is64Bit ? CATEGORY_CLS_OFFSET_64 : CATEGORY_CLS_OFFSET_32;
-	const instMethodsOffset = is64Bit
-		? CATEGORY_INSTANCE_METHODS_OFFSET_64
-		: CATEGORY_INSTANCE_METHODS_OFFSET_32;
-	const classMethodsOffset = is64Bit
-		? CATEGORY_CLASS_METHODS_OFFSET_64
-		: CATEGORY_CLASS_METHODS_OFFSET_32;
+	const instMethodsOffset = is64Bit ? CATEGORY_INSTANCE_METHODS_OFFSET_64 : CATEGORY_INSTANCE_METHODS_OFFSET_32;
+	const classMethodsOffset = is64Bit ? CATEGORY_CLASS_METHODS_OFFSET_64 : CATEGORY_CLASS_METHODS_OFFSET_32;
 	const protocolsOffset = is64Bit ? CATEGORY_PROTOCOLS_OFFSET_64 : CATEGORY_PROTOCOLS_OFFSET_32;
 	const instPropertiesOffset = is64Bit
 		? CATEGORY_INSTANCE_PROPERTIES_OFFSET_64
 		: CATEGORY_INSTANCE_PROPERTIES_OFFSET_32;
 
-	const sectionOffset =
-		vmaddrToFileOffset(catlistSection.addr, segments) ?? catlistSection.offset;
+	const sectionOffset = vmaddrToFileOffset(catlistSection.addr, segments) ?? catlistSection.offset;
 	const pointerCount = Math.floor(Number(catlistSection.size) / ptrSize);
 
 	const categories: ObjCCategory[] = [];
@@ -1798,24 +1646,8 @@ function parseCategories(
 		);
 
 		const methods = [
-			...parseMethodListField(
-				view,
-				catFileOffset + instMethodsOffset,
-				segments,
-				rebaseMap,
-				le,
-				is64Bit,
-				true
-			),
-			...parseMethodListField(
-				view,
-				catFileOffset + classMethodsOffset,
-				segments,
-				rebaseMap,
-				le,
-				is64Bit,
-				false
-			)
+			...parseMethodListField(view, catFileOffset + instMethodsOffset, segments, rebaseMap, le, is64Bit, true),
+			...parseMethodListField(view, catFileOffset + classMethodsOffset, segments, rebaseMap, le, is64Bit, false)
 		];
 
 		const properties = parsePropertyListField(
@@ -1828,25 +1660,11 @@ function parseCategories(
 		);
 
 		let protocols: string[] = [];
-		const protocolsVmaddr = resolvePointer(
-			view,
-			catFileOffset + protocolsOffset,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const protocolsVmaddr = resolvePointer(view, catFileOffset + protocolsOffset, rebaseMap, le, segments, is64Bit);
 		if (protocolsVmaddr !== 0n) {
 			const protocolListFileOffset = vmaddrToFileOffset(protocolsVmaddr, segments);
 			if (protocolListFileOffset !== null) {
-				protocols = parseProtocolListAt(
-					view,
-					protocolListFileOffset,
-					segments,
-					rebaseMap,
-					le,
-					is64Bit
-				);
+				protocols = parseProtocolListAt(view, protocolListFileOffset, segments, rebaseMap, le, is64Bit);
 			}
 		}
 
@@ -1879,9 +1697,7 @@ function parseProtocolListAt(
 	// Read count (pointer-sized)
 	if (listFileOffset + ptrSize > view.byteLength) return [];
 
-	const count = is64Bit
-		? Number(view.getBigUint64(listFileOffset, le))
-		: view.getUint32(listFileOffset, le);
+	const count = is64Bit ? Number(view.getBigUint64(listFileOffset, le)) : view.getUint32(listFileOffset, le);
 
 	if (count === 0 || count > 10_000) return [];
 
@@ -1904,14 +1720,7 @@ function parseProtocolListAt(
 		// protocol_t.mangledName
 		if (protoFileOffset + protoNameOffset + ptrSize > view.byteLength) continue;
 
-		const nameVmaddr = resolvePointer(
-			view,
-			protoFileOffset + protoNameOffset,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const nameVmaddr = resolvePointer(view, protoFileOffset + protoNameOffset, rebaseMap, le, segments, is64Bit);
 		if (nameVmaddr === 0n) continue;
 
 		const nameFileOffset = vmaddrToFileOffset(nameVmaddr, segments);
@@ -1938,32 +1747,17 @@ function parseProtocolDetail(
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
 	const nameOffset = is64Bit ? PROTOCOL_NAME_OFFSET_64 : PROTOCOL_NAME_OFFSET_32;
 	const protocolsOffset = is64Bit ? PROTOCOL_PROTOCOLS_OFFSET_64 : PROTOCOL_PROTOCOLS_OFFSET_32;
-	const instMethodsOffset = is64Bit
-		? PROTOCOL_INSTANCE_METHODS_OFFSET_64
-		: PROTOCOL_INSTANCE_METHODS_OFFSET_32;
-	const classMethodsOffset = is64Bit
-		? PROTOCOL_CLASS_METHODS_OFFSET_64
-		: PROTOCOL_CLASS_METHODS_OFFSET_32;
+	const instMethodsOffset = is64Bit ? PROTOCOL_INSTANCE_METHODS_OFFSET_64 : PROTOCOL_INSTANCE_METHODS_OFFSET_32;
+	const classMethodsOffset = is64Bit ? PROTOCOL_CLASS_METHODS_OFFSET_64 : PROTOCOL_CLASS_METHODS_OFFSET_32;
 	const optInstMethodsOffset = is64Bit
 		? PROTOCOL_OPT_INSTANCE_METHODS_OFFSET_64
 		: PROTOCOL_OPT_INSTANCE_METHODS_OFFSET_32;
-	const optClassMethodsOffset = is64Bit
-		? PROTOCOL_OPT_CLASS_METHODS_OFFSET_64
-		: PROTOCOL_OPT_CLASS_METHODS_OFFSET_32;
-	const propertiesOffset = is64Bit
-		? PROTOCOL_INSTANCE_PROPERTIES_OFFSET_64
-		: PROTOCOL_INSTANCE_PROPERTIES_OFFSET_32;
+	const optClassMethodsOffset = is64Bit ? PROTOCOL_OPT_CLASS_METHODS_OFFSET_64 : PROTOCOL_OPT_CLASS_METHODS_OFFSET_32;
+	const propertiesOffset = is64Bit ? PROTOCOL_INSTANCE_PROPERTIES_OFFSET_64 : PROTOCOL_INSTANCE_PROPERTIES_OFFSET_32;
 
 	// Read name
 	if (protoFileOffset + nameOffset + ptrSize > view.byteLength) return null;
-	const nameVmaddr = resolvePointer(
-		view,
-		protoFileOffset + nameOffset,
-		rebaseMap,
-		le,
-		segments,
-		is64Bit
-	);
+	const nameVmaddr = resolvePointer(view, protoFileOffset + nameOffset, rebaseMap, le, segments, is64Bit);
 	if (nameVmaddr === 0n) return null;
 	const nameFileOffset = vmaddrToFileOffset(nameVmaddr, segments);
 	if (nameFileOffset === null) return null;
@@ -1973,14 +1767,7 @@ function parseProtocolDetail(
 	// Helper to parse a method list pointer
 	const parseMethodsAt = (offset: number, isClassMethod: boolean): ObjCMethod[] => {
 		if (protoFileOffset + offset + ptrSize > view.byteLength) return [];
-		const methodsVmaddr = resolvePointer(
-			view,
-			protoFileOffset + offset,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const methodsVmaddr = resolvePointer(view, protoFileOffset + offset, rebaseMap, le, segments, is64Bit);
 		if (methodsVmaddr === 0n) return [];
 		const methodsFileOffset = vmaddrToFileOffset(methodsVmaddr, segments);
 		if (methodsFileOffset === null) return [];
@@ -1999,14 +1786,7 @@ function parseProtocolDetail(
 	// Helper to resolve a protocol_t pointer field to a file offset.
 	const pointerFieldToOffset = (offset: number): number | null => {
 		if (protoFileOffset + offset + ptrSize > view.byteLength) return null;
-		const vmaddr = resolvePointer(
-			view,
-			protoFileOffset + offset,
-			rebaseMap,
-			le,
-			segments,
-			is64Bit
-		);
+		const vmaddr = resolvePointer(view, protoFileOffset + offset, rebaseMap, le, segments, is64Bit);
 		if (vmaddr === 0n) return null;
 		return vmaddrToFileOffset(is64Bit ? vmaddr & POINTER_MASK : vmaddr, segments);
 	};
@@ -2046,8 +1826,7 @@ function parseProtocolsWithDetails(
 	if (!protolistSection) return { names: [], details: [] };
 
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
-	const sectionOffset =
-		vmaddrToFileOffset(protolistSection.addr, segments) ?? protolistSection.offset;
+	const sectionOffset = vmaddrToFileOffset(protolistSection.addr, segments) ?? protolistSection.offset;
 	const sectionSize = Number(protolistSection.size);
 	const pointerCount = Math.floor(sectionSize / ptrSize);
 
@@ -2122,8 +1901,7 @@ export function extractObjCMetadata(
 	if (classlistSection) {
 		// Use vmaddr→fileoff mapping instead of section.offset, because
 		// dyld_shared_cache extracted binaries have stale section offsets.
-		const sectionOffset =
-			vmaddrToFileOffset(classlistSection.addr, segments) ?? classlistSection.offset;
+		const sectionOffset = vmaddrToFileOffset(classlistSection.addr, segments) ?? classlistSection.offset;
 		const sectionSize = Number(classlistSection.size);
 		const pointerCount = Math.floor(sectionSize / ptrSize);
 
@@ -2146,15 +1924,7 @@ export function extractObjCMetadata(
 			if (classFileOffset === null) continue;
 
 			// Steps 3-5: Parse the class
-			const cls = parseClass(
-				view,
-				classFileOffset,
-				segments,
-				rebaseMap,
-				le,
-				is64Bit,
-				bindMap
-			);
+			const cls = parseClass(view, classFileOffset, segments, rebaseMap, le, is64Bit, bindMap);
 			if (cls) {
 				result.classes.push(cls);
 			}

@@ -34,8 +34,7 @@ export function readHexAt(
 		const absOffset = fatSliceOffset + offset;
 
 		// Compute the logical binary slice size
-		const sliceSize =
-			fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
+		const sliceSize = fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
 
 		if (absOffset >= fileSize) {
 			return { offset, length: 0, data: [], fileSize: sliceSize };
@@ -72,8 +71,7 @@ export function searchHexInFile(
 		const stat = fs.fstatSync(fd);
 		const fileSize = stat.size;
 		const absStart = fatSliceOffset + regionOffset;
-		const sliceSize =
-			fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
+		const sliceSize = fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
 		const safeRegionSize = Math.min(regionSize, sliceSize - regionOffset);
 
 		if (absStart >= fileSize || safeRegionSize <= 0) {
@@ -151,9 +149,7 @@ export function formatHexdump(data: number[], offset: number): string {
 		}
 		const hexLeft = hexParts.slice(0, 8).join(" ");
 		const hexRight = hexParts.slice(8).join(" ");
-		const ascii = rowBytes
-			.map((b) => (b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : "."))
-			.join("");
+		const ascii = rowBytes.map((b) => (b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : ".")).join("");
 		lines.push(`${addr}  ${hexLeft}  ${hexRight}  |${ascii}|`);
 	}
 	return lines.join("\n");

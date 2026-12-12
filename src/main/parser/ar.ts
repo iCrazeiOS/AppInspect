@@ -41,11 +41,7 @@ export function hasArMagic(bytes: Uint8Array, offset = 0): boolean {
  * only when the magic is missing; a truncated or malformed member header ends the
  * listing with the members read so far.
  */
-export function parseArArchive(
-	bytes: Uint8Array,
-	start = 0,
-	length = bytes.length - start
-): Result<ArMember[]> {
+export function parseArArchive(bytes: Uint8Array, start = 0, length = bytes.length - start): Result<ArMember[]> {
 	if (!hasArMagic(bytes, start)) {
 		return { ok: false, error: "Not an ar archive (bad magic)" };
 	}

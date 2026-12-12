@@ -12,10 +12,7 @@ const fileTabList = document.getElementById("file-tab-list")!;
 let onSwitch: ((sessionId: string) => void) | null = null;
 let onClose: ((sessionId: string) => void) | null = null;
 
-export function setFileTabCallbacks(
-	switchCb: (sessionId: string) => void,
-	closeCb: (sessionId: string) => void
-): void {
+export function setFileTabCallbacks(switchCb: (sessionId: string) => void, closeCb: (sessionId: string) => void): void {
 	onSwitch = switchCb;
 	onClose = closeCb;
 }

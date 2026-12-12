@@ -10,12 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import type {
-	ElectronAsarIntegrity,
-	ElectronInfo,
-	ElectronIntegrityIssue,
-	PlistValue
-} from "../../shared/types";
+import type { ElectronAsarIntegrity, ElectronInfo, ElectronIntegrityIssue, PlistValue } from "../../shared/types";
 import { parsePlistBuffer } from "../parser/plist";
 import { type AsarArchive, readAsarFile, readAsarHeader } from "./asar";
 import { readFuses } from "./fuses";
@@ -120,10 +115,7 @@ function readIntegrity(
 	archive: AsarArchive,
 	electronVersion: string | undefined
 ): IntegrityRead {
-	const plistPaths = [
-		path.join(appRoot, "Contents", "Info.plist"),
-		path.join(appRoot, "Info.plist")
-	];
+	const plistPaths = [path.join(appRoot, "Contents", "Info.plist"), path.join(appRoot, "Info.plist")];
 	let issue: ElectronIntegrityIssue | undefined;
 	const major = electronMajor(electronVersion);
 
@@ -196,9 +188,7 @@ export function detectElectron(appRoot: string, isMacOS: boolean): ElectronInfo 
 	const asarPath = candidates
 		.flatMap((dir) => asarNames().map((name) => path.join(dir, name)))
 		.find((candidate) => fs.existsSync(candidate));
-	const hasFramework = frameworkRoots(appRoot).some((root) =>
-		fs.existsSync(path.join(root, FRAMEWORK_NAME))
-	);
+	const hasFramework = frameworkRoots(appRoot).some((root) => fs.existsSync(path.join(root, FRAMEWORK_NAME)));
 	const appDir = findAppDirectory(candidates);
 	// An unpacked app directory only identifies Electron on its own when it has a
 	// manifest; without one the framework or archive must provide the signal.
@@ -241,12 +231,7 @@ export function detectElectron(appRoot: string, isMacOS: boolean): ElectronInfo 
 			const packageJson = readPackageJson(archive);
 			if (packageJson) info.packageJson = packageJson;
 
-			const integrity = readIntegrity(
-				appRoot,
-				path.basename(asarPath),
-				archive,
-				info.electronVersion
-			);
+			const integrity = readIntegrity(appRoot, path.basename(asarPath), archive, info.electronVersion);
 			if (integrity.integrity) info.integrity = integrity.integrity;
 			if (integrity.issue) info.integrityIssue = integrity.issue;
 

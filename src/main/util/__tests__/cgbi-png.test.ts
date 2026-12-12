@@ -59,9 +59,7 @@ describe("convertCgbiPng", () => {
 			width: 1,
 			height: 5,
 			filters: [0, 1, 2, 3, 4],
-			pixels: Buffer.from([
-				64, 32, 16, 128, 0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255
-			])
+			pixels: Buffer.from([64, 32, 16, 128, 0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255])
 		});
 
 		const converted = convertCgbiPng(png);
@@ -69,8 +67,7 @@ describe("convertCgbiPng", () => {
 
 		expect(decodePng(converted).rows).toEqual(
 			Buffer.from([
-				0, 32, 64, 128, 128, 0, 255, 0, 0, 255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 255, 0,
-				255, 255, 255, 255
+				0, 32, 64, 128, 128, 0, 255, 0, 0, 255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 255, 0, 255, 255, 255, 255
 			])
 		);
 	});
@@ -126,16 +123,10 @@ describe("convertCgbiPng", () => {
 
 	it("returns null for unsupported variants", () => {
 		const pixels = Buffer.from([0, 0, 0, 255]);
+		expect(convertCgbiPng(buildCgbiPng({ width: 1, height: 1, pixels, interlace: 1 }))).toBeNull();
+		expect(convertCgbiPng(buildCgbiPng({ width: 1, height: 1, pixels, bitDepth: 16 }))).toBeNull();
 		expect(
-			convertCgbiPng(buildCgbiPng({ width: 1, height: 1, pixels, interlace: 1 }))
-		).toBeNull();
-		expect(
-			convertCgbiPng(buildCgbiPng({ width: 1, height: 1, pixels, bitDepth: 16 }))
-		).toBeNull();
-		expect(
-			convertCgbiPng(
-				buildCgbiPng({ width: 1, height: 1, colorType: 3, pixels: Buffer.from([0]) })
-			)
+			convertCgbiPng(buildCgbiPng({ width: 1, height: 1, colorType: 3, pixels: Buffer.from([0]) }))
 		).toBeNull();
 	});
 

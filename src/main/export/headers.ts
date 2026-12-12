@@ -5,14 +5,7 @@
  * Files are written flat into the user-selected directory.
  */
 
-import type {
-	ObjCCategory,
-	ObjCClass,
-	ObjCIvar,
-	ObjCMethod,
-	ObjCProperty,
-	ObjCProtocol
-} from "../../shared/types";
+import type { ObjCCategory, ObjCClass, ObjCIvar, ObjCMethod, ObjCProperty, ObjCProtocol } from "../../shared/types";
 
 export interface HeaderExportInput {
 	classes: ObjCClass[];
@@ -64,8 +57,7 @@ function withAlignedComments(entries: { decl: string; comment?: string }[]): str
 
 /** `@property (attrs) Type name;` */
 function propertyDeclaration(property: ObjCProperty): string {
-	const attrs =
-		property.attributeList.length > 0 ? ` (${property.attributeList.join(", ")})` : "";
+	const attrs = property.attributeList.length > 0 ? ` (${property.attributeList.join(", ")})` : "";
 	return `@property${attrs} ${typedName(property.type, property.name)};`;
 }
 
@@ -186,9 +178,7 @@ function classHeader(
 	const imports: string[] = [];
 	const classForwards: string[] = [];
 	const protocolForwards: string[] = [];
-	const protocols = [...new Set((cls.protocols ?? []).filter(Boolean))].sort((a, b) =>
-		a.localeCompare(b)
-	);
+	const protocols = [...new Set((cls.protocols ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 	const superclass = cls.superclass?.trim();
 	if (superclass) {
@@ -224,9 +214,7 @@ function classHeader(
 
 /** Build a category header: `@interface Class (Category) ... @end`. */
 function categoryHeader(category: ObjCCategory, fileName: string, binaryName?: string): string {
-	const protocols = [...new Set(category.protocols.filter(Boolean))].sort((a, b) =>
-		a.localeCompare(b)
-	);
+	const protocols = [...new Set(category.protocols.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 	const lines = banner(fileName, binaryName);
 	lines.push("#import <Foundation/Foundation.h>", "");
@@ -338,10 +326,7 @@ export function buildHeaders({
 		if (!protocol.name || protocolMap.has(protocol.name)) continue;
 		protocolMap.set(protocol.name, protocol);
 	}
-	const protocolNames = new Set<string>([
-		...(protocols ?? []).filter(Boolean),
-		...protocolMap.keys()
-	]);
+	const protocolNames = new Set<string>([...(protocols ?? []).filter(Boolean), ...protocolMap.keys()]);
 
 	const allocate = allocator();
 	const protocolFiles = new Map<string, string>();
@@ -359,13 +344,7 @@ export function buildHeaders({
 		const fileName = protocolFiles.get(name)!;
 		files.push({
 			name: fileName,
-			content: protocolHeader(
-				protocolMap.get(name) ?? null,
-				name,
-				fileName,
-				protocolFiles,
-				binaryName
-			)
+			content: protocolHeader(protocolMap.get(name) ?? null, name, fileName, protocolFiles, binaryName)
 		});
 	}
 
@@ -373,13 +352,7 @@ export function buildHeaders({
 		const fileName = classFiles.get(name)!;
 		files.push({
 			name: fileName,
-			content: classHeader(
-				classMap.get(name)!,
-				fileName,
-				classFiles,
-				protocolFiles,
-				binaryName
-			)
+			content: classHeader(classMap.get(name)!, fileName, classFiles, protocolFiles, binaryName)
 		});
 	}
 

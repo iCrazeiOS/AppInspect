@@ -80,9 +80,7 @@ function buildModuleDetails(mod: SizeModule): HTMLElement {
 	if (mod.inferredSize > 0) {
 		facts.appendChild(el("span", "", `Inferred ${formatSize(mod.inferredSize)}`));
 	}
-	facts.appendChild(
-		el("span", "", `${mod.symbolCount.toLocaleString()} ${plural(mod.symbolCount, "symbol")}`)
-	);
+	facts.appendChild(el("span", "", `${mod.symbolCount.toLocaleString()} ${plural(mod.symbolCount, "symbol")}`));
 	details.appendChild(facts);
 
 	if (mod.topFunctions.length > 0) {
@@ -128,19 +126,13 @@ function renderModules(container: HTMLElement, data: SizeBreakdown, sessionId: s
 				draw();
 			});
 
-			item.appendChild(
-				buildBarRow(label, mod.size, scaleMax, data.binarySize, mod.kind === "unattributed")
-			);
+			item.appendChild(buildBarRow(label, mod.size, scaleMax, data.binarySize, mod.kind === "unattributed"));
 			if (expanded.has(mod.name)) item.appendChild(buildModuleDetails(mod));
 			list.appendChild(item);
 		}
 
 		if (!showAll && data.modules.length > INITIAL_MODULE_ROWS) {
-			const more = el(
-				"button",
-				"sz-show-all",
-				`Show all ${formatCount(data.modules.length, "module")}`
-			);
+			const more = el("button", "sz-show-all", `Show all ${formatCount(data.modules.length, "module")}`);
 			more.addEventListener("click", () => {
 				showAll = true;
 				setTabState(sessionId, "size", "showAll", true);
@@ -154,9 +146,7 @@ function renderModules(container: HTMLElement, data: SizeBreakdown, sessionId: s
 
 function renderSections(container: HTMLElement, data: SizeBreakdown): void {
 	const list = el("div", "sz-list");
-	const segments = [...data.segments]
-		.filter((seg) => seg.fileSize > 0)
-		.sort((a, b) => b.fileSize - a.fileSize);
+	const segments = [...data.segments].filter((seg) => seg.fileSize > 0).sort((a, b) => b.fileSize - a.fileSize);
 	const scaleMax = segments[0]?.fileSize ?? 0;
 
 	for (const seg of segments) {
@@ -186,8 +176,7 @@ async function renderBlocks(container: HTMLElement, sessionId: string): Promise<
 		// A parked tab's stage is detached but still live.
 		const tab = getFileTab(sessionId);
 		if (!tab || !(stage.isConnected || tab.parked)) return;
-		const hidden =
-			getTabState<Set<string>>(sessionId, "size", "hiddenBlocks") ?? new Set<string>();
+		const hidden = getTabState<Set<string>>(sessionId, "size", "hiddenBlocks") ?? new Set<string>();
 		setTabState(sessionId, "size", "hiddenBlocks", hidden);
 		disposeTreemaps.set(
 			sessionId,
@@ -197,17 +186,12 @@ async function renderBlocks(container: HTMLElement, sessionId: string): Promise<
 				async (root, chain, hiddenBlocks) => {
 					try {
 						// Let the button repaint before the (synchronous) render blocks the thread
-						await new Promise((resolve) =>
-							requestAnimationFrame(() => setTimeout(resolve, 0))
-						);
+						await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 						const png = await renderTreemapPng(root, chain, hiddenBlocks);
 						const saved = await window.api.savePNG(`${root.name}-size`, png);
 						if (saved.success) showToast(`Saved ${saved.path}`, "success");
 					} catch (err) {
-						showToast(
-							`PNG export failed: ${err instanceof Error ? err.message : err}`,
-							"error"
-						);
+						showToast(`PNG export failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
 				},
 				hidden
@@ -215,17 +199,11 @@ async function renderBlocks(container: HTMLElement, sessionId: string): Promise<
 		);
 	} catch (err) {
 		stage.innerHTML = "";
-		stage.appendChild(
-			el("p", "sz-note", `Could not read bundle: ${err instanceof Error ? err.message : err}`)
-		);
+		stage.appendChild(el("p", "sz-note", `Could not read bundle: ${err instanceof Error ? err.message : err}`));
 	}
 }
 
-export function renderSize(
-	container: HTMLElement,
-	data: SizeBreakdown | null,
-	sessionId = ""
-): void {
+export function renderSize(container: HTMLElement, data: SizeBreakdown | null, sessionId = ""): void {
 	disposeTreemaps.get(sessionId)?.();
 	disposeTreemaps.delete(sessionId);
 	container.innerHTML = "";
@@ -251,9 +229,7 @@ export function renderSize(
 	};
 	const moduleCount = data.modules.filter((m) => m.kind !== "unattributed").length;
 	summary.appendChild(stat("Binary size", formatSize(data.binarySize)));
-	summary.appendChild(
-		stat("Attributed to modules", percent(data.attributedSize, data.sectionSize))
-	);
+	summary.appendChild(stat("Attributed to modules", percent(data.attributedSize, data.sectionSize)));
 	summary.appendChild(stat(plural(moduleCount, "Module"), String(moduleCount)));
 	wrapper.appendChild(summary);
 

@@ -86,8 +86,7 @@ export function formatSpecForType(type: string): string {
 	)
 		return "%d";
 	if (t === "long" || t === "unsigned long") return "%ld";
-	if (t === "long long" || t === "unsigned long long" || t === "int64_t" || t === "uint64_t")
-		return "%lld";
+	if (t === "long long" || t === "unsigned long long" || t === "int64_t" || t === "uint64_t") return "%lld";
 	if (t === "float") return "%f";
 	if (t === "double" || t === "CGFloat") return "%f";
 	if (t === "char" || t === "unsigned char") return "%c";
@@ -145,9 +144,7 @@ export function generateLogosHook(className: string, parsed: ParsedMethod): stri
 	if (parsed.parts.length === 0) {
 		decl = `(${retType})${parsed.selector}`;
 	} else {
-		const argParts = parsed.parts.map(
-			(p) => `${p.label}:(${sanitizeTypeForHook(p.type)})${p.argName}`
-		);
+		const argParts = parsed.parts.map((p) => `${p.label}:(${sanitizeTypeForHook(p.type)})${p.argName}`);
 		decl = `(${retType})${argParts.join(" ")}`;
 	}
 
@@ -180,9 +177,7 @@ export function generateLogosHook(className: string, parsed: ParsedMethod): stri
 		lines.push(`    ${retType} orig = %orig;`);
 		const retFmt = returnFormatExpr(retType);
 		if (parsed.parts.length > 0) {
-			lines.push(
-				`    NSLog(@"${logMethod} -> ${retFmt.fmt}", ${argExprs.join(", ")}, ${retFmt.expr});`
-			);
+			lines.push(`    NSLog(@"${logMethod} -> ${retFmt.fmt}", ${argExprs.join(", ")}, ${retFmt.expr});`);
 		} else {
 			lines.push(`    NSLog(@"${logMethod} -> ${retFmt.fmt}", ${retFmt.expr});`);
 		}

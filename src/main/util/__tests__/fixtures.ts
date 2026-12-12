@@ -45,13 +45,7 @@ function paeth(left: number, up: number, upLeft: number): number {
 	return pb <= pc ? up : upLeft;
 }
 
-function filterRows(
-	pixels: Buffer,
-	width: number,
-	height: number,
-	channels: number,
-	filters: number[]
-): Buffer {
+function filterRows(pixels: Buffer, width: number, height: number, channels: number, filters: number[]): Buffer {
 	const rowBytes = width * channels;
 	const out = Buffer.alloc(height * (rowBytes + 1));
 	for (let y = 0; y < height; y++) {

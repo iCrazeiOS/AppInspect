@@ -173,9 +173,9 @@ export function parseArgs(argv: string[]): CliOptions {
 
 function readVersion(): string {
 	try {
-		const pkg = JSON.parse(
-			fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")
-		) as { version?: string };
+		const pkg = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+			version?: string;
+		};
 		return pkg.version ?? "0.0.0";
 	} catch {
 		return "0.0.0";
@@ -233,8 +233,7 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 
-	let output =
-		options.format === "sarif" ? exportSarif(result) : exportAnalysis(result, options.sections);
+	let output = options.format === "sarif" ? exportSarif(result) : exportAnalysis(result, options.sections);
 	if (options.format === "json" && !options.pretty) {
 		output = JSON.stringify(JSON.parse(output));
 	}
@@ -252,10 +251,7 @@ async function main(argv: string[]): Promise<number> {
 		await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
 	}
 
-	if (
-		options.failOn !== "none" &&
-		findingsAtOrAbove(result.security.findings, options.failOn) > 0
-	) {
+	if (options.failOn !== "none" && findingsAtOrAbove(result.security.findings, options.failOn) > 0) {
 		return 3;
 	}
 	return 0;

@@ -162,9 +162,7 @@ describe("decodeSmallString64", () => {
 
 	it("decodes 1-byte and 15-byte values", () => {
 		expect(decodeSmallString64(encodeSmallString(","), 0)).toBe(",");
-		expect(decodeSmallString64(encodeSmallString("abcdefghijklmno"), 0)).toBe(
-			"abcdefghijklmno"
-		);
+		expect(decodeSmallString64(encodeSmallString("abcdefghijklmno"), 0)).toBe("abcdefghijklmno");
 	});
 
 	it("decodes non-ASCII values with the 0xA_ tag", () => {
@@ -239,9 +237,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 			makeSegment("__DATA", BASE + 128n, 64n, 128n, 64n, [data])
 		];
 
-		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, false).map(
-			(h) => h.value
-		);
+		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, false).map((h) => h.value);
 		expect(values).toContain("dataValue");
 		expect(values).toContain("anotherItem");
 		expect(values).not.toContain("skipThis");
@@ -258,9 +254,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 		};
 		const segments = [textSegment(bufSize, [sect])];
 
-		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, false).map(
-			(h) => h.value
-		);
+		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, false).map((h) => h.value);
 		expect(values).toContain("constVal");
 	});
 
@@ -313,18 +307,9 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const badLow = wordFromBytes(padded.subarray(0, 8));
 		const badHigh = wordFromBytes(padded.subarray(8, 16));
 
-		const paddedFixture = buildArm64Fixture([
-			...materialize(0, badLow),
-			...materialize(1, badHigh)
-		]);
+		const paddedFixture = buildArm64Fixture([...materialize(0, badLow), ...materialize(1, badHigh)]);
 		expect(
-			scanSwiftSmallStrings(
-				paddedFixture.buf,
-				paddedFixture.segments,
-				CPU_TYPE_ARM64,
-				true,
-				true
-			)
+			scanSwiftSmallStrings(paddedFixture.buf, paddedFixture.segments, CPU_TYPE_ARM64, true, true)
 		).toHaveLength(0);
 
 		const invalid = new Uint8Array(16);
@@ -335,13 +320,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 			...materialize(1, wordFromBytes(invalid.subarray(8, 16)))
 		]);
 		expect(
-			scanSwiftSmallStrings(
-				badUtf8Fixture.buf,
-				badUtf8Fixture.segments,
-				CPU_TYPE_ARM64,
-				true,
-				true
-			)
+			scanSwiftSmallStrings(badUtf8Fixture.buf, badUtf8Fixture.segments, CPU_TYPE_ARM64, true, true)
 		).toHaveLength(0);
 	});
 
@@ -354,10 +333,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("decodes a non-ASCII sequence", () => {
 		const [low, high] = wordsFor("éàü");
-		const { buf, segments } = buildArm64Fixture([
-			...materialize(0, low),
-			...materialize(1, high)
-		]);
+		const { buf, segments } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high)]);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, true);
 		expect(hits).toHaveLength(1);
@@ -366,10 +342,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("accepts a tag half materialised first", () => {
 		const [low, high] = wordsFor("abcd");
-		const { buf, segments } = buildArm64Fixture([
-			...materialize(0, high),
-			...materialize(1, low)
-		]);
+		const { buf, segments } = buildArm64Fixture([...materialize(0, high), ...materialize(1, low)]);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, true);
 		expect(hits).toHaveLength(1);

@@ -125,8 +125,7 @@ export function renderSwift(
 				: "No Swift types or protocols in this binary.",
 			binaryCount,
 			label: "Swift types",
-			onBrowseAll: () =>
-				renderSwift(container, metadata, sessionId, binary, binaryCount, true)
+			onBrowseAll: () => renderSwift(container, metadata, sessionId, binary, binaryCount, true)
 		});
 		pendingSwiftSelect = null;
 		return;
@@ -137,18 +136,13 @@ export function renderSwift(
 	// Folder binaries are named by relative path, so compare only the basename.
 	const binaryBaseName = binary?.name.split(/[\\/]/).pop() ?? "";
 	const mainModuleName =
-		binary?.type === "main"
-			? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "")
-			: "";
+		binary?.type === "main" ? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "") : "";
 	const conformanceByType = new Map<string, SwiftType>();
 	for (const type of allTypes) conformanceByType.set(type.fullName, type);
 
 	const conformanceByTypeAndProtocol = new Map<string, SwiftConformance>();
 	for (const conformance of allConformances) {
-		conformanceByTypeAndProtocol.set(
-			`${conformance.typeName}\u0000${conformance.protocolName}`,
-			conformance
-		);
+		conformanceByTypeAndProtocol.set(`${conformance.typeName}\u0000${conformance.protocolName}`, conformance);
 	}
 
 	const protocolByFullName = new Map<string, SwiftProtocol>();
@@ -274,11 +268,7 @@ export function renderSwift(
 		updateFilterBarDisabled();
 		if (!active) selectedIndex = selectedType ? filteredTypes.indexOf(selectedType) : -1;
 		else selectedIndex = -1;
-		searchBar.setValue(
-			searchBar.getValue(),
-			searchBar.isRegexMode(),
-			searchBar.isCaseSensitive()
-		);
+		searchBar.setValue(searchBar.getValue(), searchBar.isRegexMode(), searchBar.isCaseSensitive());
 	});
 
 	// ── Filters ──
@@ -314,11 +304,8 @@ export function renderSwift(
 		const option = document.createElement("option");
 		option.value = module;
 		const label = module || "(no module)";
-		const isMain =
-			mainModuleName !== "" && module.toLowerCase() === mainModuleName.toLowerCase();
-		option.textContent = `${label} (${typesByModule.get(module) ?? 0})${
-			isMain ? "\u00A0\u00A0[Main]" : ""
-		}`;
+		const isMain = mainModuleName !== "" && module.toLowerCase() === mainModuleName.toLowerCase();
+		option.textContent = `${label} (${typesByModule.get(module) ?? 0})${isMain ? "\u00A0\u00A0[Main]" : ""}`;
 		moduleSelect.appendChild(option);
 	}
 	const prefixToggle = document.createElement("button");
@@ -495,10 +482,7 @@ export function renderSwift(
 		if (entry.symbol) tooltipParts.push(entry.symbol);
 		row.title = tooltipParts.join("\n");
 		row.addEventListener("dblclick", () => {
-			copyText(
-				[entry.address, entry.symbol ?? entry.name].filter(Boolean).join("  "),
-				"Copied witness"
-			);
+			copyText([entry.address, entry.symbol ?? entry.name].filter(Boolean).join("  "), "Copied witness");
 		});
 		return row;
 	}
@@ -520,10 +504,7 @@ export function renderSwift(
 		detailScroll.appendChild(list);
 	}
 
-	function requirementRow(
-		protocol: SwiftProtocol,
-		requirement: SwiftProtocolRequirement
-	): HTMLElement {
+	function requirementRow(protocol: SwiftProtocol, requirement: SwiftProtocolRequirement): HTMLElement {
 		const row = document.createElement("div");
 		row.className = "swift-method-row";
 
@@ -548,9 +529,7 @@ export function renderSwift(
 			address.className = "swift-method-address";
 			address.textContent = requirement.defaultImplementation;
 			address.title = "Default implementation — click to copy";
-			address.addEventListener("click", () =>
-				copyText(requirement.defaultImplementation!, "Copied address")
-			);
+			address.addEventListener("click", () => copyText(requirement.defaultImplementation!, "Copied address"));
 			row.appendChild(address);
 		}
 
@@ -578,13 +557,8 @@ export function renderSwift(
 
 	function witnessTablesSection(type: SwiftType): void {
 		const conformances = type.protocols
-			.map((protocolName) =>
-				conformanceByTypeAndProtocol.get(`${type.fullName}\u0000${protocolName}`)
-			)
-			.filter(
-				(conformance): conformance is SwiftConformance =>
-					conformance?.witnessTable !== undefined
-			);
+			.map((protocolName) => conformanceByTypeAndProtocol.get(`${type.fullName}\u0000${protocolName}`))
+			.filter((conformance): conformance is SwiftConformance => conformance?.witnessTable !== undefined);
 		if (conformances.length === 0) return;
 
 		const title = document.createElement("div");
@@ -677,9 +651,7 @@ export function renderSwift(
 			if (matcher(type.fullName)) return true;
 			return (
 				type.methods?.some(
-					(method) =>
-						matcher(method.name) ||
-						(method.symbol !== undefined && matcher(method.symbol))
+					(method) => matcher(method.name) || (method.symbol !== undefined && matcher(method.symbol))
 				) ?? false
 			);
 		});
@@ -879,8 +851,7 @@ export function renderSwift(
 		if (!selectedType) {
 			const hint = document.createElement("div");
 			hint.className = "cls-detail-hint";
-			hint.textContent =
-				"Select a Swift type to inspect its stored properties and conformances";
+			hint.textContent = "Select a Swift type to inspect its stored properties and conformances";
 			detailScroll.appendChild(hint);
 			return;
 		}
@@ -900,8 +871,7 @@ export function renderSwift(
 		meta.className = "cls-detail-count";
 		const parts = [KIND_LABEL[type.kind], type.module || "(no module)"];
 		if (type.generic) parts.push("generic");
-		if (type.instanceSize !== undefined)
-			parts.push(`${formatSize(type.instanceSize)} instance`);
+		if (type.instanceSize !== undefined) parts.push(`${formatSize(type.instanceSize)} instance`);
 		if (type.classSize !== undefined) parts.push(`${formatSize(type.classSize)} class object`);
 		meta.textContent = parts.join(" \u00B7 ");
 		detailHeader.appendChild(meta);
@@ -913,18 +883,14 @@ export function renderSwift(
 				const descriptor = document.createElement("span");
 				descriptor.textContent = `descriptor ${type.descriptorAddress}`;
 				descriptor.title = "Copy descriptor address";
-				descriptor.addEventListener("click", () =>
-					copyText(type.descriptorAddress!, "Copied address")
-				);
+				descriptor.addEventListener("click", () => copyText(type.descriptorAddress!, "Copied address"));
 				addresses.appendChild(descriptor);
 			}
 			if (type.metadataAddress) {
 				const metadata = document.createElement("span");
 				metadata.textContent = `metadata ${type.metadataAddress}`;
 				metadata.title = "Copy metadata address";
-				metadata.addEventListener("click", () =>
-					copyText(type.metadataAddress!, "Copied address")
-				);
+				metadata.addEventListener("click", () => copyText(type.metadataAddress!, "Copied address"));
 				addresses.appendChild(metadata);
 			}
 			detailHeader.appendChild(addresses);
@@ -1014,10 +980,7 @@ export function renderSwift(
 
 				row.title = field.type ? `${field.name}: ${field.type}` : field.name;
 				row.addEventListener("dblclick", () => {
-					copyText(
-						field.type ? `${field.name}: ${field.type}` : field.name,
-						"Copied field"
-					);
+					copyText(field.type ? `${field.name}: ${field.type}` : field.name, "Copied field");
 				});
 				list.appendChild(row);
 			}
@@ -1027,8 +990,7 @@ export function renderSwift(
 		const prefix = `${type.fullName}.`;
 		const nested = allTypes.filter(
 			(candidate) =>
-				candidate.fullName.startsWith(prefix) &&
-				!candidate.fullName.slice(prefix.length).includes(".")
+				candidate.fullName.startsWith(prefix) && !candidate.fullName.slice(prefix.length).includes(".")
 		);
 		if (nested.length > 0) {
 			const nestedTitle = document.createElement("div");
@@ -1076,9 +1038,7 @@ export function renderSwift(
 			const descriptor = document.createElement("span");
 			descriptor.textContent = `descriptor ${protocol.descriptorAddress}`;
 			descriptor.title = "Copy descriptor address";
-			descriptor.addEventListener("click", () =>
-				copyText(protocol.descriptorAddress!, "Copied address")
-			);
+			descriptor.addEventListener("click", () => copyText(protocol.descriptorAddress!, "Copied address"));
 			addresses.appendChild(descriptor);
 			detailHeader.appendChild(addresses);
 		}
@@ -1111,9 +1071,7 @@ export function renderSwift(
 				item.appendChild(typeBadge);
 			}
 			item.appendChild(document.createTextNode(typeName));
-			const conformance = conformanceByTypeAndProtocol.get(
-				`${typeName}\u0000${protocol.fullName}`
-			);
+			const conformance = conformanceByTypeAndProtocol.get(`${typeName}\u0000${protocol.fullName}`);
 			const table = conformance?.witnessTable;
 			if (table?.address) {
 				const witness = document.createElement("span");
@@ -1147,9 +1105,7 @@ export function renderSwift(
 		const leavingCrossBinary = xbin.active;
 		if (leavingCrossBinary) {
 			xbin.active = false;
-			leftPanel
-				.querySelector(".sb-extra-toggle--active")
-				?.classList.remove("sb-extra-toggle--active");
+			leftPanel.querySelector(".sb-extra-toggle--active")?.classList.remove("sb-extra-toggle--active");
 		}
 
 		let index = filteredTypes.indexOf(type);

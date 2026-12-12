@@ -31,16 +31,12 @@ export function detectAppFrameworks(appBundlePath: string, linkedLibs: string[] 
 	const hasAnyFramework = (...names: string[]): boolean => names.some(hasFramework);
 
 	/** Check if the binary links against a system framework by name */
-	const linksFramework = (name: string): boolean =>
-		linkedLibs.some((lib) => lib.includes(`/${name}.framework/`));
+	const linksFramework = (name: string): boolean => linkedLibs.some((lib) => lib.includes(`/${name}.framework/`));
 
 	// ── Cross-platform frameworks ──
 
 	// React Native
-	if (
-		hasFile("main.jsbundle") ||
-		hasAnyFramework("hermes.framework", "React.framework", "ReactNative.framework")
-	) {
+	if (hasFile("main.jsbundle") || hasAnyFramework("hermes.framework", "React.framework", "ReactNative.framework")) {
 		detected.push("React Native");
 	}
 

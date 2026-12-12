@@ -5,12 +5,7 @@ import * as path from "node:path";
 import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../../shared/arch";
 import { arArchive, buildObjectFile } from "../../parser/__tests__/fixtures";
 import { parseFatHeader, parseMachOHeader } from "../../parser/macho";
-import {
-	extractStaticLibrary,
-	isStaticLibraryFile,
-	listStaticLibraryMembers,
-	memberArchitectures
-} from "../extractor";
+import { extractStaticLibrary, isStaticLibraryFile, listStaticLibraryMembers, memberArchitectures } from "../extractor";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-staticlib-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -89,12 +84,7 @@ describe("extractStaticLibrary", () => {
 		expect(await extractStaticLibrary(lib, dest)).toEqual({ success: true });
 		const members = listStaticLibraryMembers(dest);
 		// Duplicates are numbered, case-insensitively so no file overwrites another
-		expect(members.map((m) => m.name)).toEqual([
-			"a-long-member-name.o",
-			"Zeta (2).o",
-			"zeta (3).o",
-			"Zeta.o"
-		]);
+		expect(members.map((m) => m.name)).toEqual(["a-long-member-name.o", "Zeta (2).o", "zeta (3).o", "Zeta.o"]);
 		const header = parseMachOHeader(new Uint8Array(fs.readFileSync(members[0]!.path)).buffer);
 		expect(header.ok && header.data.header.filetype).toBe(1);
 	});

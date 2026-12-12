@@ -133,9 +133,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 	}
 
 	const documentTypes = new Set<string>();
-	const docTypeEntries = Array.isArray(plist.CFBundleDocumentTypes)
-		? plist.CFBundleDocumentTypes
-		: [];
+	const docTypeEntries = Array.isArray(plist.CFBundleDocumentTypes) ? plist.CFBundleDocumentTypes : [];
 	for (const entry of docTypeEntries) {
 		const name = (entry as Record<string, unknown>)?.CFBundleTypeName;
 		if (typeof name === "string" && name) documentTypes.add(name);
@@ -151,10 +149,7 @@ export function renderPlist(container: HTMLElement, data: unknown, sessionId: st
 	container.innerHTML = "";
 
 	// data may be the raw plist object directly, or { raw: {...}, extracted: {...} }
-	const obj =
-		data && typeof data === "object" && !Array.isArray(data)
-			? (data as Record<string, unknown>)
-			: null;
+	const obj = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
 	const plist = (obj?.raw ?? obj?.plist ?? obj) as Record<string, unknown> | null;
 
 	if (!plist || Object.keys(plist).length === 0) {
@@ -186,9 +181,7 @@ export function renderPlist(container: HTMLElement, data: unknown, sessionId: st
 				label.textContent = item.label;
 
 				const value = document.createElement("span");
-				value.className = item.mono
-					? "plist-fact-value plist-fact-value--mono"
-					: "plist-fact-value";
+				value.className = item.mono ? "plist-fact-value plist-fact-value--mono" : "plist-fact-value";
 				value.textContent = item.value;
 				makeCopyable(value, () => item.value);
 

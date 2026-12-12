@@ -42,9 +42,7 @@ describe("beautifyText", () => {
 	});
 
 	it("expands minified JavaScript", async () => {
-		expect(await beautifyText("function f(){return 1;}", "babel")).toBe(
-			"function f() {\n    return 1;\n}"
-		);
+		expect(await beautifyText("function f(){return 1;}", "babel")).toBe("function f() {\n    return 1;\n}");
 	});
 
 	it("formats TypeScript", async () => {

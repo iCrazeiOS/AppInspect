@@ -54,9 +54,7 @@ describe("readFilePreview", () => {
 		expect(withoutImage?.image).toBeUndefined();
 
 		const withImage = readFilePreview(path.join(ROOT, "logo.png"), [ROOT], 1024, true);
-		expect(withImage?.image).toBe(
-			`data:image/png;base64,${Buffer.from("not-a-real-png").toString("base64")}`
-		);
+		expect(withImage?.image).toBe(`data:image/png;base64,${Buffer.from("not-a-real-png").toString("base64")}`);
 	});
 
 	it("ignores maxBytes for images and uses the image cap", () => {
@@ -115,13 +113,7 @@ describe("readFilePreview", () => {
 
 describe("buildFilePreview", () => {
 	it("omits the data URL when an image is truncated", () => {
-		const content = buildFilePreview(
-			"big.png",
-			Buffer.from("prefix"),
-			FILE_PREVIEW_IMAGE_BYTES + 1,
-			true,
-			true
-		);
+		const content = buildFilePreview("big.png", Buffer.from("prefix"), FILE_PREVIEW_IMAGE_BYTES + 1, true, true);
 		expect(content.kind).toBe("image");
 		expect(content.image).toBeUndefined();
 		expect(content.size).toBe(FILE_PREVIEW_IMAGE_BYTES + 1);
@@ -141,9 +133,7 @@ describe("buildFilePreview", () => {
 
 		const encoded = content.image.slice(content.image.indexOf(",") + 1);
 		const decoded = Buffer.from(encoded, "base64");
-		expect(decoded.subarray(0, 8)).toEqual(
-			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-		);
+		expect(decoded.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
 		expect(decoded.includes("CgBI")).toBe(false);
 	});
 

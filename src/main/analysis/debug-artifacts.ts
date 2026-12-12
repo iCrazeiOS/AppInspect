@@ -20,13 +20,7 @@ export interface DebugArtifactParams {
 }
 
 const DWARF_SEGMENT = "__DWARF";
-const DWARF_SECTIONS = new Set([
-	"__debug_info",
-	"__debug_str",
-	"__debug_line",
-	"__debug_abbrev",
-	"__debug_aranges"
-]);
+const DWARF_SECTIONS = new Set(["__debug_info", "__debug_str", "__debug_line", "__debug_abbrev", "__debug_aranges"]);
 
 // Bounded to user/build roots (never system roots) plus path-like tokens ending
 // in a source extension.
@@ -188,13 +182,7 @@ export function findBundleDebugArtifacts(rootPath: string): SecurityFinding[] {
 					continue;
 				}
 				if (entry.name === "BCSymbolMaps") {
-					add(
-						"debug-artifacts",
-						"info",
-						"Bitcode symbol map shipped in bundle",
-						relativePath,
-						entry.name
-					);
+					add("debug-artifacts", "info", "Bitcode symbol map shipped in bundle", relativePath, entry.name);
 					continue;
 				}
 				walk(fullPath);
@@ -211,30 +199,13 @@ export function findBundleDebugArtifacts(rootPath: string): SecurityFinding[] {
 					if (vendorSourceMaps >= MAX_VENDOR_SOURCE_MAPS) continue;
 					vendorSourceMaps++;
 				}
-				add(
-					"source-map",
-					classified.severity,
-					classified.message,
-					relativePath,
-					entry.name,
-					{ vendor }
-				);
+				add("source-map", classified.severity, classified.message, relativePath, entry.name, {
+					vendor
+				});
 			} else if (lower.endsWith(".swiftmodule") || lower.endsWith(".swiftinterface")) {
-				add(
-					"debug-artifacts",
-					"info",
-					"Swift module interface shipped in bundle",
-					relativePath,
-					entry.name
-				);
+				add("debug-artifacts", "info", "Swift module interface shipped in bundle", relativePath, entry.name);
 			} else if (lower.endsWith(".bcsymbolmap")) {
-				add(
-					"debug-artifacts",
-					"info",
-					"Bitcode symbol map shipped in bundle",
-					relativePath,
-					entry.name
-				);
+				add("debug-artifacts", "info", "Bitcode symbol map shipped in bundle", relativePath, entry.name);
 			}
 		}
 	}

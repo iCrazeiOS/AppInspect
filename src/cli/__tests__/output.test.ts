@@ -23,10 +23,10 @@ describe("CLI output", () => {
 		const file = path.join(dir, "big.o");
 		fs.writeFileSync(file, new Uint8Array(buffer));
 
-		const proc = Bun.spawn(
-			["bun", path.join(import.meta.dir, "..", "index.ts"), file, "--quiet", "--no-pretty"],
-			{ stdout: "pipe", stderr: "ignore" }
-		);
+		const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), file, "--quiet", "--no-pretty"], {
+			stdout: "pipe",
+			stderr: "ignore"
+		});
 		const text = await new Response(proc.stdout).text();
 		expect(await proc.exited).toBe(0);
 		expect(text.length).toBeGreaterThan(1_000_000);

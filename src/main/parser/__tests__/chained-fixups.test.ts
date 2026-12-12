@@ -3,11 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-	buildFixupMap,
-	DYLD_CHAINED_PTR_64_OFFSET,
-	DYLD_CHAINED_PTR_START_NONE
-} from "../chained-fixups";
+import { buildFixupMap, DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_START_NONE } from "../chained-fixups";
 import type { Segment64 } from "../load-commands";
 
 // ── Fixture Helpers ──────────────────────────────────────────────────
@@ -36,12 +32,7 @@ function encodeRebase(target: bigint, high8: bigint, next: number): bigint {
  */
 function encodeBind(ordinal: number, addend: bigint, next: number): bigint {
 	// Per Apple spec: addend is 8-bit unsigned (bits 24-31)
-	return (
-		(1n << 63n) |
-		(BigInt(ordinal) & 0xffffffn) |
-		((addend & 0xffn) << 24n) |
-		(BigInt(next & 0xfff) << 51n)
-	);
+	return (1n << 63n) | (BigInt(ordinal) & 0xffffffn) | ((addend & 0xffn) << 24n) | (BigInt(next & 0xfff) << 51n);
 }
 
 /** A dummy segment for tests. */
@@ -98,14 +89,7 @@ interface FixupFixtureOpts {
 }
 
 function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
-	const {
-		dataOffset,
-		segmentFixups,
-		totalSegCount,
-		segSlots,
-		imports = [],
-		importsFormat = 1
-	} = opts;
+	const { dataOffset, segmentFixups, totalSegCount, segSlots, imports = [], importsFormat = 1 } = opts;
 
 	// We'll allocate a large-enough buffer and fill it in.
 	const bufSize = 32768;
@@ -228,8 +212,7 @@ function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
 			continue;
 		}
 
-		const raw =
-			(imp.lib_ordinal & 0xff) | ((imp.weak ? 1 : 0) << 8) | ((nameOffset & 0x7fffff) << 9);
+		const raw = (imp.lib_ordinal & 0xff) | ((imp.weak ? 1 : 0) << 8) | ((nameOffset & 0x7fffff) << 9);
 		view.setUint32(entryOffset, raw, le);
 		if (importsFormat === 2) view.setInt32(entryOffset + 4, 0, le); // addend
 	}
@@ -286,10 +269,7 @@ describe("chained-fixups", () => {
 				segSlots: [1]
 			});
 
-			const segments = [
-				dummySegment("__TEXT", 0n),
-				dummySegment("__DATA", BigInt(segOffset))
-			];
+			const segments = [dummySegment("__TEXT", 0n), dummySegment("__DATA", BigInt(segOffset))];
 			const result = buildFixupMap(buf, 256, 512, segments, true);
 
 			expect(result.rebaseMap.size).toBe(1);

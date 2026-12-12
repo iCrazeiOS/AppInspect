@@ -127,10 +127,7 @@ function buildLocation(finding: SecurityFinding, filePath: string): SarifLocatio
  * @param findings - Security findings to test
  * @param level - Minimum severity to count (`critical` > `warning` > `info`)
  */
-export function findingsAtOrAbove(
-	findings: SecurityFinding[],
-	level: "critical" | "warning" | "info"
-): number {
+export function findingsAtOrAbove(findings: SecurityFinding[], level: "critical" | "warning" | "info"): number {
 	const threshold = SEVERITY_RANK[level];
 	return findings.filter((f) => SEVERITY_RANK[f.severity] >= threshold).length;
 }
@@ -149,10 +146,7 @@ export function exportSarif(result: AnalysisResult): string {
 	const rules: SarifRule[] = categories.map((category) => {
 		let highest: SecurityFinding["severity"] = "info";
 		for (const finding of findings) {
-			if (
-				finding.category === category &&
-				SEVERITY_RANK[finding.severity] > SEVERITY_RANK[highest]
-			) {
+			if (finding.category === category && SEVERITY_RANK[finding.severity] > SEVERITY_RANK[highest]) {
 				highest = finding.severity;
 			}
 		}

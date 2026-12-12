@@ -18,11 +18,7 @@ describe("parseArArchive", () => {
 		]);
 		const parsed = parseArArchive(bytes);
 		if (!parsed.ok) throw new Error(parsed.error);
-		expect(parsed.data.map((m) => m.name)).toEqual([
-			"odd.o",
-			"a-much-longer-member-name.o",
-			"last.o"
-		]);
+		expect(parsed.data.map((m) => m.name)).toEqual(["odd.o", "a-much-longer-member-name.o", "last.o"]);
 		expect(parsed.data.map((m) => text(bytes, m))).toEqual(["abc", "payload", "z"]);
 	});
 

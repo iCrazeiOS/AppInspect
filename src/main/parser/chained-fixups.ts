@@ -221,10 +221,7 @@ function walkChain(
 			const addend = (raw >> 24n) & 0xffn; // bits 24-31 (8 bits, unsigned)
 			const next = Number((raw >> 51n) & 0xfffn); // bits 51-62
 
-			const symbolName =
-				ordinal < imports.length
-					? imports[ordinal]!.symbolName
-					: `<unknown_ordinal_${ordinal}>`;
+			const symbolName = ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
 
 			bindMap.set(currentOffset, { ordinal, symbolName, addend });
 
@@ -288,9 +285,7 @@ function walkChainArm64e(
 				const ordinal = Number(raw & 0xffffn);
 				const next = Number((raw >> 51n) & 0x7ffn);
 				const symbolName =
-					ordinal < imports.length
-						? imports[ordinal]!.symbolName
-						: `<unknown_ordinal_${ordinal}>`;
+					ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
 				bindMap.set(currentOffset, { ordinal, symbolName, addend: 0n });
 				if (next === 0) break;
 				currentOffset += next * STRIDE_ARM64E;
@@ -302,9 +297,7 @@ function walkChainArm64e(
 				// Sign-extend 19-bit addend
 				const addend = (addendRaw & 0x40000n) !== 0n ? addendRaw - 0x80000n : addendRaw;
 				const symbolName =
-					ordinal < imports.length
-						? imports[ordinal]!.symbolName
-						: `<unknown_ordinal_${ordinal}>`;
+					ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
 				bindMap.set(currentOffset, { ordinal, symbolName, addend });
 				if (next === 0) break;
 				currentOffset += next * STRIDE_ARM64E;
@@ -407,11 +400,7 @@ export function buildFixupMap(
 		//   2 = DYLD_CHAINED_PTR_64 (absolute vmaddr targets, stride 4)
 		//   6 = DYLD_CHAINED_PTR_64_OFFSET (image-base-relative, stride 4)
 		const fmt = startsInSeg.pointer_format;
-		if (
-			fmt !== DYLD_CHAINED_PTR_ARM64E &&
-			fmt !== DYLD_CHAINED_PTR_64 &&
-			fmt !== DYLD_CHAINED_PTR_64_OFFSET
-		) {
+		if (fmt !== DYLD_CHAINED_PTR_ARM64E && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) {
 			continue;
 		}
 
@@ -429,16 +418,7 @@ export function buildFixupMap(
 				walkChainArm64e(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase);
 			} else {
 				const isOffset = fmt === DYLD_CHAINED_PTR_64_OFFSET;
-				walkChain(
-					view,
-					firstFixupOffset,
-					le,
-					imports,
-					rebaseMap,
-					bindMap,
-					imageBase,
-					isOffset
-				);
+				walkChain(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase, isOffset);
 			}
 		}
 	}

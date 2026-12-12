@@ -34,9 +34,7 @@ type ElectronCategory =
 interface FuseRule {
 	name: string;
 	/** States that weaken the runtime, with the finding to emit for each. */
-	findings: Partial<
-		Record<ElectronFuseState, { severity: SecurityFinding["severity"]; message: string }>
-	>;
+	findings: Partial<Record<ElectronFuseState, { severity: SecurityFinding["severity"]; message: string }>>;
 }
 
 /**
@@ -80,8 +78,7 @@ const FUSE_RULES: FuseRule[] = [
 			},
 			removed: {
 				severity: "info",
-				message:
-					"EnableCookieEncryption is removed — this build cannot encrypt cookies at rest"
+				message: "EnableCookieEncryption is removed — this build cannot encrypt cookies at rest"
 			}
 		}
 	},
@@ -112,9 +109,7 @@ const FUSE_RULES: FuseRule[] = [
 			},
 			removed: {
 				severity: "info",
-				message:
-					"OnlyLoadAppFromAsar is removed — this build cannot restrict app loading " +
-					"to app.asar"
+				message: "OnlyLoadAppFromAsar is removed — this build cannot restrict app loading " + "to app.asar"
 			}
 		}
 	},
@@ -286,16 +281,14 @@ const WEBVIEW_PATTERNS: ElectronCheck[] = [
 		severity: "warning",
 		category: "electron-renderer",
 		message: "webview guest runs with Node.js integration",
-		pattern:
-			/<webview\b[^>]*\bwebpreferences\s*=\s*["'][^"']*\bnodeIntegration\s*=\s*(?:yes|true)\b/i
+		pattern: /<webview\b[^>]*\bwebpreferences\s*=\s*["'][^"']*\bnodeIntegration\s*=\s*(?:yes|true)\b/i
 	},
 	{
 		name: "contextIsolation",
 		severity: "warning",
 		category: "electron-renderer",
 		message: "webview guest disables context isolation",
-		pattern:
-			/<webview\b[^>]*\bwebpreferences\s*=\s*["'][^"']*\bcontextIsolation\s*=\s*(?:no|false)\b/i
+		pattern: /<webview\b[^>]*\bwebpreferences\s*=\s*["'][^"']*\bcontextIsolation\s*=\s*(?:no|false)\b/i
 	},
 	{
 		name: "sandbox",
@@ -314,15 +307,7 @@ const WEBVIEW_PATTERNS: ElectronCheck[] = [
 ];
 
 /** Files that can hold renderer configuration; excludes prose and bundled assets. */
-const WEB_PREFERENCE_EXTENSIONS = new Set([
-	".js",
-	".mjs",
-	".cjs",
-	".jsbundle",
-	".json",
-	".html",
-	".htm"
-]);
+const WEB_PREFERENCE_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".jsbundle", ".json", ".html", ".htm"]);
 
 const VENDOR_SEGMENT = /(^|\/)(node_modules|vendor|third_party|3rdparty)(\/|$)/i;
 
@@ -350,12 +335,7 @@ function isCommented(content: string, index: number): boolean {
 	const lineStart = content.lastIndexOf("\n", index - 1) + 1;
 	// Bounded window: minified bundles are one huge line, so never slice the whole prefix
 	const prefix = content.slice(Math.max(lineStart, index - 200), index).trimStart();
-	return (
-		prefix.startsWith("//") ||
-		prefix.startsWith("/*") ||
-		prefix.startsWith("*") ||
-		prefix.startsWith("<!--")
-	);
+	return prefix.startsWith("//") || prefix.startsWith("/*") || prefix.startsWith("*") || prefix.startsWith("<!--");
 }
 
 /** Non-commented matches in document order; zero-length matches are skipped safely. */
@@ -408,9 +388,7 @@ function switchPattern(name: string, includeAdditionalArguments = true): RegExp 
 		`\\bappendSwitch\\s*\\(\\s*["']${name}["'](?:\\s*,\\s*["'][^"']*["'])?\\s*\\)` +
 		`|\\bappendArgument\\s*\\(\\s*["']--${name}(?:=[^"']*)?["']\\s*\\)`;
 	if (!includeAdditionalArguments) return new RegExp(call);
-	return new RegExp(
-		`${call}|\\badditionalArguments\\s*:\\s*\\[[^\\]]{0,500}?` + `["']--${name}(?:=[^"']*)?["']`
-	);
+	return new RegExp(`${call}|\\badditionalArguments\\s*:\\s*\\[[^\\]]{0,500}?` + `["']--${name}(?:=[^"']*)?["']`);
 }
 
 const DANGEROUS_SWITCHES: Array<{
@@ -480,19 +458,12 @@ const ARGV_DEBUG_PATTERN =
 const MAX_EVIDENCE_LENGTH = 200;
 
 function clip(value: string): string {
-	return value.length > MAX_EVIDENCE_LENGTH
-		? `${value.slice(0, MAX_EVIDENCE_LENGTH - 3)}...`
-		: value;
+	return value.length > MAX_EVIDENCE_LENGTH ? `${value.slice(0, MAX_EVIDENCE_LENGTH - 3)}...` : value;
 }
 
 function isLoopbackHost(host: string): boolean {
 	const value = host.trim().toLowerCase();
-	return (
-		value === "localhost" ||
-		value === "::1" ||
-		value === "[::1]" ||
-		/^127(?:\.\d{1,3}){3}$/.test(value)
-	);
+	return value === "localhost" || value === "::1" || value === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(value);
 }
 
 /** Documentation, tests and lockfiles that quote switches without running them. */
@@ -505,8 +476,7 @@ const NON_RUNTIME_PATH =
 const CLEARTEXT_LOAD_URL = /\bloadURL\s*\(\s*(["'`])(http:\/\/[^"'`\n]{0,200})\1\s*[,)]/i;
 
 /** Loopback cleartext is local-only; never treat `localhost.evil.com` as loopback. */
-const LOOPBACK_HTTP =
-	/^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::[^/?#]*)?(?:[/?#]|$)/i;
+const LOOPBACK_HTTP = /^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::[^/?#]*)?(?:[/?#]|$)/i;
 
 // ── Content-Security-Policy ───────────────────────────────────────────
 
@@ -518,15 +488,7 @@ const SCRIPT_DIRECTIVES = ["script-src-elem", "script-src", "default-src"] as co
 const ATTR_SCRIPT_DIRECTIVES = ["script-src-attr", "script-src", "default-src"] as const;
 const EVAL_DIRECTIVES = ["script-src", "default-src"] as const;
 
-const WEAK_SCRIPT_SOURCES = [
-	"*",
-	"http:",
-	"https:",
-	"data:",
-	"blob:",
-	"file:",
-	"filesystem:"
-] as const;
+const WEAK_SCRIPT_SOURCES = ["*", "http:", "https:", "data:", "blob:", "file:", "filesystem:"] as const;
 
 const WARNING_SCRIPT_SOURCES = new Set(["*", "http:", "https:", "data:"]);
 
@@ -607,9 +569,7 @@ function sourceList(policy: CspPolicy, names: readonly string[]): string[] | nul
 /** Whether this source list allows all inline content of the given type. */
 function allowsInline(list: string[] | null): boolean {
 	if (list === null) return true;
-	const overridden = list.some(
-		(token) => NONCE_OR_HASH_RE.test(token) || token === "'strict-dynamic'"
-	);
+	const overridden = list.some((token) => NONCE_OR_HASH_RE.test(token) || token === "'strict-dynamic'");
 	return !overridden && list.includes("'unsafe-inline'");
 }
 
@@ -734,11 +694,9 @@ export function checkContentSecurityPolicy(files: BundleFileEntry[]): SecurityFi
 		let severity: SecurityFinding["severity"] = "info";
 
 		const inlineScripts =
-			scriptCount > 0 &&
-			policies.every((policy) => allowsInline(sourceList(policy, SCRIPT_DIRECTIVES)));
+			scriptCount > 0 && policies.every((policy) => allowsInline(sourceList(policy, SCRIPT_DIRECTIVES)));
 		const inlineHandlers =
-			hasHandlers &&
-			policies.every((policy) => allowsInline(sourceList(policy, ATTR_SCRIPT_DIRECTIVES)));
+			hasHandlers && policies.every((policy) => allowsInline(sourceList(policy, ATTR_SCRIPT_DIRECTIVES)));
 		if (inlineScripts || inlineHandlers) {
 			const targets: string[] = [];
 			if (inlineScripts) targets.push("inline <script>");
@@ -750,10 +708,7 @@ export function checkContentSecurityPolicy(files: BundleFileEntry[]): SecurityFi
 		const hasUnsafeEval = policies.some((policy) =>
 			(sourceList(policy, EVAL_DIRECTIVES) ?? []).includes("'unsafe-eval'")
 		);
-		if (
-			hasUnsafeEval &&
-			policies.every((policy) => allowsEval(sourceList(policy, EVAL_DIRECTIVES)))
-		) {
+		if (hasUnsafeEval && policies.every((policy) => allowsEval(sourceList(policy, EVAL_DIRECTIVES)))) {
 			issues.push("'unsafe-eval' permits eval()");
 			severity = "warning";
 		}
@@ -788,10 +743,7 @@ export interface AsarScanLimits {
 }
 
 /** Read scannable text files from the archive, bounded by the bundle size settings. */
-export function readAsarTextFiles(
-	archive: AsarArchive,
-	limits?: AsarScanLimits
-): BundleFileEntry[] {
+export function readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits): BundleFileEntry[] {
 	const settings = loadSettings();
 	const maxFileSize = limits?.maxFileSize ?? settings.maxFileSizeMB * 1024 * 1024;
 	const maxBundleSize = limits?.maxBundleSize ?? settings.maxBundleSizeMB * 1024 * 1024;
@@ -827,10 +779,7 @@ export function readAsarTextFiles(
 }
 
 /** Read `.html`/`.htm` entries that live in the archive's `.unpacked` sibling. */
-export function readAsarUnpackedHtmlFiles(
-	archive: AsarArchive,
-	limits?: AsarScanLimits
-): BundleFileEntry[] {
+export function readAsarUnpackedHtmlFiles(archive: AsarArchive, limits?: AsarScanLimits): BundleFileEntry[] {
 	const settings = loadSettings();
 	const maxFileSize = limits?.maxFileSize ?? settings.maxFileSizeMB * 1024 * 1024;
 	const maxBundleSize = limits?.maxBundleSize ?? settings.maxBundleSizeMB * 1024 * 1024;
@@ -867,10 +816,7 @@ export function readAsarUnpackedHtmlFiles(
  * the app's own runtime code lives under `out/` and dependencies would flood the
  * budget. Directory symlinks and symlinked files are not followed.
  */
-export function readAppDirectoryTextFiles(
-	appDir: string,
-	limits?: AsarScanLimits
-): BundleFileEntry[] {
+export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimits): BundleFileEntry[] {
 	const settings = loadSettings();
 	const maxFileSize = limits?.maxFileSize ?? settings.maxFileSizeMB * 1024 * 1024;
 	const maxBundleSize = limits?.maxBundleSize ?? settings.maxBundleSizeMB * 1024 * 1024;
@@ -1007,9 +953,7 @@ function collectIntegrityFindings(info: ElectronInfo, push: FindingPush): void {
 			detail = "no ElectronAsarIntegrity entry exists for app.asar";
 			break;
 		case "unsupported-algorithm":
-			detail =
-				`the ElectronAsarIntegrity algorithm ${issue.algorithm || "unknown"} ` +
-				"is not SHA-256";
+			detail = `the ElectronAsarIntegrity algorithm ${issue.algorithm || "unknown"} ` + "is not SHA-256";
 			break;
 		case "malformed":
 			detail = "the ElectronAsarIntegrity entry for app.asar is malformed";
@@ -1062,11 +1006,7 @@ function collectInfoFindings(info: ElectronInfo, push: FindingPush): void {
 	collectVersionFindings(info, push);
 }
 
-function collectTextFindings(
-	info: ElectronInfo,
-	files: BundleFileEntry[],
-	push: FindingPush
-): void {
+function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push: FindingPush): void {
 	// Runtime API findings share the electron-runtime category with
 	// enableRemoteModule, so claim that budget first: certificate trust and
 	// permission findings are higher impact than a retired preference.
@@ -1077,8 +1017,7 @@ function collectTextFindings(
 	const remoteModuleRetired = electronMajor !== null && electronMajor >= 14;
 
 	type MatchedCheck = ElectronCheck & { evidence: string };
-	const perFile: Array<{ source: string; vendor: boolean; matches: Map<string, MatchedCheck> }> =
-		[];
+	const perFile: Array<{ source: string; vendor: boolean; matches: Map<string, MatchedCheck> }> = [];
 
 	for (const file of files) {
 		const ext = path.extname(file.relativePath).toLowerCase();
@@ -1120,12 +1059,8 @@ function collectTextFindings(
 	}
 
 	if (comboFiles.length === 0) {
-		const nodeFile = perFile.find(
-			(file) => file.matches.has("nodeIntegration") && !file.vendor
-		);
-		const isolationFile = perFile.find(
-			(file) => file.matches.has("contextIsolation") && !file.vendor
-		);
+		const nodeFile = perFile.find((file) => file.matches.has("nodeIntegration") && !file.vendor);
+		const isolationFile = perFile.find((file) => file.matches.has("contextIsolation") && !file.vendor);
 		if (nodeFile && isolationFile && nodeFile !== isolationFile) {
 			push({
 				severity: "critical",
@@ -1142,10 +1077,7 @@ function collectTextFindings(
 		const combo = hasCombo(file.matches);
 		for (const matched of file.matches.values()) {
 			// Covered by the combo; nodeIntegration also implies sandbox:false
-			if (
-				combo &&
-				["nodeIntegration", "contextIsolation", "sandbox"].includes(matched.name)
-			) {
+			if (combo && ["nodeIntegration", "contextIsolation", "sandbox"].includes(matched.name)) {
 				continue;
 			}
 			const retired = matched.name === "enableRemoteModule" && remoteModuleRetired;
@@ -1170,11 +1102,7 @@ function collectTextFindings(
 		// the app's own code can decide how this process launches.
 		if (!isFirstParty(file.relativePath, info)) continue;
 
-		const emitSwitches = (
-			severity: SecurityFinding["severity"],
-			message: string,
-			evidence: string
-		): void => {
+		const emitSwitches = (severity: SecurityFinding["severity"], message: string, evidence: string): void => {
 			push({
 				severity,
 				category: "electron-switches",

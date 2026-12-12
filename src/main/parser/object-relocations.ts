@@ -139,12 +139,7 @@ function signExtend(value: number, bits: number): number {
 	return (value << shift) >> shift;
 }
 
-function readSymbols(
-	view: DataView,
-	lc: LoadCommandsResult,
-	le: boolean,
-	is64Bit: boolean
-): ObjectSymbol[] {
+function readSymbols(view: DataView, lc: LoadCommandsResult, le: boolean, is64Bit: boolean): ObjectSymbol[] {
 	const symtab = lc.symtabInfo;
 	if (!symtab) return [];
 	const entrySize = is64Bit ? 16 : 12;
@@ -154,17 +149,11 @@ function readSymbols(
 		if (offset + entrySize > view.byteLength) break;
 		const strx = view.getUint32(offset, le);
 		const type = view.getUint8(offset + 4);
-		const value = is64Bit
-			? view.getBigUint64(offset + 8, le)
-			: BigInt(view.getUint32(offset + 8, le));
+		const value = is64Bit ? view.getBigUint64(offset + 8, le) : BigInt(view.getUint32(offset + 8, le));
 		const nameOffset = symtab.stroff + strx;
 		const name =
 			strx !== 0 && nameOffset < view.byteLength && strx < symtab.strsize
-				? readCString(
-						view,
-						nameOffset,
-						Math.min(symtab.strsize - strx, view.byteLength - nameOffset)
-					)
+				? readCString(view, nameOffset, Math.min(symtab.strsize - strx, view.byteLength - nameOffset))
 				: "";
 		const kind = type & N_TYPE;
 		const defined = (type & N_STAB) === 0 && (kind === N_SECT || kind === N_ABS);
@@ -269,9 +258,7 @@ function groupSegments(lc: LoadCommandsResult): Segment64[] {
 
 function needsGot(cputype: number, type: number): boolean {
 	if (cputype === CPU_TYPE_X86_64) {
-		return (
-			type === X86_64_RELOC_GOT_LOAD || type === X86_64_RELOC_GOT || type === X86_64_RELOC_TLV
-		);
+		return type === X86_64_RELOC_GOT_LOAD || type === X86_64_RELOC_GOT || type === X86_64_RELOC_TLV;
 	}
 	return (
 		type === ARM64_RELOC_GOT_LOAD_PAGE21 ||
@@ -417,11 +404,7 @@ export function buildObjectImage(
 	};
 
 	const readContent = (offset: number, length: number): bigint =>
-		length === 3
-			? view.getBigInt64(offset, true)
-			: length === 2
-				? BigInt(view.getInt32(offset, true))
-				: 0n;
+		length === 3 ? view.getBigInt64(offset, true) : length === 2 ? BigInt(view.getInt32(offset, true)) : 0n;
 
 	const writeContent = (offset: number, length: number, value: bigint): void => {
 		if (length === 3) view.setBigUint64(offset, value & MASK64, true);
@@ -488,9 +471,7 @@ export function buildObjectImage(
 				continue;
 			}
 
-			const isSubtractor = isArm64
-				? r.type === ARM64_RELOC_SUBTRACTOR
-				: r.type === X86_64_RELOC_SUBTRACTOR;
+			const isSubtractor = isArm64 ? r.type === ARM64_RELOC_SUBTRACTOR : r.type === X86_64_RELOC_SUBTRACTOR;
 			if (isSubtractor) {
 				// A - B + addend: this entry names B, the next (UNSIGNED, same address) names A
 				pendingAddend = 0n;
@@ -647,9 +628,7 @@ export function objectSizeSegments(
 	fileSize: number
 ): Segment64[] {
 	const filed = (s: Section64) => (isZerofill(s) ? 0 : Number(s.size));
-	const firstSection = Math.min(
-		...sectionSegments.flatMap((seg) => seg.sections.filter(filed).map((s) => s.offset))
-	);
+	const firstSection = Math.min(...sectionSegments.flatMap((seg) => seg.sections.filter(filed).map((s) => s.offset)));
 	const segments = sectionSegments.map((seg) => {
 		let filesize = seg.sections.reduce((sum, s) => sum + filed(s), 0);
 		if (seg.segname === "__TEXT" && Number.isFinite(firstSection)) filesize += firstSection;

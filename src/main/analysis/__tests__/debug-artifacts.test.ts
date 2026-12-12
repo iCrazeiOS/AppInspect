@@ -87,16 +87,12 @@ describe("checkDebugArtifacts", () => {
 	});
 
 	it("does not flag system headers matched by the source-extension heuristic", () => {
-		const findings = checkDebugArtifacts(
-			params({ strings: [makeStr("/usr/include/stdio.h")] })
-		);
+		const findings = checkDebugArtifacts(params({ strings: [makeStr("/usr/include/stdio.h")] }));
 		expect(findings.filter((f) => f.category === "leaked-source-path")).toHaveLength(0);
 	});
 
 	it("dedupes and caps source-path findings at 10", () => {
-		const strings = Array.from({ length: 15 }, (_, i) =>
-			makeStr(`/Users/alice/dev/project${i}/File.swift`)
-		);
+		const strings = Array.from({ length: 15 }, (_, i) => makeStr(`/Users/alice/dev/project${i}/File.swift`));
 		// Duplicate one entry to confirm dedupe
 		strings.push(makeStr("/Users/alice/dev/project0/File.swift"));
 
@@ -170,9 +166,7 @@ describe("findBundleDebugArtifacts", () => {
 		}
 
 		makeBundle(files, (root) => {
-			const maps = findBundleDebugArtifacts(root).filter(
-				(finding) => finding.category === "source-map"
-			);
+			const maps = findBundleDebugArtifacts(root).filter((finding) => finding.category === "source-map");
 			const vendor = maps.filter((finding) => finding.vendor);
 			expect(vendor).toHaveLength(5);
 			expect(vendor[0]?.severity).toBe("warning");

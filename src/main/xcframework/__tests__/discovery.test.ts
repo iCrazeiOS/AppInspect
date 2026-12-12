@@ -20,9 +20,7 @@ afterEach(() => {
 });
 
 const DYLIB = Buffer.from(buildMachHeader64({ filetype: MH_DYLIB }));
-const STATIC_LIB = Buffer.from(
-	"!<arch>\n#1/20           0           0     0     644     8         `\n"
-);
+const STATIC_LIB = Buffer.from("!<arch>\n#1/20           0           0     0     644     8         `\n");
 
 /** A universal static library: fat header whose slices are ar archives. */
 function fatStaticLib(): Buffer {
@@ -98,10 +96,7 @@ describe("discoverXCFramework", () => {
 		});
 		const { slices, binaries } = discoverXCFramework(xcf);
 
-		expect(binaries.map((b) => b.name)).toEqual([
-			"Kit (ios-arm64)",
-			"Kit (ios-arm64_x86_64-simulator)"
-		]);
+		expect(binaries.map((b) => b.name)).toEqual(["Kit (ios-arm64)", "Kit (ios-arm64_x86_64-simulator)"]);
 		expect(binaries[0]!.path).toBe(path.join(xcf, "ios-arm64", "Kit.framework", "Kit"));
 		expect(slices.find((s) => s.identifier === SIM.LibraryIdentifier)).toMatchObject({
 			platform: "ios",
@@ -134,10 +129,7 @@ describe("discoverXCFramework", () => {
 		const { slices, analysableSlices, binaries } = discoverXCFramework(xcf);
 		expect(slices).toHaveLength(2);
 		expect(slices.every((s) => s.analysable && s.isStatic)).toBe(true);
-		expect(analysableSlices.map((s) => s.identifier)).toEqual([
-			"ios-arm64",
-			"ios-arm64_x86_64-simulator"
-		]);
+		expect(analysableSlices.map((s) => s.identifier)).toEqual(["ios-arm64", "ios-arm64_x86_64-simulator"]);
 		// Static slices are expanded into their object files by the session
 		expect(binaries).toEqual([]);
 	});

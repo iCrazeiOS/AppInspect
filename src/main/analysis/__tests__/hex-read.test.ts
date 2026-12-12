@@ -178,14 +178,9 @@ describe("AnalysisSession.searchHex", () => {
 
 describe("formatHexdump", () => {
 	it("formats a full 16-byte row", () => {
-		const data = [
-			0x48, 0x45, 0x4c, 0x4c, 0x4f, 0x5f, 0x48, 0x45, 0x58, 0x00, 0x01, 0x02, 0xff, 0x7e,
-			0x20, 0x7f
-		];
+		const data = [0x48, 0x45, 0x4c, 0x4c, 0x4f, 0x5f, 0x48, 0x45, 0x58, 0x00, 0x01, 0x02, 0xff, 0x7e, 0x20, 0x7f];
 		const result = formatHexdump(data, 0x100);
-		expect(result).toBe(
-			"00000100  48 45 4C 4C 4F 5F 48 45  58 00 01 02 FF 7E 20 7F  |HELLO_HEX....~ .|"
-		);
+		expect(result).toBe("00000100  48 45 4C 4C 4F 5F 48 45  58 00 01 02 FF 7E 20 7F  |HELLO_HEX....~ .|");
 	});
 
 	it("pads a partial last row", () => {
@@ -234,8 +229,6 @@ describe("AnalysisSession.searchHexForBinary", () => {
 	it("supports case-insensitive matching", async () => {
 		const lower = Array.from(new TextEncoder().encode("hello_hex"));
 		expect((await session.searchHexForBinary(0, 0, undefined, lower))?.matches).toEqual([]);
-		expect((await session.searchHexForBinary(0, 0, undefined, lower, true))?.matches).toEqual([
-			256
-		]);
+		expect((await session.searchHexForBinary(0, 0, undefined, lower, true))?.matches).toEqual([256]);
 	});
 });

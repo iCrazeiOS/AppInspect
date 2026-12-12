@@ -64,12 +64,7 @@ function paeth(left: number, up: number, upLeft: number): number {
 }
 
 /** Reverse the PNG scanline filters, returning raw pixel bytes. */
-function unfilter(
-	data: Buffer,
-	width: number,
-	height: number,
-	bytesPerPixel: number
-): Buffer | null {
+function unfilter(data: Buffer, width: number, height: number, bytesPerPixel: number): Buffer | null {
 	const rowBytes = width * bytesPerPixel;
 	const out = Buffer.alloc(height * rowBytes);
 	let position = 0;
@@ -81,8 +76,7 @@ function unfilter(
 			const encoded = data[position++]!;
 			const left = x >= bytesPerPixel ? out[rowStart + x - bytesPerPixel]! : 0;
 			const up = y > 0 ? out[previousStart + x]! : 0;
-			const upLeft =
-				y > 0 && x >= bytesPerPixel ? out[previousStart + x - bytesPerPixel]! : 0;
+			const upLeft = y > 0 && x >= bytesPerPixel ? out[previousStart + x - bytesPerPixel]! : 0;
 			let value: number;
 			switch (filter) {
 				case 0:
@@ -259,9 +253,7 @@ export function convertCgbiPng(data: Buffer): Buffer | null {
 	const expected = height * (width * channels + 1);
 	if (expected > MAX_INFLATED_BYTES) return null;
 
-	const idat = Buffer.concat(
-		chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data)
-	);
+	const idat = Buffer.concat(chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data));
 	if (idat.length === 0) return null;
 
 	let inflated: Buffer;

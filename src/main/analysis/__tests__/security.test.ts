@@ -48,9 +48,7 @@ describe("Security Scan Engine", () => {
 				strings: [makeStr("key=AKIA1234567890ABCDEF")]
 			})
 		);
-		const critical = findings.filter(
-			(f) => f.severity === "critical" && f.category === "credential-leak"
-		);
+		const critical = findings.filter((f) => f.severity === "critical" && f.category === "credential-leak");
 		expect(critical.length).toBeGreaterThanOrEqual(1);
 		expect(critical.some((f) => f.evidence.includes("AKIA"))).toBe(true);
 	});
@@ -61,9 +59,7 @@ describe("Security Scan Engine", () => {
 				strings: [makeStr("mongodb://user:pass@host/db")]
 			})
 		);
-		const critical = findings.filter(
-			(f) => f.severity === "critical" && f.category === "credential-leak"
-		);
+		const critical = findings.filter((f) => f.severity === "critical" && f.category === "credential-leak");
 		// Should match both MongoDB URI and URL-with-credentials patterns
 		expect(critical.length).toBeGreaterThanOrEqual(1);
 		expect(critical.some((f) => f.evidence.includes("mongodb"))).toBe(true);
@@ -75,9 +71,7 @@ describe("Security Scan Engine", () => {
 				strings: [makeStr("postgresql://admin:secret@db.host:5432/mydb")]
 			})
 		);
-		const dbFindings = findings.filter(
-			(f) => f.severity === "critical" && f.evidence.includes("postgresql")
-		);
+		const dbFindings = findings.filter((f) => f.severity === "critical" && f.evidence.includes("postgresql"));
 		expect(dbFindings.length).toBeGreaterThanOrEqual(1);
 	});
 
@@ -96,9 +90,7 @@ describe("Security Scan Engine", () => {
 				strings: [makeStr("xoxb-1234-5678-abcdef")]
 			})
 		);
-		expect(
-			findings.some((f) => f.severity === "critical" && f.evidence.includes("xoxb-"))
-		).toBe(true);
+		expect(findings.some((f) => f.severity === "critical" && f.evidence.includes("xoxb-"))).toBe(true);
 	});
 
 	// ── PIE ──
@@ -179,11 +171,7 @@ describe("Security Scan Engine", () => {
 	it("detects jailbreak-detection strings", () => {
 		const findings = runSecurityScan(
 			baseParams({
-				strings: [
-					makeStr("cydia://"),
-					makeStr("/Applications/Cydia.app"),
-					makeStr("frida-server")
-				]
+				strings: [makeStr("cydia://"), makeStr("/Applications/Cydia.app"), makeStr("frida-server")]
 			})
 		);
 		const jb = findings.filter((f) => f.category === "jailbreak-detection");
@@ -332,9 +320,7 @@ describe("Security Scan Engine", () => {
 				strings: [makeStr("AIzaSyA1234567890abcdefghijklmnopqrstuv")]
 			})
 		);
-		const google = findings.filter(
-			(f) => f.category === "credential-leak" && f.evidence.includes("AIza")
-		);
+		const google = findings.filter((f) => f.category === "credential-leak" && f.evidence.includes("AIza"));
 		expect(google.length).toBeGreaterThanOrEqual(1);
 		expect(google[0]!.severity).toBe("warning");
 	});
@@ -381,13 +367,8 @@ function credentialFindings(strings: string[]): SecurityFinding[] {
 
 describe("expanded credential patterns", () => {
 	it("detects GitHub classic and fine-grained tokens", () => {
-		for (const token of [
-			`ghp_${fill(36)}`,
-			`github_pat_${fill(22)}_${fill(59, "L2mN4pQ6rS8tU0vW")}`
-		]) {
-			const [finding] = credentialFindings([token]).filter((f) =>
-				f.message.includes("GitHub token")
-			);
+		for (const token of [`ghp_${fill(36)}`, `github_pat_${fill(22)}_${fill(59, "L2mN4pQ6rS8tU0vW")}`]) {
+			const [finding] = credentialFindings([token]).filter((f) => f.message.includes("GitHub token"));
 			expect(finding?.severity).toBe("critical");
 			// The retained prefix is capped; a "… (N chars)" note may follow.
 			expect((finding?.evidence ?? "").length).toBeLessThanOrEqual(64 + 20);
@@ -396,23 +377,17 @@ describe("expanded credential patterns", () => {
 
 	it("detects live Stripe keys but not test keys", () => {
 		for (const token of [`sk_live_${fill(24)}`, `rk_live_${fill(24)}`]) {
-			const [finding] = credentialFindings([token]).filter((f) =>
-				f.message.includes("Stripe live")
-			);
+			const [finding] = credentialFindings([token]).filter((f) => f.message.includes("Stripe live"));
 			expect(finding?.severity).toBe("critical");
 		}
-		expect(
-			credentialFindings([`sk_test_${fill(24)}`]).filter((f) => f.message.includes("Stripe"))
-		).toEqual([]);
+		expect(credentialFindings([`sk_test_${fill(24)}`]).filter((f) => f.message.includes("Stripe"))).toEqual([]);
 	});
 
 	it("detects a SendGrid API key", () => {
 		const token = `SG.${fill(22)}.${fill(43, "wXyZ0aBcD")}`;
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("SendGrid"));
 		expect(finding?.severity).toBe("critical");
-		expect(
-			credentialFindings(["SG.abc.def"]).filter((f) => f.message.includes("SendGrid"))
-		).toEqual([]);
+		expect(credentialFindings(["SG.abc.def"]).filter((f) => f.message.includes("SendGrid"))).toEqual([]);
 	});
 
 	it("reports a Twilio SID as a warning", () => {
@@ -422,9 +397,7 @@ describe("expanded credential patterns", () => {
 
 		// Account SIDs are public identifiers.
 		expect(
-			credentialFindings([`AC${fill(32, "0123456789abcdef")}`]).filter((f) =>
-				f.message.includes("Twilio")
-			)
+			credentialFindings([`AC${fill(32, "0123456789abcdef")}`]).filter((f) => f.message.includes("Twilio"))
 		).toEqual([]);
 	});
 
@@ -433,16 +406,12 @@ describe("expanded credential patterns", () => {
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("Discord"));
 		expect(finding?.severity).toBe("critical");
 		expect(
-			credentialFindings(["https://discord.com/api/webhooks/123"]).filter((f) =>
-				f.message.includes("Discord")
-			)
+			credentialFindings(["https://discord.com/api/webhooks/123"]).filter((f) => f.message.includes("Discord"))
 		).toEqual([]);
 	});
 
 	it("classifies JWTs, escalating a Supabase service_role claim", () => {
-		const generic = credentialFindings([jwt({ sub: "user-123" })]).filter((f) =>
-			f.message.includes("JWT")
-		);
+		const generic = credentialFindings([jwt({ sub: "user-123" })]).filter((f) => f.message.includes("JWT"));
 		expect(generic[0]?.severity).toBe("warning");
 
 		const service = credentialFindings([jwt({ role: "service_role" })]).filter((f) =>
@@ -455,16 +424,12 @@ describe("expanded credential patterns", () => {
 		const token = `AccountKey=${fill(86, "aBcDeFgHiJkLmNoP")}==`;
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("Azure"));
 		expect(finding?.severity).toBe("critical");
-		expect(
-			credentialFindings(["AccountKey=short"]).filter((f) => f.message.includes("Azure"))
-		).toEqual([]);
+		expect(credentialFindings(["AccountKey=short"]).filter((f) => f.message.includes("Azure"))).toEqual([]);
 	});
 
 	it("suppresses placeholder tokens", () => {
 		expect(credentialFindings([`ghp_${"x".repeat(36)}`])).toEqual([]);
-		expect(
-			credentialFindings(["AKIAIOSFODNN7EXAMPLE"]).filter((f) => f.message.includes("AWS"))
-		).toEqual([]);
+		expect(credentialFindings(["AKIAIOSFODNN7EXAMPLE"]).filter((f) => f.message.includes("AWS"))).toEqual([]);
 	});
 });
 
@@ -549,18 +514,13 @@ describe("PEM variants", () => {
 	});
 
 	it("does not report lone encrypted and PGP headers", () => {
-		for (const header of [
-			"-----BEGIN ENCRYPTED PRIVATE KEY-----",
-			"-----BEGIN PGP PRIVATE KEY BLOCK-----"
-		]) {
+		for (const header of ["-----BEGIN ENCRYPTED PRIVATE KEY-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----"]) {
 			expect(credentialFindings([header]), header).toEqual([]);
 		}
 	});
 
 	it("ignores a private key header used as a regex literal", () => {
-		const findings = credentialFindings([
-			"const re = /-----BEGIN ENCRYPTED PRIVATE KEY-----/;"
-		]);
+		const findings = credentialFindings(["const re = /-----BEGIN ENCRYPTED PRIVATE KEY-----/;"]);
 		expect(findings).toEqual([]);
 	});
 
@@ -572,8 +532,8 @@ describe("PEM variants", () => {
 			fill(64),
 			"-----END RSA PRIVATE KEY-----"
 		].join("\n");
-		const findings = scanBundleFileContents([{ relativePath: "app/key.js", content }]).filter(
-			(f) => f.message.includes("full PEM block")
+		const findings = scanBundleFileContents([{ relativePath: "app/key.js", content }]).filter((f) =>
+			f.message.includes("full PEM block")
 		);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]!.evidence.startsWith("-----BEGIN RSA PRIVATE KEY-----")).toBe(true);
@@ -595,8 +555,8 @@ describe("base64-encoded secrets", () => {
 	const SECRET_JSON = '{"api_key":"AKIAZ7Q2M4X8P1L5K9R3"}';
 
 	it("finds a secret inside an embedded base64 blob", () => {
-		const [finding] = credentialFindings([`config={"blob":"${b64(SECRET_JSON)}"}`]).filter(
-			(f) => f.message.includes("base64 encoded")
+		const [finding] = credentialFindings([`config={"blob":"${b64(SECRET_JSON)}"}`]).filter((f) =>
+			f.message.includes("base64 encoded")
 		);
 		expect(finding?.severity).toBe("critical");
 		expect(finding?.evidence).toContain("AKIA");
@@ -611,9 +571,7 @@ describe("base64-encoded secrets", () => {
 
 	it("decodes a secret nested in a larger blob", () => {
 		const blob = b64(JSON.stringify({ nested: { api_key: "AKIAZ7Q2M4X8P1L5K9R3" } }));
-		const findings = credentialFindings([blob]).filter((f) =>
-			f.message.includes("base64 encoded")
-		);
+		const findings = credentialFindings([blob]).filter((f) => f.message.includes("base64 encoded"));
 		expect(findings.some((f) => f.evidence.includes("AKIA"))).toBe(true);
 	});
 
@@ -648,10 +606,7 @@ describe("dedupeAndCapFindings", () => {
 	}
 
 	it("collapses the same credential across sources", () => {
-		const result = dedupeAndCapFindings([
-			finding({ source: "a.js" }),
-			finding({ source: "b.js" })
-		]);
+		const result = dedupeAndCapFindings([finding({ source: "a.js" }), finding({ source: "b.js" })]);
 		expect(result).toHaveLength(1);
 	});
 
@@ -706,9 +661,7 @@ describe("adjustElectronHardeningFindings", () => {
 			hardening("Stack canaries not detected"),
 			hardening("PIE (Position Independent Executable) is not enabled")
 		]);
-		expect(result.map((f) => f.message)).toEqual([
-			"PIE (Position Independent Executable) is not enabled"
-		]);
+		expect(result.map((f) => f.message)).toEqual(["PIE (Position Independent Executable) is not enabled"]);
 	});
 
 	it("downgrades the macOS rpath warning to info", () => {

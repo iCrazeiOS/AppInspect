@@ -28,11 +28,7 @@ function compareNames(a: BrowserTreeNode, b: BrowserTreeNode): number {
  * first; size and modified order mixes them so the biggest/newest entry in a
  * folder ranks by its own value.
  */
-export function sortTree<T extends BrowserTreeNode>(
-	entries: T[],
-	key: FileSortKey,
-	direction: SortDirection
-): T[] {
+export function sortTree<T extends BrowserTreeNode>(entries: T[], key: FileSortKey, direction: SortDirection): T[] {
 	const sign = direction === "asc" ? 1 : -1;
 	const sorted = [...entries].sort((a, b) => {
 		if (key === "name") {
@@ -48,9 +44,7 @@ export function sortTree<T extends BrowserTreeNode>(
 		return compareNames(a, b);
 	});
 	return sorted.map((entry) =>
-		entry.children
-			? ({ ...entry, children: sortTree(entry.children as T[], key, direction) } as T)
-			: entry
+		entry.children ? ({ ...entry, children: sortTree(entry.children as T[], key, direction) } as T) : entry
 	);
 }
 
@@ -125,10 +119,7 @@ export function countTreeFiles<T extends BrowserTreeNode>(entries: T[]): number 
 }
 
 /** Number of non-directory entries accepted by `test`. */
-export function countMatchedFiles<T extends BrowserTreeNode>(
-	entries: T[],
-	test: (entry: T) => boolean
-): number {
+export function countMatchedFiles<T extends BrowserTreeNode>(entries: T[], test: (entry: T) => boolean): number {
 	let count = 0;
 	for (const entry of entries) {
 		if (entry.isDirectory) {
@@ -226,31 +217,9 @@ const FONT_EXTENSIONS = new Set(["woff", "woff2", "ttf", "otf", "eot"]);
 
 const ARCHIVE_EXTENSIONS = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "asar"]);
 
-const MEDIA_EXTENSIONS = new Set([
-	"mp3",
-	"wav",
-	"ogg",
-	"flac",
-	"m4a",
-	"aac",
-	"mp4",
-	"webm",
-	"mov",
-	"mkv",
-	"avi"
-]);
+const MEDIA_EXTENSIONS = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "webm", "mov", "mkv", "avi"]);
 
-const BINARY_EXTENSIONS = new Set([
-	"node",
-	"dll",
-	"dylib",
-	"so",
-	"exe",
-	"wasm",
-	"bin",
-	"dat",
-	"db"
-]);
+const BINARY_EXTENSIONS = new Set(["node", "dll", "dylib", "so", "exe", "wasm", "bin", "dat", "db"]);
 
 const DOC_EXTENSIONS = new Set(["md", "markdown", "txt", "log"]);
 

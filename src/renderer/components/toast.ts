@@ -28,13 +28,7 @@ export function showToast(message: string, type: ToastType = "error"): void {
 	const icon = document.createElement("span");
 	icon.className = "toast-icon";
 	icon.textContent =
-		type === "error"
-			? "\u2716"
-			: type === "warning"
-				? "\u26A0"
-				: type === "success"
-					? "\u2714"
-					: "\u2139";
+		type === "error" ? "\u2716" : type === "warning" ? "\u26A0" : type === "success" ? "\u2714" : "\u2139";
 
 	const text = document.createElement("span");
 	text.className = "toast-message";

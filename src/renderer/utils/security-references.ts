@@ -61,9 +61,7 @@ export function matchBinaryName(source: string, ctx: SecurityReferenceContext): 
 }
 
 /** Flatten a file tree into its entry paths. */
-export function collectTreePaths<T extends { path: string; children?: T[] }>(
-	entries: T[]
-): string[] {
+export function collectTreePaths<T extends { path: string; children?: T[] }>(entries: T[]): string[] {
 	const paths: string[] = [];
 	const walk = (nodes: T[]): void => {
 		for (const node of nodes) {

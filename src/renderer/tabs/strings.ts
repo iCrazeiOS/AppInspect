@@ -119,9 +119,7 @@ export function renderStrings(
 	const savedSections = getTabState<string[]>(sessionId, "strings", "sections");
 	const knownSections = savedSections?.filter((s) => sectionCounts.has(s));
 	const activeSections = new Set<string>(
-		knownSections && (knownSections.length > 0 || savedSections?.length === 0)
-			? knownSections
-			: sections
+		knownSections && (knownSections.length > 0 || savedSections?.length === 0) ? knownSections : sections
 	);
 
 	// Collect unique languages for localisation filter chips
@@ -133,9 +131,7 @@ export function renderStrings(
 	// Default to English if available, otherwise show all
 	const englishLang = languages.find((l) => /^(en|en[-_]|english|base)$/i.test(l));
 	const savedLanguages = getTabState<string[]>(sessionId, "strings", "languages");
-	const activeLanguages = new Set<string>(
-		savedLanguages ?? (englishLang ? [englishLang] : languages)
-	);
+	const activeLanguages = new Set<string>(savedLanguages ?? (englishLang ? [englishLang] : languages));
 
 	// ── Wrapper ──
 	const wrapper = document.createElement("div");
@@ -175,15 +171,7 @@ export function renderStrings(
 
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		if (xbin.active) {
-			doCrossBinarySearch(
-				sessionId,
-				term,
-				"strings",
-				xbin,
-				applyCrossBinaryResults,
-				isRegex,
-				caseSensitive
-			);
+			doCrossBinarySearch(sessionId, term, "strings", xbin, applyCrossBinaryResults, isRegex, caseSensitive);
 			return;
 		}
 		searchTerm = term;
@@ -199,9 +187,7 @@ export function renderStrings(
 		if (!xbin.active) {
 			// Switching back to local mode — restore original data
 			table.setColumns(mode === "binary" ? BINARY_COLUMNS : LOCALISATION_COLUMNS);
-			table.setStorageKey(
-				mode === "binary" ? "cols:strings:binary" : "cols:strings:localisation"
-			);
+			table.setStorageKey(mode === "binary" ? "cols:strings:binary" : "cols:strings:localisation");
 			table.setData(mode === "binary" ? binaryRows : localisationRows);
 			applyFilters();
 		}
@@ -353,9 +339,7 @@ export function renderStrings(
 		// Swap columns and data
 		table.unmount();
 		table.setColumns(mode === "binary" ? BINARY_COLUMNS : LOCALISATION_COLUMNS);
-		table.setStorageKey(
-			mode === "binary" ? "cols:strings:binary" : "cols:strings:localisation"
-		);
+		table.setStorageKey(mode === "binary" ? "cols:strings:binary" : "cols:strings:localisation");
 		table.mount(tableWrap);
 
 		buildChips();

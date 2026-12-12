@@ -257,11 +257,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 			button.title = description;
 			button.textContent = SORT_LABELS[key];
 			if (active) {
-				const arrow = el(
-					"span",
-					"fb-sort-arrow",
-					this.sortDir === "asc" ? "\u25B2" : "\u25BC"
-				);
+				const arrow = el("span", "fb-sort-arrow", this.sortDir === "asc" ? "\u25B2" : "\u25BC");
 				arrow.setAttribute("aria-hidden", "true");
 				button.appendChild(arrow);
 			}
@@ -280,9 +276,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		this.sortedEntries = sortTree(this.options.entries, this.sortKey, this.sortDir);
 		this.updateSortButtons();
 		this.renderTree();
-		announce(
-			`Sorted by ${SORT_NAMES[this.sortKey]}, ${SORT_ORDER_LABELS[this.sortKey][this.sortDir]}`
-		);
+		announce(`Sorted by ${SORT_NAMES[this.sortKey]}, ${SORT_ORDER_LABELS[this.sortKey][this.sortDir]}`);
 	}
 
 	private renderTree(): void {
@@ -313,10 +307,8 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		row.style.paddingLeft = `${depth * 16 + 8}px`;
 		this.rowMap.set(entry.path, row);
 
-		const hasChildren =
-			entry.isDirectory && entry.children !== undefined && entry.children.length > 0;
-		const isExpanded =
-			this.expandedSet.has(entry.path) || this.matchSet?.has(entry.path) === true;
+		const hasChildren = entry.isDirectory && entry.children !== undefined && entry.children.length > 0;
+		const isExpanded = this.expandedSet.has(entry.path) || this.matchSet?.has(entry.path) === true;
 
 		const toggle = el("span", "fb-tree-toggle");
 		toggle.textContent = hasChildren ? (isExpanded ? "\u25BE" : "\u25B8") : " ";
@@ -378,9 +370,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 					childrenEl.classList.add("fb-children--open");
 					toggle.textContent = "\u25BE";
 				}
-				setTabState(this.options.sessionId, this.options.stateKey, "expanded", [
-					...this.expandedSet
-				]);
+				setTabState(this.options.sessionId, this.options.stateKey, "expanded", [...this.expandedSet]);
 			});
 			row.style.cursor = "pointer";
 		} else if (!entry.isDirectory) {

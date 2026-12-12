@@ -11,9 +11,7 @@ import { isInside, removeEscapingSymlinks, safeJoin } from "../safe-path";
  * comparison meaningful.
  */
 function makeTempDir(prefix: string): string {
-	return fs.mkdtempSync(
-		path.join(fs.realpathSync(os.tmpdir()), `appinspect-safe-path-${prefix}-`)
-	);
+	return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `appinspect-safe-path-${prefix}-`));
 }
 
 const tempDirs: string[] = [];

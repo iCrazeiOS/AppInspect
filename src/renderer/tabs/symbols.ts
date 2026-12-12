@@ -79,15 +79,7 @@ export function renderSymbols(
 
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		if (xbin.active) {
-			doCrossBinarySearch(
-				sessionId,
-				term,
-				"symbols",
-				xbin,
-				applyCrossBinaryResults,
-				isRegex,
-				caseSensitive
-			);
+			doCrossBinarySearch(sessionId, term, "symbols", xbin, applyCrossBinaryResults, isRegex, caseSensitive);
 			return;
 		}
 		searchTerm = term;

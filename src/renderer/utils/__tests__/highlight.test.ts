@@ -29,9 +29,7 @@ describe("highlightObjCMethod", () => {
 
 describe("highlightLogos", () => {
 	it("highlights Logos directives and the ObjC declaration", () => {
-		const html = highlightLogos(
-			"%hook Foo\n-(void)bar:(id)arg0 {\n    %orig;\n    return orig;\n}\n%end"
-		);
+		const html = highlightLogos("%hook Foo\n-(void)bar:(id)arg0 {\n    %orig;\n    return orig;\n}\n%end");
 		expect(html).toContain('<span class="hl-keyword">%hook</span>');
 		expect(html).toContain('<span class="hl-type">Foo</span>');
 		expect(html).toContain('<span class="hl-sign">-</span>');

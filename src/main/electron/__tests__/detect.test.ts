@@ -65,11 +65,7 @@ const DEFAULT_ASAR = packAsar({
 });
 
 function fuseWire(states: number[] = [0x31]): Buffer {
-	return Buffer.concat([
-		Buffer.from(SENTINEL, "latin1"),
-		Buffer.from([1, states.length]),
-		Buffer.from(states)
-	]);
+	return Buffer.concat([Buffer.from(SENTINEL, "latin1"), Buffer.from([1, states.length]), Buffer.from(states)]);
 }
 
 interface AppOptions {
@@ -89,9 +85,7 @@ function makeApp(name: string, options: AppOptions = {}): string {
 	mkdirSync(resources, { recursive: true });
 
 	const frameworkDir = path.join(contents, "Frameworks", "Electron Framework.framework");
-	const frameworkRoot = options.flatFramework
-		? frameworkDir
-		: path.join(frameworkDir, "Versions", "A");
+	const frameworkRoot = options.flatFramework ? frameworkDir : path.join(frameworkDir, "Versions", "A");
 	mkdirSync(path.join(frameworkRoot, "Resources"), { recursive: true });
 	writeFileSync(path.join(frameworkRoot, "Electron Framework"), fuseWire());
 	writeFileSync(
@@ -239,10 +233,7 @@ describe("detectElectron", () => {
 	});
 
 	it("marks a mismatched integrity hash as invalid", () => {
-		const info = detectElectron(
-			makeApp("Mismatch.app", { integrityHash: "00".repeat(32) }),
-			true
-		);
+		const info = detectElectron(makeApp("Mismatch.app", { integrityHash: "00".repeat(32) }), true);
 		if (!info) throw new Error("expected Electron info");
 
 		expect(info.integrity?.valid).toBe(false);
@@ -297,10 +288,7 @@ describe("detectElectron", () => {
 	});
 
 	it("reports an unsupported integrity algorithm", () => {
-		const info = detectElectron(
-			makeApp("Unsupported.app", { integrityEntry: "unsupported" }),
-			true
-		);
+		const info = detectElectron(makeApp("Unsupported.app", { integrityEntry: "unsupported" }), true);
 		expect(info?.integrity).toBeUndefined();
 		expect(info?.integrityIssue).toEqual({
 			kind: "unsupported-algorithm",
@@ -309,10 +297,7 @@ describe("detectElectron", () => {
 	});
 
 	it("reports a malformed integrity entry", () => {
-		const info = detectElectron(
-			makeApp("MalformedEntry.app", { integrityEntry: "malformed" }),
-			true
-		);
+		const info = detectElectron(makeApp("MalformedEntry.app", { integrityEntry: "malformed" }), true);
 		expect(info?.integrity).toBeUndefined();
 		expect(info?.integrityIssue).toEqual({ kind: "malformed" });
 	});
@@ -376,10 +361,7 @@ describe("detectElectron", () => {
 	});
 
 	it("detects a framework without an archive", () => {
-		const info = detectElectron(
-			makeApp("NoAsar.app", { asar: null, integrityHash: null }),
-			true
-		);
+		const info = detectElectron(makeApp("NoAsar.app", { asar: null, integrityHash: null }), true);
 		if (!info) throw new Error("expected Electron info");
 
 		expect(info.asarPath).toBeUndefined();
@@ -410,10 +392,7 @@ describe("detectElectron", () => {
 
 		const preferredDir = path.join(root, "Resources", "app");
 		mkdirSync(preferredDir, { recursive: true });
-		writeFileSync(
-			path.join(preferredDir, "package.json"),
-			JSON.stringify({ name: "preferred" })
-		);
+		writeFileSync(path.join(preferredDir, "package.json"), JSON.stringify({ name: "preferred" }));
 
 		const info = detectElectron(root, true);
 		expect(info?.appPath).toBe(preferredDir);

@@ -14,12 +14,7 @@ export function clampImageZoom(scale: number): number {
 }
 
 /** Scale that fits an image inside the viewport without upscaling past 100%. */
-export function fitImageZoom(
-	width: number,
-	height: number,
-	viewportWidth: number,
-	viewportHeight: number
-): number {
+export function fitImageZoom(width: number, height: number, viewportWidth: number, viewportHeight: number): number {
 	if (width <= 0 || height <= 0) return 1;
 	const availableWidth = Math.max(1, viewportWidth - IMAGE_STAGE_PADDING * 2);
 	const availableHeight = Math.max(1, viewportHeight - IMAGE_STAGE_PADDING * 2);

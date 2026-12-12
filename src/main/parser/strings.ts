@@ -192,11 +192,7 @@ function parseCFStrings(
 	const lengthOffset = is64Bit ? CFSTRING_LENGTH_OFFSET_64 : CFSTRING_LENGTH_OFFSET_32;
 	const ptrSize = is64Bit ? 8 : 4;
 
-	for (
-		let structOff = baseOffset;
-		structOff + structSize <= sectionEnd;
-		structOff += structSize
-	) {
+	for (let structOff = baseOffset; structOff + structSize <= sectionEnd; structOff += structSize) {
 		const dataPtrFieldOffset = structOff + dataPtrOffset;
 		const lengthFieldOffset = structOff + lengthOffset;
 
@@ -330,29 +326,14 @@ export function extractStrings(
 			const offset = sectionFileOffset(sect, segments);
 			if (offset + size > buffer.byteLength) continue;
 
-			const entries = parseCFStrings(
-				buffer,
-				sect,
-				offset,
-				segments,
-				rebaseMap,
-				littleEndian,
-				MIN_LEN,
-				is64Bit
-			);
+			const entries = parseCFStrings(buffer, sect, offset, segments, rebaseMap, littleEndian, MIN_LEN, is64Bit);
 			addEntries(entries, "__cfstring");
 		}
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
 	if (!options.skipSmallStrings) {
-		const hits = scanSwiftSmallStrings(
-			buffer,
-			segments,
-			options.cputype ?? CPU_TYPE_ARM64,
-			is64Bit,
-			true
-		);
+		const hits = scanSwiftSmallStrings(buffer, segments, options.cputype ?? CPU_TYPE_ARM64, is64Bit, true);
 		for (const hit of hits) {
 			addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
 		}

@@ -70,7 +70,7 @@ bun run check:fix   # Lint + format with auto-fix
 
 **Style rules:**
 - Indentation: Tabs
-- Line width: 100 characters
+- Line width: 120 characters
 - Semicolons: Always
 - Quotes: Double quotes
 - Trailing commas: None

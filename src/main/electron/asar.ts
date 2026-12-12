@@ -66,9 +66,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isValidName(name: string): boolean {
 	if (name.length === 0 || name.length > MAX_NAME_LENGTH) return false;
 	if (name === "." || name === "..") return false;
-	return (
-		!name.includes("/") && !name.includes("\\") && !name.includes("\0") && !name.includes(":")
-	);
+	return !name.includes("/") && !name.includes("\\") && !name.includes("\0") && !name.includes(":");
 }
 
 /** Offsets and sizes are numbers, or decimal strings in newer archives. */
@@ -117,10 +115,7 @@ function resolveFileRecord(archive: AsarArchive, record: AsarFileRecord): AsarFi
 }
 
 /** Resolve an unpacked entry to a real file inside the archive's `.unpacked` root. */
-function resolveUnpackedFile(
-	archive: AsarArchive,
-	entryPath: string
-): Result<{ path: string; size: number }> {
+function resolveUnpackedFile(archive: AsarArchive, entryPath: string): Result<{ path: string; size: number }> {
 	const root = `${archive.path}.unpacked`;
 	let realRoot: string;
 	try {
@@ -210,11 +205,7 @@ function buildTree(root: Record<string, unknown>, dataSize: number): Result<Asar
 	let unpackedCount = 0;
 	let entryCount = 0;
 
-	const walk = (
-		nodes: Record<string, unknown>,
-		parentPath: string,
-		depth: number
-	): Result<AsarEntry[]> => {
+	const walk = (nodes: Record<string, unknown>, parentPath: string, depth: number): Result<AsarEntry[]> => {
 		if (depth > MAX_DEPTH) {
 			return { ok: false, error: `ASAR directory nesting exceeds ${MAX_DEPTH} levels` };
 		}
@@ -256,11 +247,7 @@ function buildTree(root: Record<string, unknown>, dataSize: number): Result<Asar
 			}
 
 			if (node.link !== undefined) {
-				if (
-					typeof node.link !== "string" ||
-					node.link.length === 0 ||
-					node.link.length > MAX_NAME_LENGTH
-				) {
+				if (typeof node.link !== "string" || node.link.length === 0 || node.link.length > MAX_NAME_LENGTH) {
 					return { ok: false, error: `Invalid ASAR link: ${entryPath}` };
 				}
 				files.set(entryPath, {
@@ -499,10 +486,7 @@ export interface AsarExtractSummary {
  * `asar extract`, and avoiding symlink privileges on Windows). A failed entry
  * is counted in `skipped` rather than aborting the whole extraction.
  */
-export function extractAsarArchive(
-	archive: AsarArchive,
-	outputDir: string
-): Result<AsarExtractSummary> {
+export function extractAsarArchive(archive: AsarArchive, outputDir: string): Result<AsarExtractSummary> {
 	return withoutAsar(() => extractArchive(archive, outputDir));
 }
 

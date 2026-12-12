@@ -18,11 +18,7 @@ afterAll(() => {
 });
 
 function wire(states: number[]): Buffer {
-	return Buffer.concat([
-		Buffer.from(SENTINEL, "latin1"),
-		Buffer.from([1, states.length]),
-		Buffer.from(states)
-	]);
+	return Buffer.concat([Buffer.from(SENTINEL, "latin1"), Buffer.from([1, states.length]), Buffer.from(states)]);
 }
 
 function writeFixture(name: string, buffer: Buffer): string {
@@ -53,9 +49,7 @@ describe("readFuses", () => {
 
 	it("finds a sentinel at a chunk boundary", () => {
 		const padding = Buffer.alloc(CHUNK_SIZE - 1);
-		const fuses = readFuses(
-			writeFixture("boundary.bin", Buffer.concat([padding, wire([0x31])]))
-		);
+		const fuses = readFuses(writeFixture("boundary.bin", Buffer.concat([padding, wire([0x31])])));
 
 		expect(fuses).toEqual([{ name: FUSE_NAMES[0]!, state: "enabled" }]);
 	});
@@ -79,9 +73,7 @@ describe("readFuses", () => {
 	it("returns an empty list for a short wire", () => {
 		const sentinel = Buffer.from(SENTINEL, "latin1");
 		expect(readFuses(writeFixture("short-wire.bin", sentinel))).toEqual([]);
-		expect(
-			readFuses(writeFixture("version-only.bin", Buffer.concat([sentinel, Buffer.from([1])])))
-		).toEqual([]);
+		expect(readFuses(writeFixture("version-only.bin", Buffer.concat([sentinel, Buffer.from([1])])))).toEqual([]);
 	});
 
 	it("returns an empty list for an unknown fuse version", () => {
@@ -90,10 +82,7 @@ describe("readFuses", () => {
 	});
 
 	it("returns an empty list when the length exceeds the remaining bytes", () => {
-		const buffer = Buffer.concat([
-			Buffer.from(SENTINEL, "latin1"),
-			Buffer.from([1, 9, 0x31, 0x30])
-		]);
+		const buffer = Buffer.concat([Buffer.from(SENTINEL, "latin1"), Buffer.from([1, 9, 0x31, 0x30])]);
 		expect(readFuses(writeFixture("short-states.bin", buffer))).toEqual([]);
 	});
 

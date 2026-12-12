@@ -3,18 +3,9 @@
  * beautification, full-content loading and zoom controls.
  */
 
-import {
-	FILE_PREVIEW_BYTES,
-	FILE_PREVIEW_FULL_BYTES,
-	FILE_PREVIEW_IMAGE_BYTES
-} from "../../shared/file-preview";
+import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES, FILE_PREVIEW_IMAGE_BYTES } from "../../shared/file-preview";
 import type { FilePreviewContent } from "../../shared/types";
-import {
-	type BeautifyParser,
-	beautifyParser,
-	beautifyText,
-	prettyPrintJson
-} from "../utils/beautify";
+import { type BeautifyParser, beautifyParser, beautifyText, prettyPrintJson } from "../utils/beautify";
 import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import type { BrowserTreeNode } from "../utils/file-browser";
@@ -27,11 +18,7 @@ import {
 	pinchImageZoom,
 	stepImageZoom
 } from "../utils/image-zoom";
-import {
-	HIGHLIGHT_AUTO_BYTES,
-	highlightLanguage,
-	highlightSource
-} from "../utils/source-highlight";
+import { HIGHLIGHT_AUTO_BYTES, highlightLanguage, highlightSource } from "../utils/source-highlight";
 import type { FilePreviewProvider } from "./file-browser";
 import { showToast } from "./toast";
 
@@ -287,11 +274,7 @@ export class FilePreviewPane {
 	private buildHighlightNotice(size: number): HTMLElement {
 		const notice = el("div", "fb-notice fb-notice--warn fb-notice--inline");
 		notice.appendChild(
-			el(
-				"span",
-				undefined,
-				`Syntax highlighting is off for this large file (${formatSize(size)}).`
-			)
+			el("span", undefined, `Syntax highlighting is off for this large file (${formatSize(size)}).`)
 		);
 		const button = el("button", "fb-notice-action", "Highlight anyway");
 		button.title = "Highlighting may take a moment for large files";
@@ -332,8 +315,7 @@ export class FilePreviewPane {
 		button.textContent = "Loading full content\u2026";
 		try {
 			const result = await this.options.read(path, FILE_PREVIEW_FULL_BYTES, true);
-			if (requestId !== this.requestId || this.currentPath !== path || !dom.body.isConnected)
-				return;
+			if (requestId !== this.requestId || this.currentPath !== path || !dom.body.isConnected) return;
 			if (!result) {
 				showToast("Could not load the full file");
 				button.disabled = false;
@@ -342,28 +324,17 @@ export class FilePreviewPane {
 			}
 			this.renderPreviewContent(result, path, FILE_PREVIEW_FULL_BYTES);
 		} catch (err) {
-			if (requestId !== this.requestId || this.currentPath !== path || !dom.body.isConnected)
-				return;
-			showToast(
-				`Could not load the full file: ${err instanceof Error ? err.message : String(err)}`
-			);
+			if (requestId !== this.requestId || this.currentPath !== path || !dom.body.isConnected) return;
+			showToast(`Could not load the full file: ${err instanceof Error ? err.message : String(err)}`);
 			button.disabled = false;
 			button.textContent = "Load full content";
 		}
 	}
 
-	private buildTruncatedNotice(
-		result: FilePreviewContent,
-		path: string,
-		limit: number
-	): HTMLElement {
+	private buildTruncatedNotice(result: FilePreviewContent, path: string, limit: number): HTMLElement {
 		const notice = el("div", "fb-notice fb-notice--warn fb-notice--inline");
 		notice.appendChild(
-			el(
-				"span",
-				undefined,
-				`Showing the first ${formatSize(limit)} of ${formatSize(result.size)}.`
-			)
+			el("span", undefined, `Showing the first ${formatSize(limit)} of ${formatSize(result.size)}.`)
 		);
 		if (limit < FILE_PREVIEW_FULL_BYTES) {
 			const button = el("button", "fb-notice-action", "Load full content");
@@ -376,11 +347,7 @@ export class FilePreviewPane {
 		return notice;
 	}
 
-	private renderPreviewContent(
-		result: FilePreviewContent,
-		path: string,
-		limit = FILE_PREVIEW_BYTES
-	): void {
+	private renderPreviewContent(result: FilePreviewContent, path: string, limit = FILE_PREVIEW_BYTES): void {
 		const dom = this.dom;
 		if (!dom) return;
 		const body = dom.body;
@@ -457,8 +424,7 @@ export class FilePreviewPane {
 		body.appendChild(this.codeEl);
 		this.sourceLanguage = highlightLanguage(path);
 		const displayed = pretty ?? text;
-		const autoHighlight =
-			this.sourceLanguage !== null && displayed.length <= HIGHLIGHT_AUTO_BYTES;
+		const autoHighlight = this.sourceLanguage !== null && displayed.length <= HIGHLIGHT_AUTO_BYTES;
 		this.highlightEnabled = autoHighlight;
 		if (autoHighlight) this.highlightEnabled = this.setCodeContent(displayed);
 		if (!this.highlightEnabled) {

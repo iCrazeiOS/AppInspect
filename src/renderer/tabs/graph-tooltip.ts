@@ -8,10 +8,7 @@
 import type { LayoutNode } from "./graph";
 
 /** The subset of a layout node the tooltip renders. */
-type TooltipNode = Pick<
-	LayoutNode,
-	"type" | "id" | "label" | "binaryType" | "version" | "category" | "weak"
->;
+type TooltipNode = Pick<LayoutNode, "type" | "id" | "label" | "binaryType" | "version" | "category" | "weak">;
 
 /** Build the tooltip content as DOM nodes — never parses HTML. */
 export function buildTooltipFragment(nd: TooltipNode, doc: Document): DocumentFragment {
@@ -44,9 +41,7 @@ export function buildTooltipFragment(nd: TooltipNode, doc: Document): DocumentFr
 		line(() => strong(nd.id, true));
 		if (nd.version) line(() => frag.appendChild(doc.createTextNode(`Version: ${nd.version}`)));
 		line(() =>
-			frag.appendChild(
-				doc.createTextNode(`Type: ${nd.category ?? "unknown"}${nd.weak ? " (weak)" : ""}`)
-			)
+			frag.appendChild(doc.createTextNode(`Type: ${nd.category ?? "unknown"}${nd.weak ? " (weak)" : ""}`))
 		);
 	}
 	return frag;

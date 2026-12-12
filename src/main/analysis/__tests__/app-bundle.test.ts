@@ -95,8 +95,6 @@ describe("analyseApp", () => {
 		const app = path.join(root, "Empty.app");
 		fs.mkdirSync(app, { recursive: true });
 
-		await expect(new AnalysisSession().analyseFile(app, noop)).rejects.toThrow(
-			"No binaries found in .app bundle"
-		);
+		await expect(new AnalysisSession().analyseFile(app, noop)).rejects.toThrow("No binaries found in .app bundle");
 	});
 });

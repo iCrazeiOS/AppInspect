@@ -26,12 +26,7 @@ function section(sectname: string, addr: number, size: number, flags = 0): Secti
 	};
 }
 
-function segment(
-	segname: string,
-	vmaddr: number,
-	filesize: number,
-	sections: Section64[]
-): Segment64 {
+function segment(segname: string, vmaddr: number, filesize: number, sections: Section64[]): Segment64 {
 	return {
 		cmd: 0x19,
 		cmdsize: 0,
@@ -48,10 +43,7 @@ function segment(
 	};
 }
 
-function loadCommands(
-	segments: Segment64[],
-	extra: Partial<LoadCommandsResult> = {}
-): LoadCommandsResult {
+function loadCommands(segments: Segment64[], extra: Partial<LoadCommandsResult> = {}): LoadCommandsResult {
 	return {
 		segments,
 		loadCommands: [],
@@ -87,9 +79,7 @@ describe("classifySymbol", () => {
 
 	it("maps Swift classes exposed to ObjC back to their module", () => {
 		expect(classifySymbol("-[_TtC8Proxyman10FilterView drawRect:]")?.name).toBe("Proxyman");
-		expect(classifySymbol("_OBJC_CLASS_$__TtC9ReadID_UI14VIZCaptureView")?.name).toBe(
-			"ReadID_UI"
-		);
+		expect(classifySymbol("_OBJC_CLASS_$__TtC9ReadID_UI14VIZCaptureView")?.name).toBe("ReadID_UI");
 	});
 
 	it("groups ObjC classes, metadata and categories by prefix", () => {
@@ -97,9 +87,7 @@ describe("classifySymbol", () => {
 		expect(classifySymbol("-[SDWebImageManager loadImage]")?.name).toBe("SD*");
 		expect(classifySymbol("-[UIView(SDWebImage) sd_setImage]")?.name).toBe("SD*");
 		expect(classifySymbol("__OBJC_$_INSTANCE_METHODS_GTMSessionFetcher")?.name).toBe("GTM*");
-		expect(classifySymbol("-[ReportPageController load]")?.name).toBe(
-			"ObjC (unprefixed classes)"
-		);
+		expect(classifySymbol("-[ReportPageController load]")?.name).toBe("ObjC (unprefixed classes)");
 	});
 
 	it("groups C++ by namespace", () => {
@@ -114,9 +102,7 @@ describe("classifySymbol", () => {
 			name: "com.example.app",
 			kind: "kotlin"
 		});
-		expect(classifySymbol("_objc2kotlin_virtual_kfun:kotlinx.coroutines.Job#x")?.name).toBe(
-			"kotlinx.coroutines"
-		);
+		expect(classifySymbol("_objc2kotlin_virtual_kfun:kotlinx.coroutines.Job#x")?.name).toBe("kotlinx.coroutines");
 		expect(classifySymbol("_kfun:kotlin.text.Regex#find")?.name).toBe("kotlin (stdlib)");
 		// Block bridges hex-encode their source file: "sdk:/src/iosMain/kotlin/com/example/app/ui/ExampleView.kt"
 		expect(
@@ -124,10 +110,9 @@ describe("classifySymbol", () => {
 				"____73646b3a2f7372632f696f734d61696e2f6b6f746c696e2f636f6d2f6578616d706c652f6170702f75692f4578616d706c65566965772e6b74_13_knbridge1_block_invoke"
 			)?.name
 		).toBe("com.example.app");
-		expect(
-			classifySymbol("____6578616d706c652e6170703a4578616d706c65566965772e6b74_2_knbridge1")
-				?.name
-		).toBe("example.app");
+		expect(classifySymbol("____6578616d706c652e6170703a4578616d706c65566965772e6b74_2_knbridge1")?.name).toBe(
+			"example.app"
+		);
 	});
 
 	it("recognises well-known C libraries and falls back to the name prefix", () => {
@@ -165,11 +150,7 @@ describe("buildSizeBreakdown", () => {
 	it("sizes each symbol up to the next range start and reports the remainder", () => {
 		const result = buildSizeBreakdown(
 			lc,
-			[
-				sym("_$s5AlphaA1fyyF", 0x1010),
-				sym("_EVP_new", 0x1040),
-				sym("_imported", 0, "imported")
-			],
+			[sym("_$s5AlphaA1fyyF", 0x1010), sym("_EVP_new", 0x1040), sym("_imported", 0, "imported")],
 			[],
 			0x2000,
 			true
@@ -188,11 +169,7 @@ describe("buildSizeBreakdown", () => {
 	it("infers unnamed code sandwiched between ranges of the same module", () => {
 		const result = buildSizeBreakdown(
 			lc,
-			[
-				sym("_$s5AlphaA1fyyF", 0x1000),
-				sym("_$s5AlphaA1gyyF", 0x1080),
-				sym("_EVP_new", 0x10c0)
-			],
+			[sym("_$s5AlphaA1fyyF", 0x1000), sym("_$s5AlphaA1gyyF", 0x1080), sym("_EVP_new", 0x10c0)],
 			// Function starts with no symbols: two stripped functions between Alpha's,
 			// one between Alpha and OpenSSL (ambiguous, left unattributed)
 			[0x1000n, 0x1020n, 0x1050n, 0x1080n, 0x10a0n, 0x10c0n],
@@ -226,20 +203,17 @@ describe("buildSizeBreakdown", () => {
 
 	it("splits __LINKEDIT into the blobs its load commands describe", () => {
 		const result = buildSizeBreakdown(
-			loadCommands(
-				[segment("__TEXT", 0, 0x200, [text]), segment("__LINKEDIT", 0x4000, 0x1000, [])],
-				{
-					symtabInfo: {
-						cmd: 2,
-						cmdsize: 24,
-						symoff: 0,
-						nsyms: 10,
-						stroff: 0,
-						strsize: 0x100
-					},
-					codeSignatureInfo: { offset: 0, size: 0x400 }
-				}
-			),
+			loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__LINKEDIT", 0x4000, 0x1000, [])], {
+				symtabInfo: {
+					cmd: 2,
+					cmdsize: 24,
+					symoff: 0,
+					nsyms: 10,
+					stroff: 0,
+					strsize: 0x100
+				},
+				codeSignatureInfo: { offset: 0, size: 0x400 }
+			}),
 			[],
 			[],
 			0x1200,
@@ -262,10 +236,7 @@ describe("buildSizeBreakdown", () => {
 	it("accounts for an object file's relocation entries in __LINKEDIT", () => {
 		const relocated = { ...section("__text", 0, 0x100, S_ATTR_PURE_INSTRUCTIONS), nreloc: 12 };
 		const result = buildSizeBreakdown(
-			loadCommands([
-				segment("__TEXT", 0, 0x100, [relocated]),
-				segment("__LINKEDIT", 0, 0x80, [])
-			]),
+			loadCommands([segment("__TEXT", 0, 0x100, [relocated]), segment("__LINKEDIT", 0, 0x80, [])]),
 			[],
 			[],
 			0x180,
@@ -278,10 +249,7 @@ describe("buildSizeBreakdown", () => {
 	it("leaves debug sections out of module attribution", () => {
 		const debugInfo = section("__debug_info", 0x2000, 0x400, S_ATTR_DEBUG);
 		const result = buildSizeBreakdown(
-			loadCommands([
-				segment("__TEXT", 0, 0x200, [text]),
-				segment("__DWARF", 0x2000, 0x400, [debugInfo])
-			]),
+			loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__DWARF", 0x2000, 0x400, [debugInfo])]),
 			[sym("_$s5Alpha3fooyyF", 0x1000)],
 			[],
 			0x600,

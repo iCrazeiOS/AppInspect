@@ -34,11 +34,7 @@ import type {
 import type { DEBBinaryInfo } from "../deb/extractor";
 import { extractDEB } from "../deb/extractor";
 import type { AsarArchive, AsarExtractSummary } from "../electron/asar";
-import {
-	extractAsarArchive,
-	readAsarFile as readAsarArchiveFile,
-	readAsarHeader
-} from "../electron/asar";
+import { extractAsarArchive, readAsarFile as readAsarArchiveFile, readAsarHeader } from "../electron/asar";
 import { detectElectron } from "../electron/detect";
 import {
 	readAppDirectoryTextFiles,
@@ -57,11 +53,7 @@ import {
 	resolveWrappedAppBundle
 } from "../ipa/extractor";
 import { parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
-import {
-	listStaticLibraryMembers,
-	memberArchitectures,
-	type StaticLibraryMember
-} from "../static-library/extractor";
+import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import {
 	discoverXCFramework,
 	findXCFramework,
@@ -70,19 +62,10 @@ import {
 	type XCFrameworkSlice
 } from "../xcframework/discovery";
 import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
-import {
-	analyseBinaryFile,
-	binaryOverviewFields,
-	buildAnalysisResult,
-	yieldToEventLoop
-} from "./binary-pipeline";
+import { analyseBinaryFile, binaryOverviewFields, buildAnalysisResult, yieldToEventLoop } from "./binary-pipeline";
 import { extractLocalisationStrings, readBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
-import {
-	assembleBinaryList,
-	extractStaticLibraryToCache,
-	scanAdditionalBinaries
-} from "./containers/shared";
+import { assembleBinaryList, extractStaticLibraryToCache, scanAdditionalBinaries } from "./containers/shared";
 import { convertEntitlements } from "./conversion";
 import { findBundleDebugArtifacts } from "./debug-artifacts";
 import { buildFilePreview, readFilePreview } from "./file-preview";
@@ -156,15 +139,7 @@ export class AnalysisSession {
 	/** Skip flags matching the requested sections, honouring their dependencies. */
 	private scanOptions(): ScanOptions {
 		if (!this.requestedSections) return {};
-		const symbols = this.needsSection(
-			"symbols",
-			"overview",
-			"security",
-			"size",
-			"hooks",
-			"objc",
-			"swift"
-		);
+		const symbols = this.needsSection("symbols", "overview", "security", "size", "hooks", "objc", "swift");
 		const objc = this.needsSection("objc", "size", "hooks");
 		const swift = this.needsSection("swift");
 		const strings = this.needsSection("strings", "security", "hooks");
@@ -257,11 +232,7 @@ export class AnalysisSession {
 	}
 
 	/** Read raw bytes from a specific binary without changing the active one. */
-	async readHexForBinary(
-		binaryIndex: number,
-		offset: number,
-		length: number
-	): Promise<HexReadResult | null> {
+	async readHexForBinary(binaryIndex: number, offset: number, length: number): Promise<HexReadResult | null> {
 		const { path, fatSliceOffset } = await this.resolveBinary(binaryIndex);
 		return readHexAt(path, fatSliceOffset, offset, length);
 	}
@@ -310,14 +281,7 @@ export class AnalysisSession {
 		const { path, fatSliceOffset } = await this.resolveBinary(binaryIndex);
 		const sliceSize = readHexAt(path, fatSliceOffset, 0, 0)?.fileSize ?? 0;
 		const size = Math.max(0, Math.min(regionSize ?? sliceSize, sliceSize - regionOffset));
-		const found = searchHexInFile(
-			path,
-			fatSliceOffset,
-			regionOffset,
-			size,
-			pattern,
-			caseInsensitive
-		);
+		const found = searchHexInFile(path, fatSliceOffset, regionOffset, size, pattern, caseInsensitive);
 		if (!found) return null;
 		return {
 			matches: found.matches,
@@ -331,12 +295,7 @@ export class AnalysisSession {
 
 	/** Build a dependency graph across all binaries in the container. */
 	async getLibraryGraph(): Promise<LibraryGraphData> {
-		return buildLibraryGraph(
-			this.binaries,
-			this.result,
-			this.activeBinaryName,
-			this.preferredArch ?? undefined
-		);
+		return buildLibraryGraph(this.binaries, this.result, this.activeBinaryName, this.preferredArch ?? undefined);
 	}
 
 	// ── Electron bundle ────────────────────────────────────────────────
@@ -367,21 +326,14 @@ export class AnalysisSession {
 	 * first 8 KB marks them binary. Images ignore `maxBytes`, read up to 4 MB,
 	 * and embed a data URL only when `includeImage` is true and not truncated.
 	 */
-	readAsarFile(
-		entryPath: string,
-		maxBytes: number,
-		includeImage = false
-	): FilePreviewContent | null {
+	readAsarFile(entryPath: string, maxBytes: number, includeImage = false): FilePreviewContent | null {
 		if (!this.asarArchive) return null;
 		const mime = imageMimeType(entryPath);
 		const limit = mime
 			? FILE_PREVIEW_IMAGE_BYTES
 			: Math.min(
 					FILE_PREVIEW_FULL_BYTES,
-					Math.max(
-						1,
-						Number.isFinite(maxBytes) ? Math.floor(maxBytes) : FILE_PREVIEW_BYTES
-					)
+					Math.max(1, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : FILE_PREVIEW_BYTES)
 				);
 
 		const result = readAsarArchiveFile(this.asarArchive, entryPath, limit);
@@ -389,13 +341,7 @@ export class AnalysisSession {
 
 		const { data, truncated } = result.data;
 		const record = this.asarArchive.files.get(entryPath);
-		return buildFilePreview(
-			entryPath,
-			data,
-			record?.size ?? data.length,
-			truncated,
-			includeImage
-		);
+		return buildFilePreview(entryPath, data, record?.size ?? data.length, truncated, includeImage);
 	}
 
 	/**
@@ -415,11 +361,7 @@ export class AnalysisSession {
 	}
 
 	/** Read a file from the loaded container for preview, confined to session roots. */
-	readWorkspaceFile(
-		filePath: string,
-		maxBytes: number,
-		includeImage = false
-	): FilePreviewContent | null {
+	readWorkspaceFile(filePath: string, maxBytes: number, includeImage = false): FilePreviewContent | null {
 		return readFilePreview(filePath, this.getAllowedOpenRoots(), maxBytes, includeImage);
 	}
 
@@ -443,8 +385,7 @@ export class AnalysisSession {
 			root = activePath;
 		} else if (sourceType === "xcframework") {
 			let dir = path.dirname(activePath);
-			while (!dir.endsWith(".framework") && dir !== path.dirname(dir))
-				dir = path.dirname(dir);
+			while (!dir.endsWith(".framework") && dir !== path.dirname(dir)) dir = path.dirname(dir);
 			root = dir.endsWith(".framework") ? dir : path.dirname(activePath);
 		} else {
 			root = this.appBundlePath ?? path.dirname(activePath);
@@ -456,9 +397,7 @@ export class AnalysisSession {
 			{ path: activePath, breakdown: this.result.size },
 			new Set(this.binaries.map((b) => path.resolve(b.path))),
 			sourceType === "xcframework",
-			this.asarArchive
-				? { path: this.asarArchive.path, entries: this.asarArchive.entries }
-				: undefined
+			this.asarArchive ? { path: this.asarArchive.path, entries: this.asarArchive.entries } : undefined
 		);
 		// Extracted object files live in a cache directory; name the tree after the library
 		const library = this.staticLibraries.get(root);
@@ -477,10 +416,7 @@ export class AnalysisSession {
 		this.searchIndex = new Map();
 		for (let i = 0; i < this.binaries.length; i++) {
 			const bin = this.binaries[i]!;
-			progressCallback(
-				`Indexing ${bin.name}...`,
-				Math.round((i / this.binaries.length) * 100)
-			);
+			progressCallback(`Indexing ${bin.name}...`, Math.round((i / this.binaries.length) * 100));
 			await yieldToEventLoop();
 			try {
 				// Index-only light path: the index keeps solely names, so skip the
@@ -647,9 +583,7 @@ export class AnalysisSession {
 
 		// Step 13: Detect app frameworks
 		const libNames = binaryResult.libraries.map((l) => l.name);
-		const appFrameworks = this.needsSection("overview")
-			? detectAppFrameworks(appBundlePath, libNames)
-			: [];
+		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(appBundlePath, libNames) : [];
 
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
@@ -689,12 +623,7 @@ export class AnalysisSession {
 
 		// Step 15: Scan additional binaries if setting enabled
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 
 		// Merge all security findings
@@ -760,9 +689,7 @@ export class AnalysisSession {
 		}
 
 		if (binaryIndex < 0 || binaryIndex >= this.binaries.length) {
-			throw new Error(
-				`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`
-			);
+			throw new Error(`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`);
 		}
 
 		const binary = this.binaries[binaryIndex]!;
@@ -793,9 +720,7 @@ export class AnalysisSession {
 			throw new Error("No previous analysis. Run analyseFile first.");
 		}
 		if (binaryIndex < 0 || binaryIndex >= this.binaries.length) {
-			throw new Error(
-				`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`
-			);
+			throw new Error(`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`);
 		}
 
 		const binary = this.binaries[binaryIndex]!;
@@ -827,10 +752,7 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings: base.localisationStrings,
-				entitlements:
-					binaryResult.entitlements.length > 0
-						? binaryResult.entitlements
-						: base.entitlements,
+				entitlements: binaryResult.entitlements.length > 0 ? binaryResult.entitlements : base.entitlements,
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,
@@ -952,12 +874,7 @@ export class AnalysisSession {
 
 		// Step 3: Scan additional binaries if setting enabled
 		const debExtraFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					this.binaries,
-					progressCallback,
-					80,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(this.binaries, progressCallback, 80, this.preferredArch ?? undefined)
 			: [];
 
 		const debMergedSecurity = {
@@ -1007,10 +924,7 @@ export class AnalysisSession {
 			try {
 				const mainBinaryName = path.basename(mainBinary.path, ".dylib");
 				// Look for filter plist next to the dylib
-				const filterPlistPath = path.join(
-					path.dirname(mainBinary.path),
-					`${mainBinaryName}.plist`
-				);
+				const filterPlistPath = path.join(path.dirname(mainBinary.path), `${mainBinaryName}.plist`);
 				if (fs.existsSync(filterPlistPath)) {
 					const filterBuf = fs.readFileSync(filterPlistPath);
 					try {
@@ -1070,12 +984,7 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					this.binaries,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(this.binaries, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 
 		let files: FileEntry[] = [];
@@ -1141,10 +1050,7 @@ export class AnalysisSession {
 				progressCallback("Scanning Electron app directory...", percent);
 				await yieldToEventLoop();
 				const appFiles = readAppDirectoryTextFiles(info.appPath);
-				this.electronFindings = [
-					...this.electronFindings,
-					...scanElectronText(info, appFiles)
-				];
+				this.electronFindings = [...this.electronFindings, ...scanElectronText(info, appFiles)];
 				return info;
 			}
 
@@ -1243,9 +1149,7 @@ export class AnalysisSession {
 		// Detect app frameworks
 		const bundleRoot = isMacOS ? path.join(bundlePath, "Contents") : bundlePath;
 		const libNames = binaryResult.libraries.map((l) => l.name);
-		const appFrameworks = this.needsSection("overview")
-			? detectAppFrameworks(bundleRoot, libNames)
-			: [];
+		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(bundleRoot, libNames) : [];
 
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
@@ -1287,12 +1191,7 @@ export class AnalysisSession {
 
 		// Scan additional binaries if enabled
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 
 		const binarySecurityFindings = electronInfo
@@ -1487,12 +1386,7 @@ export class AnalysisSession {
 		}
 
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 
 		const mergedSecurity = {
@@ -1524,9 +1418,7 @@ export class AnalysisSession {
 				},
 				...binaryOverviewFields(binaryResult),
 				infoPlist: infoPlistData,
-				xcframeworkLibraries: slices.map(
-					({ libraryPath: _l, absoluteBinaryPath: _b, ...lib }) => lib
-				)
+				xcframeworkLibraries: slices.map(({ libraryPath: _l, absoluteBinaryPath: _b, ...lib }) => lib)
 			},
 			{
 				localisationStrings,
@@ -1573,12 +1465,7 @@ export class AnalysisSession {
 			? await this.loadElectron(folderPath, false, progressCallback, 80)
 			: null;
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
+			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 		const binarySecurityFindings = electronInfo
 			? adjustElectronHardeningFindings(binaryResult.security.findings)

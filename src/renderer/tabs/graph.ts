@@ -43,10 +43,7 @@ const NODE_RADIUS: Record<string, number> = {
 };
 
 function nodeRadius(n: LibraryGraphNode): number {
-	const key =
-		n.type === "binary"
-			? `binary:${n.binaryType ?? "main"}`
-			: `library:${n.category ?? "system"}`;
+	const key = n.type === "binary" ? `binary:${n.binaryType ?? "main"}` : `library:${n.category ?? "system"}`;
 	return NODE_RADIUS[key] ?? 10;
 }
 
@@ -69,10 +66,7 @@ const NODE_COLOR: Record<string, string> = {
 };
 
 function nodeColor(n: LibraryGraphNode): string {
-	const key =
-		n.type === "binary"
-			? `binary:${n.binaryType ?? "main"}`
-			: `library:${n.category ?? "system"}`;
+	const key = n.type === "binary" ? `binary:${n.binaryType ?? "main"}` : `library:${n.category ?? "system"}`;
 	return NODE_COLOR[key] ?? "#1f6feb";
 }
 
@@ -449,10 +443,7 @@ class GraphRenderer {
 	}
 
 	private updateTransform(): void {
-		this.viewport.setAttribute(
-			"transform",
-			`translate(${this.panX},${this.panY}) scale(${this.zoom})`
-		);
+		this.viewport.setAttribute("transform", `translate(${this.panX},${this.panY}) scale(${this.zoom})`);
 	}
 
 	private screenToGraph(sx: number, sy: number): { x: number; y: number } {
@@ -663,9 +654,7 @@ class GraphRenderer {
 		const dimmedNodeIds = new Set<string>();
 		for (const nd of this.nodes) {
 			const key =
-				nd.type === "binary"
-					? `binary:${nd.binaryType ?? "main"}`
-					: `library:${nd.category ?? "system"}`;
+				nd.type === "binary" ? `binary:${nd.binaryType ?? "main"}` : `library:${nd.category ?? "system"}`;
 			const dim = dimmedKeys.has(key);
 			if (dim) dimmedNodeIds.add(nd.id);
 			const g = this.nodeEls.get(nd.id);
@@ -708,54 +697,24 @@ function buildLegend(data: LibraryGraphData, onToggle: () => void): LegendResult
 
 	// [dotClass, label, show condition, category keys to toggle]
 	const items: [string, string, () => boolean, string[]][] = [
-		[
-			"gr-legend-dot--binary-main",
-			"Main Binary",
-			() => hasType.has("binary:main"),
-			["binary:main"]
-		],
+		["gr-legend-dot--binary-main", "Main Binary", () => hasType.has("binary:main"), ["binary:main"]],
 		[
 			"gr-legend-dot--binary-fw",
 			"Frameworks",
 			() => hasType.has("binary:framework") || hasType.has("binary:extension"),
 			["binary:framework", "binary:extension"]
 		],
-		[
-			"gr-legend-dot--binary-fw",
-			"Object Files",
-			() => hasType.has("binary:object"),
-			["binary:object"]
-		],
-		[
-			"gr-legend-dot--binary-tweak",
-			"Tweaks",
-			() => hasType.has("binary:tweak"),
-			["binary:tweak"]
-		],
+		["gr-legend-dot--binary-fw", "Object Files", () => hasType.has("binary:object"), ["binary:object"]],
+		["gr-legend-dot--binary-tweak", "Tweaks", () => hasType.has("binary:tweak"), ["binary:tweak"]],
 		[
 			"gr-legend-dot--framework",
 			"System Frameworks",
 			() => hasType.has("library:framework"),
 			["library:framework"]
 		],
-		[
-			"gr-legend-dot--system",
-			"System Libraries",
-			() => hasType.has("library:system"),
-			["library:system"]
-		],
-		[
-			"gr-legend-dot--swift",
-			"Swift Libraries",
-			() => hasType.has("library:swift"),
-			["library:swift"]
-		],
-		[
-			"gr-legend-dot--embedded",
-			"Embedded Libraries",
-			() => hasType.has("library:embedded"),
-			["library:embedded"]
-		],
+		["gr-legend-dot--system", "System Libraries", () => hasType.has("library:system"), ["library:system"]],
+		["gr-legend-dot--swift", "Swift Libraries", () => hasType.has("library:swift"), ["library:swift"]],
+		["gr-legend-dot--embedded", "Embedded Libraries", () => hasType.has("library:embedded"), ["library:embedded"]],
 		["gr-legend-dot--weak", "Weak Links", () => hasWeak, []]
 	];
 	for (const [cls, label, show, keys] of items) {

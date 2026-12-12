@@ -8,13 +8,7 @@
  */
 
 import { formatCount } from "../../shared/format";
-import type {
-	BinaryHardening,
-	EncryptionInfo,
-	SecurityFinding,
-	StringEntry,
-	SymbolEntry
-} from "../../shared/types";
+import type { BinaryHardening, EncryptionInfo, SecurityFinding, StringEntry, SymbolEntry } from "../../shared/types";
 import { LC_RPATH } from "../parser/load-commands";
 import { loadSettings } from "../settings";
 import { checkDebugArtifacts } from "./debug-artifacts";
@@ -77,8 +71,7 @@ const PASSWORD_PLACEHOLDER_RE = /^(?:test|example|sample|changeme|secret|admin|l
 
 function isCommentPrefix(prefix: string): boolean {
 	const trimmed = prefix.trimStart();
-	if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*"))
-		return true;
+	if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) return true;
 	// Unclosed block comment before the match.
 	if (prefix.lastIndexOf("/*") > prefix.lastIndexOf("*/")) return true;
 	// Inline line comment, ignoring URL schemes such as "https://".
@@ -97,8 +90,7 @@ function isPlausiblePasswordAssignment(match: RegExpExecArray, text: string): bo
 	// Property names, enum members and documentation that merely mention a password.
 	if (/password|passwd|passphrase/.test(normalized)) return false;
 	const alnum = value.toLowerCase().replace(/[^a-z0-9]/g, "");
-	if (PASSWORD_PLACEHOLDER_RE.test(normalized) || PASSWORD_PLACEHOLDER_RE.test(alnum))
-		return false;
+	if (PASSWORD_PLACEHOLDER_RE.test(normalized) || PASSWORD_PLACEHOLDER_RE.test(alnum)) return false;
 
 	const lineStart = text.lastIndexOf("\n", Math.max(0, match.index - 1)) + 1;
 	return !isCommentPrefix(text.slice(lineStart, match.index));
@@ -206,8 +198,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "Discord webhook",
-		pattern:
-			/https:\/\/(?:discord(?:app)?)\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,90}/,
+		pattern: /https:\/\/(?:discord(?:app)?)\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,90}/,
 		message: "Discord webhook URL found",
 		maxEvidence: 96
 	},
@@ -253,10 +244,7 @@ function readJwtRole(token: string): string | null {
 	}
 }
 
-function classifySecret(
-	def: SecretPattern,
-	match: string
-): { severity: SecurityFinding["severity"]; message: string } {
+function classifySecret(def: SecretPattern, match: string): { severity: SecurityFinding["severity"]; message: string } {
 	if (def.name === "JWT" && readJwtRole(match) === "service_role") {
 		return {
 			severity: "critical",
@@ -356,10 +344,7 @@ export function isScannableExtension(ext: string): boolean {
 function isAssetJSON(content: string): boolean {
 	// Lottie animations start with {"v":"... or have common Lottie keys
 	const head = content.slice(0, 200);
-	if (
-		/"v"\s*:\s*"[\d.]+"/.test(head) &&
-		(/"fr"\s*:/.test(head) || /"ip"\s*:/.test(head) || /"op"\s*:/.test(head))
-	) {
+	if (/"v"\s*:\s*"[\d.]+"/.test(head) && (/"fr"\s*:/.test(head) || /"ip"\s*:/.test(head) || /"op"\s*:/.test(head))) {
 		return true;
 	}
 	return false;
@@ -408,11 +393,7 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 				continue;
 			}
 
-			for (const finding of scanTextForSecrets(
-				line,
-				{ source, suffix: BUNDLE_SUFFIX },
-				budget
-			)) {
+			for (const finding of scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget)) {
 				const key = findingKey(finding);
 				if (seen.has(key)) continue;
 				seen.add(key);
@@ -512,9 +493,7 @@ function hasStackCanaries(symbolNames: Set<string>): boolean {
 
 function hasARC(symbolNames: Set<string>): boolean {
 	return (
-		symbolNames.has("_objc_release") ||
-		symbolNames.has("_objc_autorelease") ||
-		symbolNames.has("_objc_storeStrong")
+		symbolNames.has("_objc_release") || symbolNames.has("_objc_autorelease") || symbolNames.has("_objc_storeStrong")
 	);
 }
 
@@ -756,18 +735,14 @@ function collectPemBlock(
 function pemEvidence(pem: PemBlock): string {
 	const preview = pem.body.slice(0, 3).join("\n");
 	const tail =
-		pem.body.length > 0
-			? `\n... ${pem.body.length} base64 lines${pem.foundEnd ? "" : " (no footer)"}`
-			: "";
+		pem.body.length > 0 ? `\n... ${pem.body.length} base64 lines${pem.foundEnd ? "" : " (no footer)"}` : "";
 	return truncate(`${pem.header}${preview ? `\n${preview}` : ""}${tail}`, 320);
 }
 
 function pemFinding(pem: PemBlock, context: SecretContext): SecurityFinding | null {
 	// A lone header (format string, doc snippet or regex literal) is not key material.
 	if (pem.body.length === 0) return null;
-	const message = pem.foundEnd
-		? "Private key embedded (full PEM block)"
-		: "Private key header found";
+	const message = pem.foundEnd ? "Private key embedded (full PEM block)" : "Private key header found";
 	return {
 		severity: "critical",
 		category: "credential-leak",
@@ -796,9 +771,7 @@ function normalizeEvidence(evidence: string): string {
 }
 
 function findingKey(finding: SecurityFinding): string {
-	return `${finding.category}|${finding.message}|${normalizeEvidence(finding.evidence)}|${
-		finding.source ?? ""
-	}`;
+	return `${finding.category}|${finding.message}|${normalizeEvidence(finding.evidence)}|${finding.source ?? ""}`;
 }
 
 /**
@@ -834,11 +807,7 @@ export function dedupeAndCapFindings(findings: SecurityFinding[]): SecurityFindi
 	for (const [category, group] of byCategory) {
 		const sorted = group
 			.map((finding, index) => ({ finding, index }))
-			.sort(
-				(a, b) =>
-					SEVERITY_RANK[b.finding.severity] - SEVERITY_RANK[a.finding.severity] ||
-					a.index - b.index
-			)
+			.sort((a, b) => SEVERITY_RANK[b.finding.severity] - SEVERITY_RANK[a.finding.severity] || a.index - b.index)
 			.map((entry) => entry.finding);
 		result.push(...sorted.slice(0, MAX_FINDINGS_PER_CATEGORY));
 		const omitted = sorted.length - MAX_FINDINGS_PER_CATEGORY;
@@ -876,11 +845,7 @@ function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 		}
 
 		findings.push(
-			...scanTextForSecrets(
-				entry.value,
-				{ location: `offset=0x${entry.offset.toString(16)}` },
-				budget
-			)
+			...scanTextForSecrets(entry.value, { location: `offset=0x${entry.offset.toString(16)}` }, budget)
 		);
 	}
 

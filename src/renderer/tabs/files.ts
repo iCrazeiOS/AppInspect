@@ -78,10 +78,7 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 	const first = entries[0];
 	const rootPrefix = first ? first.path.slice(0, first.path.length - first.name.length) : "";
 	const searchPath = (entry: FileEntry): string => {
-		const path =
-			rootPrefix && entry.path.startsWith(rootPrefix)
-				? entry.path.slice(rootPrefix.length)
-				: entry.path;
+		const path = rootPrefix && entry.path.startsWith(rootPrefix) ? entry.path.slice(rootPrefix.length) : entry.path;
 		return path.replaceAll("\\", "/");
 	};
 
@@ -95,9 +92,7 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 	if (target?.kind === "file") {
 		const resolved = matchTreePath(collectTreePaths(entries), target.path);
 		if (resolved) {
-			const expanded = new Set<string>(
-				getTabState<string[]>(sessionId, "files", "expanded") ?? []
-			);
+			const expanded = new Set<string>(getTabState<string[]>(sessionId, "files", "expanded") ?? []);
 			for (const ancestor of treeAncestors(resolved)) expanded.add(ancestor);
 			setTabState(sessionId, "files", "expanded", [...expanded]);
 			setTabState(sessionId, "files", "selected", resolved);
@@ -115,8 +110,7 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 		stateKey: "files",
 		widthKey: "files-tree",
 		preview: {
-			read: (path, maxBytes, includeImage) =>
-				window.api.readFilePreview(sessionId, path, maxBytes, includeImage)
+			read: (path, maxBytes, includeImage) => window.api.readFilePreview(sessionId, path, maxBytes, includeImage)
 		},
 		searchPath,
 		badges: classifyFile,
@@ -143,9 +137,7 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 
 	if (target?.kind === "file" && target.path) {
 		requestAnimationFrame(() => {
-			container
-				.querySelector<HTMLElement>(".fb-tree-row--selected")
-				?.scrollIntoView({ block: "center" });
+			container.querySelector<HTMLElement>(".fb-tree-row--selected")?.scrollIntoView({ block: "center" });
 		});
 	}
 }
