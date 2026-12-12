@@ -162,7 +162,8 @@ export class AnalysisSession {
 			"security",
 			"size",
 			"hooks",
-			"objc"
+			"objc",
+			"swift"
 		);
 		const objc = this.needsSection("objc", "size", "hooks");
 		const swift = this.needsSection("swift");
