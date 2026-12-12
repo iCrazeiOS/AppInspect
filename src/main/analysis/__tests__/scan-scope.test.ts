@@ -116,6 +116,19 @@ describe("section-scoped analysis", () => {
 		expect(phases).not.toContain("Extracting Swift metadata...");
 	});
 
+	it("parses symbols when only the Swift section is requested", async () => {
+		const session = new AnalysisSession();
+		session.setRequestedSections(["swift"]);
+		const phases: string[] = [];
+
+		await session.analyseMachO(TEST_FILE, (phase) => phases.push(phase));
+
+		expect(phases).toContain("Parsing symbols...");
+		expect(phases).toContain("Extracting Swift metadata...");
+		expect(phases).not.toContain("Extracting strings...");
+		expect(phases).not.toContain("Extracting ObjC metadata...");
+	});
+
 	it("does not build a file tree when it was not requested", async () => {
 		const session = new AnalysisSession();
 		session.setRequestedSections(["strings"]);
