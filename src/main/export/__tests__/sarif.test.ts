@@ -172,6 +172,32 @@ describe("sarif export", () => {
 	});
 
 	it("labels Electron categories", () => {
+		const cases: Array<[string, string]> = [
+			["electron-renderer", "Unsafe Electron renderer preference"],
+			["electron-runtime", "Electron runtime API misuse"],
+			["electron-switches", "Dangerous Electron command-line switch"],
+			["electron-cleartext", "Cleartext HTTP content loading"]
+		];
+
+		for (const [category, description] of cases) {
+			const log = JSON.parse(
+				exportSarif(
+					makeResult([
+						{
+							severity: "warning",
+							category,
+							message: category,
+							evidence: "evidence",
+							source: "app.asar/main.js"
+						}
+					])
+				)
+			);
+			const [rule] = log.runs[0].tool.driver.rules;
+			expect(rule.id).toBe(`appinspect/${category}`);
+			expect(rule.shortDescription.text).toBe(description);
+		}
+
 		const log = JSON.parse(
 			exportSarif(
 				makeResult([
@@ -182,61 +208,22 @@ describe("sarif export", () => {
 						evidence: "nodeIntegration: true",
 						source: "app.asar/main.js",
 						vendor: true
-					}
-				])
-			)
-		);
-		const [rule] = log.runs[0].tool.driver.rules;
-		expect(rule.id).toBe("appinspect/electron-renderer");
-		expect(rule.shortDescription.text).toBe("Unsafe Electron renderer preference");
-		expect(log.runs[0].results[0].properties.vendor).toBeUndefined();
-	});
-
-	it("labels the Electron runtime category", () => {
-		const log = JSON.parse(
-			exportSarif(
-				makeResult([
-					{
-						severity: "critical",
-						category: "electron-runtime",
-						message: "setCertificateVerifyProc blindly accepts certificates",
-						evidence:
-							"session.setCertificateVerifyProc((request, callback) => callback(0))",
-						source: "app.asar/main.js"
-					}
-				])
-			)
-		);
-		const [rule] = log.runs[0].tool.driver.rules;
-		expect(rule.id).toBe("appinspect/electron-runtime");
-		expect(rule.shortDescription.text).toBe("Electron runtime API misuse");
-	});
-
-	it("labels Electron switch and cleartext categories", () => {
-		const log = JSON.parse(
-			exportSarif(
-				makeResult([
+					},
 					{
 						severity: "critical",
 						category: "electron-switches",
 						message: "Remote debugging exposed",
 						evidence: "appendSwitch(…)"
-					},
-					{
-						severity: "warning",
-						category: "electron-cleartext",
-						message: "Cleartext loadURL",
-						evidence: "loadURL(…)"
 					}
 				])
 			)
 		);
 		const rules = log.runs[0].tool.driver.rules;
 		expect(rules.map((r: { id: string }) => r.id)).toEqual([
-			"appinspect/electron-cleartext",
+			"appinspect/electron-renderer",
 			"appinspect/electron-switches"
 		]);
-		expect(rules[1].shortDescription.text).toBe("Dangerous Electron command-line switch");
+		expect(log.runs[0].results[0].properties.vendor).toBeUndefined();
 		expect(rules[1].defaultConfiguration.level).toBe("error");
 	});
 });

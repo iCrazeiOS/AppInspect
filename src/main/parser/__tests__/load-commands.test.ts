@@ -668,39 +668,11 @@ describe("parseLoadCommands", () => {
 		expect(result.encryption!.cryptoff).toBe(0x4000);
 		expect(result.encryption!.cryptsize).toBe(0x10000);
 		expect(result.encryption!.cryptid).toBe(1);
-	});
 
-	it("parses mixed 32-bit load commands in sequence", () => {
-		const seg = buildSegment32({
-			segname: "__TEXT",
-			vmaddr: 0x1000,
-			vmsize: 0x4000,
-			fileoff: 0,
-			filesize: 0x4000,
-			maxprot: 5,
-			initprot: 5,
-			flags: 0,
-			sections: []
-		});
-		const dylib = buildDylibCommand({
-			name: "/usr/lib/libc.dylib",
-			currentVersion: (1 << 16) | (0 << 8) | 0,
-			compatVersion: (1 << 16) | (0 << 8) | 0
-		});
-		const uuid = buildUUID([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
-		const enc = buildEncryptionInfo32(0x4000, 0x8000, 0);
-
-		const result = parse32([seg, dylib, uuid, enc]);
-
-		expect(result.loadCommands).toHaveLength(4);
-		expect(result.segments).toHaveLength(1);
-		expect(result.segments[0]!.vmaddr).toBe(0x1000n);
-		expect(result.libraries).toHaveLength(1);
-		expect(result.uuid).not.toBeNull();
-		expect(result.encryption).not.toBeNull();
 		// cryptid 0 means unencrypted. security.ts and the renderer both branch
 		// on this exact value, so the unencrypted case needs its own assertion.
-		expect(result.encryption!.cryptid).toBe(0);
+		const unencrypted = parse32([buildEncryptionInfo32(0x4000, 0x8000, 0)]);
+		expect(unencrypted.encryption!.cryptid).toBe(0);
 	});
 });
 

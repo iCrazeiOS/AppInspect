@@ -389,69 +389,22 @@ describe("parseExportTrie", () => {
 // ── 32-bit Symbol Table Tests ─────────────────────────────────────────
 
 describe("parseSymbolTable (32-bit)", () => {
-	it("parses nlist (32-bit) with 4-byte n_value", () => {
-		const { buffer, symtabInfo } = buildSymtabBuffer32(
-			[{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x1000 }],
-			["_main"]
-		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
-		expect(symbols).toHaveLength(1);
-		expect(symbols[0]!.name).toBe("_main");
-		expect(symbols[0]!.type).toBe("exported");
-		expect(symbols[0]!.address).toBe(0x1000n);
-		expect(symbols[0]!.sectionIndex).toBe(1);
-	});
-
-	it("classifies imported symbol (32-bit)", () => {
-		const { buffer, symtabInfo } = buildSymtabBuffer32(
-			[{ n_strx: 1, n_type: 0x01, n_sect: 0, n_desc: 0, n_value: 0 }],
-			["_objc_msgSend"]
-		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
-		expect(symbols).toHaveLength(1);
-		expect(symbols[0]!.name).toBe("_objc_msgSend");
-		expect(symbols[0]!.type).toBe("imported");
-	});
-
-	it("classifies local symbol (32-bit)", () => {
-		const { buffer, symtabInfo } = buildSymtabBuffer32(
-			[{ n_strx: 1, n_type: 0x0e, n_sect: 2, n_desc: 0, n_value: 0x2000 }],
-			["_helper"]
-		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
-		expect(symbols).toHaveLength(1);
-		expect(symbols[0]!.name).toBe("_helper");
-		expect(symbols[0]!.type).toBe("local");
-	});
-
-	it("skips STABS debug symbols (32-bit)", () => {
+	it("reads 4-byte n_value fields and classifies each symbol type", () => {
 		const { buffer, symtabInfo } = buildSymtabBuffer32(
 			[
-				{ n_strx: 1, n_type: 0x24, n_sect: 1, n_desc: 0, n_value: 0x1000 },
-				{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x2000 }
+				{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x1000 },
+				{ n_strx: 7, n_type: 0x01, n_sect: 0, n_desc: 0, n_value: 0 },
+				{ n_strx: 14, n_type: 0x0e, n_sect: 2, n_desc: 0, n_value: 0x2000 },
+				{ n_strx: 1, n_type: 0x24, n_sect: 1, n_desc: 0, n_value: 0x3000 }
 			],
-			["_func"]
+			["_main", "_scanf", "_helper"]
 		);
 		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
-		expect(symbols).toHaveLength(1);
-		expect(symbols[0]!.address).toBe(0x2000n);
-		expect(symbols[0]!.type).toBe("exported");
-	});
-
-	it("parses multiple symbols of different types (32-bit)", () => {
-		const { buffer, symtabInfo } = buildSymtabBuffer32(
-			[
-				{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x1000 }, // exported
-				{ n_strx: 7, n_type: 0x01, n_sect: 0, n_desc: 0, n_value: 0 }, // imported
-				{ n_strx: 15, n_type: 0x0e, n_sect: 2, n_desc: 0, n_value: 0x3000 } // local
-			],
-			["_start", "_scanf", "_private"]
-		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
-		expect(symbols).toHaveLength(3);
-		expect(symbols[0]!.type).toBe("exported");
-		expect(symbols[1]!.type).toBe("imported");
-		expect(symbols[2]!.type).toBe("local");
+		expect(symbols).toEqual([
+			{ name: "_main", address: 0x1000n, type: "exported", sectionIndex: 1 },
+			{ name: "_scanf", address: 0n, type: "imported", sectionIndex: 0 },
+			{ name: "_helper", address: 0x2000n, type: "local", sectionIndex: 2 }
+		]);
 	});
 });
 

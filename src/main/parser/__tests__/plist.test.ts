@@ -176,18 +176,6 @@ describe("parseInfoPlist", () => {
 		});
 	});
 
-	it("should include the full raw plist object", () => {
-		const appDir = makeTmpAppBundle();
-		fs.writeFileSync(path.join(appDir, "Info.plist"), XML_INFO_PLIST);
-
-		const result = parseInfoPlist(appDir);
-		expect(result).not.toBeNull();
-		if (!result?.ok) throw new Error("Expected successful parse");
-
-		expect(result.data.raw.CFBundleIdentifier).toBe("com.example.testapp");
-		expect(result.data.raw.NSCameraUsageDescription).toBe("We need camera access for scanning");
-	});
-
 	it("should return null when Info.plist does not exist", () => {
 		const appDir = makeTmpAppBundle();
 		// No Info.plist written

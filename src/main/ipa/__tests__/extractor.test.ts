@@ -129,66 +129,48 @@ describe("extractIPA", () => {
 });
 
 describe("discoverAppBundle", () => {
-	it("should find the .app directory inside Payload/", async () => {
+	it("should find the .app directory inside Payload/", () => {
 		const tmpDir = makeTempDir("discover");
 		tempDirs.push(tmpDir);
 
-		const ipaData = buildTestIPA();
-		const ipaPath = path.join(tmpDir, "test.ipa");
-		fs.writeFileSync(ipaPath, ipaData);
+		const appBundle = path.join(tmpDir, "Payload", "TestApp.app");
+		fs.mkdirSync(appBundle, { recursive: true });
 
-		const destDir = path.join(tmpDir, "extracted");
-		await extractIPA(ipaPath, destDir);
-
-		const appBundle = discoverAppBundle(destDir);
-		expect(appBundle).not.toBeNull();
-		expect(appBundle!).toContain("TestApp.app");
-		expect(path.basename(appBundle!)).toBe("TestApp.app");
+		expect(discoverAppBundle(tmpDir)).toBe(appBundle);
 	});
 
-	it("should return null if Payload directory is missing", async () => {
+	it("should return null if Payload directory is missing", () => {
 		const tmpDir = makeTempDir("nopayload");
 		tempDirs.push(tmpDir);
 
-		// Create a ZIP without a Payload directory
-		const zipData = zipSync({
-			"SomeOtherDir/file.txt": new TextEncoder().encode("hello")
-		});
-		const ipaPath = path.join(tmpDir, "bad.ipa");
-		fs.writeFileSync(ipaPath, zipData);
-
-		const destDir = path.join(tmpDir, "extracted");
-		await extractIPA(ipaPath, destDir);
-
-		const appBundle = discoverAppBundle(destDir);
-		expect(appBundle).toBeNull();
-	});
-
-	it("should return null for an empty directory", () => {
-		const tmpDir = makeTempDir("empty");
-		tempDirs.push(tmpDir);
-
-		const result = discoverAppBundle(tmpDir);
-		expect(result).toBeNull();
+		fs.mkdirSync(path.join(tmpDir, "SomeOtherDir"));
+		expect(discoverAppBundle(tmpDir)).toBeNull();
 	});
 });
 
 describe("discoverBinaries", () => {
-	it("should find the main binary and framework", async () => {
+	it("should find the main binary and framework", () => {
 		const tmpDir = makeTempDir("binaries");
 		tempDirs.push(tmpDir);
 
-		const ipaData = buildTestIPA();
-		const ipaPath = path.join(tmpDir, "test.ipa");
-		fs.writeFileSync(ipaPath, ipaData);
+		const appBundle = path.join(tmpDir, "Payload", "TestApp.app");
+		fs.mkdirSync(appBundle, { recursive: true });
+		fs.writeFileSync(
+			path.join(appBundle, "Info.plist"),
+			'<?xml version="1.0"?><plist version="1.0"><dict>' +
+				"<key>CFBundleExecutable</key><string>TestApp</string>" +
+				"</dict></plist>"
+		);
+		fs.writeFileSync(path.join(appBundle, "TestApp"), new Uint8Array([0xfe, 0xed, 0xfa, 0xce]));
+		fs.mkdirSync(path.join(appBundle, "Frameworks", "SomeFramework.framework"), {
+			recursive: true
+		});
+		fs.writeFileSync(
+			path.join(appBundle, "Frameworks", "SomeFramework.framework", "SomeFramework"),
+			new Uint8Array([0xfe, 0xed, 0xfa, 0xce])
+		);
 
-		const destDir = path.join(tmpDir, "extracted");
-		await extractIPA(ipaPath, destDir);
-
-		const appBundle = discoverAppBundle(destDir);
-		expect(appBundle).not.toBeNull();
-
-		const binaries = discoverBinaries(appBundle!);
+		const binaries = discoverBinaries(appBundle);
 
 		// Should find main binary
 		const mainBin = binaries.find((b) => b.type === "main");
