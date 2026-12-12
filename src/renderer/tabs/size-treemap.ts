@@ -673,6 +673,8 @@ export function mountTreemap(
 	});
 
 	const onKeyDown = (event: KeyboardEvent) => {
+		// Ignore keys while this treemap's file tab is parked off-screen.
+		if (!canvas.isConnected) return;
 		if (event.key === "Escape") {
 			closeMenu();
 			return;

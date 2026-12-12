@@ -22,6 +22,8 @@ export interface FileTabState {
 	isEncrypted: boolean;
 	encryptionBannerDismissed: boolean;
 	appState: FileAppState;
+	/** True while this tab's rendered section DOM is parked off-screen behind another tab. */
+	parked: boolean;
 }
 
 export const fileTabs = new Map<string, FileTabState>();
@@ -48,7 +50,8 @@ export function createFileTab(sessionId: string, displayName: string): FileTabSt
 		scrollOffsets: new Map(),
 		isEncrypted: false,
 		encryptionBannerDismissed: false,
-		appState: "loading"
+		appState: "loading",
+		parked: false
 	};
 	fileTabs.set(sessionId, state);
 	return state;

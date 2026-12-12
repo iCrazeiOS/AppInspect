@@ -51,7 +51,7 @@ import { renderObjC } from "./tabs/objc";
 import { renderOverview } from "./tabs/overview";
 import { renderPlist } from "./tabs/plist";
 import { renderSecurity } from "./tabs/security";
-import { renderSize } from "./tabs/size";
+import { cleanupSizeSession, renderSize } from "./tabs/size";
 import { renderStrings } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
@@ -540,76 +540,82 @@ async function loadTabData(tabId: string): Promise<void> {
 		// The sidebar uses the legacy "infoplist" id while the section name is "infoPlist"
 		const section: SectionName = tabId === "infoplist" ? "infoPlist" : (tabId as SectionName);
 		const sectionData = await window.api.getSectionData(tab.sessionId, section);
-		tab.loadedSectionTabs.add(tabId);
 
-		if (panel && sectionData != null) {
-			const sid = tab.sessionId;
-			const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
-			const currentBinary =
-				tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
-			switch (sectionData.section) {
-				case "overview":
-					renderOverview(panel, sectionData.data, sid);
-					break;
-				case "libraries":
-					renderLibraries(panel, sectionData.data, binCount, sid);
-					break;
-				case "headers":
-					renderHeaders(panel, sectionData.data);
-					break;
-				case "strings":
-					renderStrings(panel, sectionData.data, binCount, sid);
-					break;
-				case "symbols":
-					renderSymbols(panel, sectionData.data, binCount, sid);
-					break;
-				case "security":
-					renderSecurity(
-						panel,
-						sectionData.data,
-						sid,
-						tab.analysisResult,
-						tab.currentBinaryIndex
-					);
-					break;
-				case "files":
-					renderFiles(panel, sectionData.data, sid);
-					break;
-				case "objc":
-					renderObjC(panel, sectionData.data, binCount, sid);
-					break;
-				case "swift":
-					renderSwift(panel, sectionData.data, sid, currentBinary, binCount);
-					break;
-				case "entitlements":
-					renderEntitlements(panel, sectionData.data, sid);
-					break;
-				case "infoPlist":
-					renderPlist(panel, sectionData.data, sid);
-					break;
-				case "hooks":
-					renderHooks(panel, sectionData.data);
-					break;
-				case "electron":
-					renderElectron(panel, sectionData.data, sid);
-					break;
-				case "size":
-					renderSize(panel, sectionData.data, sid);
-					break;
-				default:
-					break;
+		// The user may have switched file tabs while the data was in flight. The
+		// shared panel now belongs to another tab, so leave this section unmounted
+		// (no loaded marker) and let it load again on the next visit.
+		if (activeFileTabId === tab.sessionId) {
+			tab.loadedSectionTabs.add(tabId);
+
+			if (panel && sectionData != null) {
+				const sid = tab.sessionId;
+				const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
+				const currentBinary =
+					tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
+				switch (sectionData.section) {
+					case "overview":
+						renderOverview(panel, sectionData.data, sid);
+						break;
+					case "libraries":
+						renderLibraries(panel, sectionData.data, binCount, sid);
+						break;
+					case "headers":
+						renderHeaders(panel, sectionData.data);
+						break;
+					case "strings":
+						renderStrings(panel, sectionData.data, binCount, sid);
+						break;
+					case "symbols":
+						renderSymbols(panel, sectionData.data, binCount, sid);
+						break;
+					case "security":
+						renderSecurity(
+							panel,
+							sectionData.data,
+							sid,
+							tab.analysisResult,
+							tab.currentBinaryIndex
+						);
+						break;
+					case "files":
+						renderFiles(panel, sectionData.data, sid);
+						break;
+					case "objc":
+						renderObjC(panel, sectionData.data, binCount, sid);
+						break;
+					case "swift":
+						renderSwift(panel, sectionData.data, sid, currentBinary, binCount);
+						break;
+					case "entitlements":
+						renderEntitlements(panel, sectionData.data, sid);
+						break;
+					case "infoPlist":
+						renderPlist(panel, sectionData.data, sid);
+						break;
+					case "hooks":
+						renderHooks(panel, sectionData.data);
+						break;
+					case "electron":
+						renderElectron(panel, sectionData.data, sid);
+						break;
+					case "size":
+						renderSize(panel, sectionData.data, sid);
+						break;
+					default:
+						break;
+				}
+
+				restoreScroll(tab, tabId);
 			}
 
-			restoreScroll(tab, tabId);
-		}
+			// Auto-focus content if Enter was pressed on the sidebar tab
+			if (pendingContentFocus) {
+				pendingContentFocus = false;
+				focusTabContent(tabId);
+			}
 
-		// Auto-focus content if Enter was pressed on the sidebar tab
-		if (pendingContentFocus) {
-			pendingContentFocus = false;
-			focusTabContent(tabId);
+			console.log(`[AppInspect] Section data loaded for: ${tabId}`, sectionData);
 		}
-
-		console.log(`[AppInspect] Section data loaded for: ${tabId}`, sectionData);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Failed to load ${tabId} tab: ${message}`, "error");
@@ -716,7 +722,6 @@ async function handleBinaryChange(): Promise<void> {
 		tab.analysisResult = result;
 
 		clearAllTabContent();
-		tab.loadedSectionTabs.add(tab.currentSectionTab);
 		await loadTabData(tab.currentSectionTab);
 
 		// Stay on the previously selected architecture when the new binary has it
@@ -748,7 +753,6 @@ async function handleBinaryChange(): Promise<void> {
 			if (!archResult) throw new Error("Architecture analysis returned no result");
 			tab.analysisResult = archResult;
 			clearAllTabContent();
-			tab.loadedSectionTabs.add(tab.currentSectionTab);
 			await loadTabData(tab.currentSectionTab);
 		}
 
@@ -851,7 +855,6 @@ async function handleArchChange(): Promise<void> {
 		if (!result) throw new Error("Architecture analysis returned no result");
 		tab.analysisResult = result;
 		clearAllTabContent();
-		tab.loadedSectionTabs.add(tab.currentSectionTab);
 		await loadTabData(tab.currentSectionTab);
 		checkEncryptionBanner(tab, result);
 	} catch (err) {
@@ -870,21 +873,62 @@ archDropdown.addEventListener("change", handleArchChange);
 
 // ── File tab management ──
 
+/**
+ * Rendered panel DOM parked per file tab, keyed by panel id. Switching tabs
+ * moves the outgoing tab's DOM into a fragment and mounts the incoming tab's,
+ * so returning to a tab never re-fetches or re-renders a section.
+ */
+const parkedPanels = new Map<string, Map<string, DocumentFragment>>();
+
+/** Detach the active tab's rendered panels into its parked fragment. */
+function parkPanels(sessionId: string): void {
+	const parked = new Map<string, DocumentFragment>();
+	tabPanels.forEach((panel) => {
+		if (panel.childNodes.length === 0) return;
+		const fragment = document.createDocumentFragment();
+		while (panel.firstChild) fragment.appendChild(panel.firstChild);
+		parked.set(panel.id, fragment);
+	});
+	if (parked.size > 0) parkedPanels.set(sessionId, parked);
+	else parkedPanels.delete(sessionId);
+	const tab = getFileTab(sessionId);
+	if (tab) tab.parked = true;
+}
+
+/** Empty the shared panels (dropping any stale content) and mount a tab's parked DOM. */
+function mountPanels(sessionId: string): void {
+	const parked = parkedPanels.get(sessionId);
+	parkedPanels.delete(sessionId);
+	tabPanels.forEach((panel) => {
+		panel.replaceChildren();
+		const fragment = parked?.get(panel.id);
+		if (fragment) panel.appendChild(fragment);
+	});
+	const tab = getFileTab(sessionId);
+	if (tab) tab.parked = false;
+}
+
+/** Swap the shared panels over to another file tab, parking the outgoing tab's DOM. */
+function activatePanels(sessionId: string | null): void {
+	if (activeFileTabId) parkPanels(activeFileTabId);
+	if (sessionId) mountPanels(sessionId);
+	else
+		tabPanels.forEach((panel) => {
+			panel.replaceChildren();
+		});
+	setActiveFileTabId(sessionId);
+}
+
 function switchFileTab(sessionId: string): void {
 	if (sessionId === activeFileTabId) return;
 
-	// Preserve the outgoing file tab's scroll before its panels are cleared.
+	// Preserve the outgoing file tab's scroll and rendered DOM.
 	saveActiveScroll();
-	setActiveFileTabId(sessionId);
+	activatePanels(sessionId);
 	setActiveTabInBar(sessionId);
 
 	const tab = getFileTab(sessionId);
 	if (!tab) return;
-
-	// Clear all panel content for fresh render
-	tabPanels.forEach((panel) => {
-		panel.innerHTML = "";
-	});
 
 	if (tab.appState === "loading") {
 		setGlobalState("loading");
@@ -908,15 +952,21 @@ function switchFileTab(sessionId: string): void {
 		updateExportVisibility(true);
 		updateEncryptionBanner();
 
-		// Re-render the active section tab (clears loadedSectionTabs since panels were wiped)
-		tab.loadedSectionTabs.clear();
+		// Rendered sections came back with the tab's parked DOM; only a section
+		// that has never been rendered needs loading.
 		switchSectionTab(tab.currentSectionTab);
+		if (tab.loadedSectionTabs.has(tab.currentSectionTab)) {
+			restoreScroll(tab, tab.currentSectionTab);
+		}
 	} else {
 		setGlobalState("empty");
 		binarySelector.classList.add("hidden");
 		archSelector.classList.add("hidden");
 		updateExportVisibility(false);
 	}
+
+	// Drop any spinner left over from a section load in the outgoing tab.
+	updateSectionTabLoading();
 }
 
 function closeFileTab(sessionId: string): void {
@@ -930,6 +980,8 @@ function closeFileTab(sessionId: string): void {
 	clearTabStatesForSession(sessionId);
 	clearPendingTargets(sessionId);
 	cleanupLibrariesSession(sessionId);
+	cleanupSizeSession(sessionId);
+	parkedPanels.delete(sessionId);
 
 	if (activeFileTabId === null || activeFileTabId === sessionId) {
 		if (adjacent) {
@@ -938,7 +990,7 @@ function closeFileTab(sessionId: string): void {
 			setActiveFileTabId(null);
 			setActiveTabInBar(null);
 			tabPanels.forEach((panel) => {
-				panel.innerHTML = "";
+				panel.replaceChildren();
 			});
 			binarySelector.classList.add("hidden");
 			archSelector.classList.add("hidden");
@@ -972,7 +1024,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 	const tab = createFileTab(filePath, fileName);
 	addFileTabToBar(filePath, fileName);
 	saveActiveScroll();
-	setActiveFileTabId(filePath);
+	activatePanels(filePath);
 	setActiveTabInBar(filePath);
 	setTabLoading(filePath, true);
 
@@ -995,7 +1047,6 @@ async function startAnalysis(filePath: string): Promise<void> {
 		const result = response.result;
 		tab.analysisResult = result;
 		tab.appState = "content";
-		tab.loadedSectionTabs.add("overview");
 		setTabLoading(filePath, false);
 
 		tab.currentArchIndex = analysedArchIndex(result);
@@ -1022,6 +1073,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 					},
 					tab.sessionId
 				);
+				tab.loadedSectionTabs.add("overview");
 				restoreScroll(tab, "overview");
 			}
 
