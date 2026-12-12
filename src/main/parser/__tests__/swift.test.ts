@@ -263,6 +263,203 @@ function buildFixture(withSymbolic = false): { buffer: ArrayBuffer; segments: Se
 	return { buffer, segments: [makeSegment(sections)] };
 }
 
+function buildMethodAndWitnessFixture(lazy = false): {
+	buffer: ArrayBuffer;
+	segments: Segment64[];
+	symbols: Array<{ name: string; demangled: string; address: bigint }>;
+} {
+	const buffer = new ArrayBuffer(0x2000);
+	const view = new DataView(buffer);
+	const MODULE = 0x100;
+	const CLASS = 0x120;
+	const PROTOCOL = 0x200;
+	const FIELDS = 0x300;
+	const CONFORMANCE = 0x400;
+
+	writeCString(buffer, 0x500, "Test");
+	writeCString(buffer, 0x510, "Service");
+	writeCString(buffer, 0x520, "value");
+	writeCString(buffer, 0x530, "Si");
+	writeCString(buffer, 0x540, "Loadable");
+
+	view.setUint32(MODULE, 0, true);
+	writeRelative(buffer, MODULE + 4, 0);
+	writeRelative(buffer, MODULE + 8, 0x500);
+
+	// Class descriptor with a two-entry vtable.
+	view.setUint32(CLASS, 0x80000010, true); // class | hasVTable
+	writeRelative(buffer, CLASS + 4, MODULE);
+	writeRelative(buffer, CLASS + 8, 0x510);
+	view.setInt32(CLASS + 12, 0, true);
+	writeRelative(buffer, CLASS + 16, FIELDS);
+	view.setInt32(CLASS + 20, 0, true);
+	view.setUint32(CLASS + 24, 3, true); // negative size in words
+	view.setUint32(CLASS + 28, 13, true); // positive size in words
+	view.setUint32(CLASS + 32, 4, true); // immediate members
+	view.setUint32(CLASS + 36, 1, true); // fields
+	view.setUint32(CLASS + 40, 10, true); // field-offset vector offset
+	view.setUint32(CLASS + 0x2c, 11, true); // vtable offset in words
+	view.setUint32(CLASS + 0x30, 2, true); // vtable size
+	view.setUint32(CLASS + 0x34, 0x10, true); // instance method
+	writeRelative(buffer, CLASS + 0x38, 0x900);
+	view.setUint32(CLASS + 0x3c, 0x10, true);
+	writeRelative(buffer, CLASS + 0x40, 0x920);
+
+	// One stored property: value: Int
+	view.setUint16(FIELDS + 8, 1, true);
+	view.setUint16(FIELDS + 10, 12, true);
+	view.setUint32(FIELDS + 12, 1, true);
+	writeRelative(buffer, FIELDS + 20, 0x530);
+	writeRelative(buffer, FIELDS + 24, 0x520);
+
+	// Protocol with two method requirements.
+	view.setUint32(PROTOCOL, 3, true);
+	writeRelative(buffer, PROTOCOL + 4, MODULE);
+	writeRelative(buffer, PROTOCOL + 8, 0x540);
+	view.setUint32(PROTOCOL + 12, 0, true);
+	view.setUint32(PROTOCOL + 16, 2, true);
+	view.setInt32(PROTOCOL + 20, 0, true);
+	view.setUint32(PROTOCOL + 0x18, 0x11, true);
+	view.setUint32(PROTOCOL + 0x20, 0x11, true);
+
+	const conformanceDescriptor = BASE + BigInt(CONFORMANCE);
+	writeRelative(buffer, CONFORMANCE, PROTOCOL);
+	writeRelative(buffer, CONFORMANCE + 4, CLASS);
+	writeRelative(buffer, CONFORMANCE + 8, lazy ? CONFORMANCE + 8 : 0x800);
+	view.setUint32(CONFORMANCE + 12, 0, true);
+
+	// Witness table: header + two witness thunks.
+	view.setBigUint64(0x800, conformanceDescriptor, true);
+	view.setBigUint64(0x808, BASE + 0x940n, true);
+	view.setBigUint64(0x810, BASE + 0x960n, true);
+
+	// Class list -> class object, and runtime metadata.
+	view.setBigUint64(0x1100, BASE + 0x1300n, true);
+	view.setUint32(0x1330, 16, true); // instance size
+	view.setUint32(0x1338, 80, true); // class size
+	view.setBigUint64(0x1340, BASE + BigInt(CLASS), true); // description
+	view.setBigUint64(0x1350, 8n, true); // field offset vector
+
+	writeRelative(buffer, 0x1000, CLASS);
+	writeRelative(buffer, 0x1010, PROTOCOL);
+	writeRelative(buffer, 0x1020, CONFORMANCE);
+
+	const symbols = [
+		{
+			name: "_$s4Test7ServiceC5fetchSiyFTq",
+			demangled: "method descriptor for Test.Service.fetch() -> Swift.Int",
+			address: BASE + 0x154n
+		},
+		{
+			name: "_$s4Test7ServiceC5storeyyFTq",
+			demangled: "method descriptor for Test.Service.store() -> ()",
+			address: BASE + 0x15cn
+		},
+		{
+			name: "_$s4Test7ServiceC5fetchSiyF",
+			demangled: "Test.Service.fetch() -> Swift.Int",
+			address: BASE + 0x900n
+		},
+		{
+			name: "_$s4Test7ServiceC5storeyyF",
+			demangled: "Test.Service.store() -> ()",
+			address: BASE + 0x920n
+		},
+		{
+			name: "_$s4Test7ServiceC4makeACyFZ",
+			demangled: "static Test.Service.make() -> Test.Service",
+			address: BASE + 0x980n
+		},
+		{
+			name: "_$s4Test7ServiceCAA8LoadableA2aDP5fetchSiyFTW",
+			demangled:
+				"protocol witness for Test.Loadable.fetch() -> Swift.Int in conformance Test.Service : Test.Loadable in Test",
+			address: BASE + 0x940n
+		},
+		{
+			name: "_$s4Test7ServiceCAA8LoadableA2aDP5storeyyFTW",
+			demangled:
+				"protocol witness for Test.Loadable.store() -> () in conformance Test.Service : Test.Loadable in Test",
+			address: BASE + 0x960n
+		}
+	];
+	if (lazy) {
+		symbols.push({
+			name: "_$s4Test7ServiceCAA8LoadableAAWl",
+			demangled:
+				"lazy protocol witness table accessor for type Test.Service and conformance Test.Service : Test.Loadable in Test",
+			address: BASE + 0x990n
+		});
+	}
+
+	return {
+		buffer,
+		segments: [
+			makeSegment([
+				makeSection("__TEXT", "__swift5_fieldmd", FIELDS, 0x100),
+				makeSection("__TEXT", "__swift5_types", 0x1000, 4),
+				makeSection("__TEXT", "__swift5_protos", 0x1010, 4),
+				makeSection("__TEXT", "__swift5_proto", 0x1020, 4),
+				makeSection("__DATA_CONST", "__objc_classlist", 0x1100, 8)
+			])
+		],
+		symbols
+	};
+}
+
+function buildGenericVTableFixture(): {
+	buffer: ArrayBuffer;
+	segments: Segment64[];
+	symbols: Array<{ name: string; demangled: string; address: bigint }>;
+} {
+	const buffer = new ArrayBuffer(0x1000);
+	const view = new DataView(buffer);
+	const CLASS = 0x100;
+
+	writeCString(buffer, 0x300, "Box");
+	view.setUint32(CLASS, 0x80000090, true); // class | generic | hasVTable
+	view.setInt32(CLASS + 4, 0, true);
+	writeRelative(buffer, CLASS + 8, 0x300);
+	view.setInt32(CLASS + 12, 0, true);
+	view.setInt32(CLASS + 16, 0, true);
+	view.setInt32(CLASS + 20, 0, true);
+	view.setUint32(CLASS + 24, 3, true);
+	view.setUint32(CLASS + 28, 12, true);
+	view.setUint32(CLASS + 32, 3, true);
+	view.setUint32(CLASS + 36, 0, true);
+	view.setUint32(CLASS + 40, 0, true);
+
+	// Generic header: one parameter, no requirements.
+	view.setUint16(CLASS + 0x2c + 8, 1, true);
+	view.setUint16(CLASS + 0x2c + 10, 0, true);
+	view.setUint16(CLASS + 0x2c + 12, 0, true);
+	view.setUint16(CLASS + 0x2c + 14, 0, true);
+	view.setUint16(CLASS + 0x2c + 16, 0x80, true); // generic parameter descriptor
+	view.setUint32(CLASS + 0x40, 11, true); // vtable offset
+	view.setUint32(CLASS + 0x44, 1, true); // vtable size
+	view.setUint32(CLASS + 0x48, 0x10, true); // instance method
+	writeRelative(buffer, CLASS + 0x4c, 0x400);
+
+	writeRelative(buffer, 0x800, CLASS);
+
+	return {
+		buffer,
+		segments: [makeSegment([makeSection("__TEXT", "__swift5_types", 0x800, 4)])],
+		symbols: [
+			{
+				name: "_$s3BoxC3getxyFTq",
+				demangled: "method descriptor for Box.get() -> A",
+				address: BASE + 0x148n
+			},
+			{
+				name: "_$s3BoxC3getxyF",
+				demangled: "Box.get() -> A",
+				address: BASE + 0x400n
+			}
+		]
+	};
+}
+
 describe("extractSwiftMetadata", () => {
 	it("returns an empty result when Swift sections are missing", () => {
 		const result = extractSwiftMetadata(new ArrayBuffer(0x100), [makeSegment([])], true, true);
@@ -366,7 +563,11 @@ describe("extractSwiftMetadata", () => {
 		expect(protocol?.conformingTypes).toEqual(["Test.Person"]);
 
 		expect(result.conformances).toEqual([
-			{ typeName: "Test.Person", protocolName: "Test.Named" }
+			{
+				typeName: "Test.Person",
+				protocolName: "Test.Named",
+				descriptorAddress: "0x100000400"
+			}
 		]);
 
 		const person = result.types.find((t) => t.fullName === "Test.Person");
@@ -387,7 +588,8 @@ describe("extractSwiftMetadata", () => {
 
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
-			protocolName: "Test.Named"
+			protocolName: "Test.Named",
+			descriptorAddress: "0x100000400"
 		});
 	});
 
@@ -411,7 +613,8 @@ describe("extractSwiftMetadata", () => {
 		const result = extractSwiftMetadata(buffer, segments, true, true, bindMap);
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
-			protocolName: "Swift.RawRepresentable"
+			protocolName: "Swift.RawRepresentable",
+			descriptorAddress: "0x100000420"
 		});
 		expect(result.unresolvedConformances).toBe(0);
 	});
@@ -427,7 +630,9 @@ describe("extractSwiftMetadata", () => {
 		const result = extractSwiftMetadata(buffer, segments, true, true);
 		expect(result.conformances).toContainEqual({
 			typeName: "MyObjCClass",
-			protocolName: "Test.Named"
+			protocolName: "Test.Named",
+			descriptorAddress: "0x100000400",
+			typeReferenceKind: "objc-name"
 		});
 		expect(result.unresolvedConformances).toBe(0);
 	});
@@ -479,5 +684,190 @@ describe("extractSwiftMetadata", () => {
 
 		const result = extractSwiftMetadata(buffer, segments, true, true);
 		expect(result.types.some((t) => t.fullName === "Test.Address")).toBe(true);
+	});
+});
+
+describe("Swift methods, vtables, and witness tables", () => {
+	it("recovers class vtable methods, metadata, field offsets, and extra symbol methods", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
+		const result = extractSwiftMetadata(
+			buffer,
+			segments,
+			true,
+			true,
+			new Map(),
+			new Map(),
+			symbols
+		);
+
+		const service = result.types.find((type) => type.fullName === "Test.Service");
+		expect(service).toBeDefined();
+		expect(service?.descriptorAddress).toBe("0x100000120");
+		expect(service?.metadataAddress).toBe("0x100001300");
+		expect(service?.instanceSize).toBe(16);
+		expect(service?.classSize).toBe(80);
+		expect(service?.fields).toEqual([{ name: "value", type: "Swift.Int", offset: 8 }]);
+
+		expect(service?.methods).toContainEqual({
+			name: "Test.Service.fetch() -> Swift.Int",
+			symbol: "_$s4Test7ServiceC5fetchSiyF",
+			address: "0x100000900",
+			slot: 0,
+			kind: "method",
+			instance: true,
+			source: "vtable"
+		});
+		expect(service?.methods).toContainEqual({
+			name: "Test.Service.store() -> ()",
+			symbol: "_$s4Test7ServiceC5storeyyF",
+			address: "0x100000920",
+			slot: 1,
+			kind: "method",
+			instance: true,
+			source: "vtable"
+		});
+		expect(service?.methods).toContainEqual({
+			name: "Test.Service.make() -> Test.Service",
+			symbol: "_$s4Test7ServiceC4makeACyFZ",
+			address: "0x100000980",
+			kind: "method",
+			static: true,
+			source: "symbol"
+		});
+	});
+
+	it("resolves witness-table entries and enriches protocol requirement names", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
+		const result = extractSwiftMetadata(
+			buffer,
+			segments,
+			true,
+			true,
+			new Map(),
+			new Map(),
+			symbols
+		);
+
+		const convention = result.conformances.find(
+			(conformance) =>
+				conformance.typeName === "Test.Service" &&
+				conformance.protocolName === "Test.Loadable"
+		);
+		expect(convention?.descriptorAddress).toBe("0x100000400");
+		expect(convention?.witnessTable).toEqual({
+			address: "0x100000800",
+			lazy: false,
+			entries: [
+				{
+					index: 0,
+					address: "0x100000940",
+					symbol: "_$s4Test7ServiceCAA8LoadableA2aDP5fetchSiyFTW",
+					name: "protocol witness for Test.Loadable.fetch() -> Swift.Int in conformance Test.Service : Test.Loadable in Test",
+					kind: "method"
+				},
+				{
+					index: 1,
+					address: "0x100000960",
+					symbol: "_$s4Test7ServiceCAA8LoadableA2aDP5storeyyFTW",
+					name: "protocol witness for Test.Loadable.store() -> () in conformance Test.Service : Test.Loadable in Test",
+					kind: "method"
+				}
+			]
+		});
+
+		const protocol = result.protocols.find((item) => item.fullName === "Test.Loadable");
+		expect(protocol?.descriptorAddress).toBe("0x100000200");
+		expect(protocol?.requirements).toEqual([
+			{
+				index: 0,
+				kind: "method",
+				flags: 0x11,
+				instance: true,
+				name: "fetch() -> Swift.Int"
+			},
+			{
+				index: 1,
+				kind: "method",
+				flags: 0x11,
+				instance: true,
+				name: "store() -> ()"
+			}
+		]);
+	});
+
+	it("records lazy witness tables and their accessors", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
+		const result = extractSwiftMetadata(
+			buffer,
+			segments,
+			true,
+			true,
+			new Map(),
+			new Map(),
+			symbols
+		);
+
+		const conformance = result.conformances.find(
+			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"
+		);
+		expect(conformance?.witnessTable).toEqual({
+			lazy: true,
+			accessor: "_$s4Test7ServiceCAA8LoadableAAWl",
+			accessorAddress: "0x100000990",
+			accessorName:
+				"lazy protocol witness table accessor for type Test.Service and conformance Test.Service : Test.Loadable in Test",
+			entries: []
+		});
+	});
+
+	it("finds a generic class vtable after the generic header", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildGenericVTableFixture();
+		const result = extractSwiftMetadata(
+			buffer,
+			segments,
+			true,
+			true,
+			new Map(),
+			new Map(),
+			symbols
+		);
+
+		const box = result.types.find((type) => type.fullName === "Box");
+		expect(box?.generic).toBe(true);
+		expect(box?.methods).toContainEqual({
+			name: "Box.get() -> A",
+			symbol: "_$s3BoxC3getxyF",
+			address: "0x100000400",
+			slot: 0,
+			kind: "method",
+			instance: true,
+			source: "vtable"
+		});
+	});
+
+	it("marks generic lazy conformances without an accessor as runtime-instantiated", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
+		new DataView(buffer).setUint32(0x400 + 12, 0x20000, true);
+		const withoutAccessor = symbols.filter((symbol) => !symbol.name.endsWith("Wl"));
+		const result = extractSwiftMetadata(
+			buffer,
+			segments,
+			true,
+			true,
+			new Map(),
+			new Map(),
+			withoutAccessor
+		);
+
+		const conformance = result.conformances.find(
+			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"
+		);
+		expect(conformance?.genericWitnessTable).toBe(true);
+		expect(conformance?.witnessTable).toEqual({ lazy: true, entries: [] });
 	});
 });

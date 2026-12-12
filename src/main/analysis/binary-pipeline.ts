@@ -576,7 +576,8 @@ export async function analyseBinaryFile(
 				machoFile.littleEndian,
 				machoFile.is64Bit,
 				bindMap,
-				rebaseMap
+				rebaseMap,
+				symbols
 			);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

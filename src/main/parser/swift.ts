@@ -9,6 +9,13 @@
  *   __swift5_protos     protocol descriptors
  *   __swift5_proto      protocol conformance descriptors
  *
+ * Class descriptors carry a trailing vtable descriptor and method-descriptor
+ * table; conformance descriptors carry a witness-table pattern (or zero for
+ * lazy conformances). Protocol descriptors carry their requirement list.
+ * Method and witness implementations are named through the symbol table when
+ * available; class metadata (class object, instance size, field offsets) is
+ * recovered through __objc_classlist with a symbol-table fallback.
+ *
  * All references between these structures are 32-bit relative pointers based
  * on the referencing field's virtual address, so targets are resolved through
  * the segment table rather than assumed to be file-offset relative.
@@ -28,9 +35,16 @@ import type {
 	SwiftConformance,
 	SwiftField,
 	SwiftMetadata,
+	SwiftMethod,
+	SwiftMethodKind,
 	SwiftProtocol,
+	SwiftProtocolRequirement,
+	SwiftRequirementKind,
 	SwiftType,
-	SwiftTypeKind
+	SwiftTypeKind,
+	SwiftTypeReferenceKind,
+	SwiftWitnessEntry,
+	SwiftWitnessTable
 } from "../../shared/types";
 import { vmaddrToFileOffset } from "./address";
 import type { ChainedFixupsResult } from "./chained-fixups";
@@ -39,6 +53,13 @@ import { readCString } from "./load-commands";
 import { demangleSwiftSymbol } from "./swift-demangle";
 
 type BindMap = ChainedFixupsResult["bindMap"];
+
+/** Minimal symbol shape needed to name vtable, witness, and method addresses. */
+export interface SwiftSymbol {
+	name: string;
+	demangled?: string;
+	address: bigint;
+}
 
 const CONTEXT_KIND_MODULE = 0;
 const CONTEXT_KIND_EXTENSION = 1;
@@ -50,6 +71,34 @@ const CONTEXT_KIND_ENUM = 18;
 
 const CONTEXT_FLAG_GENERIC = 0x80;
 
+// ContextDescriptorFlags / TypeContextDescriptorFlags bits.
+const TYPE_FLAG_HAS_VTABLE = 0x8000; // bit 15 of the kind-specific flags
+const TYPE_FLAG_HAS_RESILIENT_SUPERCLASS = 0x2000; // bit 13
+const TYPE_FLAG_METADATA_INIT_MASK = 0x3; // bits 0-1
+const METADATA_INIT_SINGLETON = 1;
+const METADATA_INIT_FOREIGN = 2;
+
+// ABI struct sizes (bytes). Relative pointers are 32-bit even on 64-bit targets.
+const CLASS_DESCRIPTOR_SIZE = 0x2c;
+const GENERIC_HEADER_SIZE = 0x10;
+const GENERIC_PARAM_SIZE = 2;
+const GENERIC_REQUIREMENT_SIZE = 12;
+const VTABLE_HEADER_SIZE = 8;
+const METHOD_DESCRIPTOR_SIZE = 8;
+const PROTOCOL_DESCRIPTOR_SIZE = 0x18;
+const PROTOCOL_REQUIREMENT_SIZE = 8;
+const POINTER_SIZE_32 = 4;
+const POINTER_SIZE_64 = 8;
+
+// ConformanceFlags bits.
+const CONFORMANCE_FLAG_RETROACTIVE = 0x40;
+const CONFORMANCE_FLAG_SYNTHESIZED = 0x80;
+const CONFORMANCE_FLAG_RESILIENT_WITNESSES = 0x10000;
+const CONFORMANCE_FLAG_GENERIC_WITNESS_TABLE = 0x20000;
+
+// ProtocolRequirementFlags AssociatedTypeMangledNameBit.
+const ASSOCIATED_TYPE_MANGLED_NAME_BIT = 1n;
+
 const MAX_NAME_LENGTH = 1024;
 const MAX_FIELDS_PER_TYPE = 4096;
 const MAX_TOTAL_FIELDS = 200_000;
@@ -59,6 +108,11 @@ const MAX_CONFORMANCES = 200_000;
 const MAX_CONTEXT_DEPTH = 8;
 const MAX_SYMBOLIC_BLOB_LENGTH = 8192;
 const MAX_SYMBOLIC_REFERENCES = 64;
+const MAX_REQUIREMENTS = 10_000;
+const MAX_VTABLE_SIZE = 4096;
+const MAX_WITNESS_ENTRIES = 4096;
+const MAX_EXTERNAL_WITNESS_ENTRIES = 32;
+const MAX_METHODS_PER_TYPE = 4096;
 
 interface ContextPath {
 	module: string;
@@ -68,6 +122,10 @@ interface ContextPath {
 interface ParsedFields {
 	fields: SwiftField[];
 	declared: number;
+}
+
+function hexAddress(value: bigint): string {
+	return `0x${value.toString(16)}`;
 }
 
 function isTypeContextKind(kind: number): boolean {
@@ -100,6 +158,17 @@ function protocolNameFromSymbol(symbol: string): string | null {
 	return name.length > 0 ? name : null;
 }
 
+/** Cheap prefix test before invoking the Swift demangler on a symbol. */
+function looksLikeSwiftSymbol(name: string): boolean {
+	return (
+		name.startsWith("_$s") ||
+		name.startsWith("_$S") ||
+		name.startsWith("$s") ||
+		name.startsWith("$S") ||
+		name.startsWith("_T")
+	);
+}
+
 /** Mangled type names are plain identifier-ish strings in __TEXT.__const. */
 function isMangledTypeName(value: string): boolean {
 	if (value.length === 0 || value.length > 512) return false;
@@ -121,12 +190,29 @@ class SwiftMetadataReader {
 	private readonly is64Bit: boolean;
 	private readonly bindMap: BindMap;
 	private readonly rebaseMap: Map<number, bigint>;
+	private readonly symbols: readonly SwiftSymbol[];
+	private readonly symbolByAddress = new Map<bigint, SwiftSymbol>();
 	private readonly typeByFullName = new Map<string, SwiftType>();
 	private readonly protocolByFullName = new Map<string, SwiftProtocol>();
+	private readonly protocolRequirementsByDescriptor = new Map<
+		number,
+		SwiftProtocolRequirement[]
+	>();
 	private readonly demangleCache = new Map<string, string | null>();
 	private readonly typeBodyCache = new Map<number, string | null>();
 	private readonly contextFragmentCache = new Map<number, string>();
 	private readonly contextResolving = new Set<number>();
+	private readonly methodNameByImpl = new Map<bigint, string>();
+	private readonly methodNameByDescriptor = new Map<bigint, string>();
+	private readonly classMetadataByDescriptor = new Map<
+		number,
+		{ metadataAddress: bigint; metadataOffset: number }
+	>();
+	private readonly metadataSymbolByFullName = new Map<
+		string,
+		{ address: bigint; full: boolean }
+	>();
+	private lazyWitnessAccessors: SwiftSymbol[] | undefined;
 	private fieldBudget = MAX_TOTAL_FIELDS;
 
 	constructor(
@@ -135,7 +221,8 @@ class SwiftMetadataReader {
 		littleEndian: boolean,
 		is64Bit: boolean,
 		bindMap: BindMap,
-		rebaseMap: Map<number, bigint>
+		rebaseMap: Map<number, bigint>,
+		symbols: readonly SwiftSymbol[] = []
 	) {
 		this.view = new DataView(buffer);
 		this.segments = segments;
@@ -143,6 +230,15 @@ class SwiftMetadataReader {
 		this.is64Bit = is64Bit;
 		this.bindMap = bindMap;
 		this.rebaseMap = rebaseMap;
+		this.symbols = symbols;
+
+		for (const symbol of symbols) {
+			if (symbol.address === 0n) continue;
+			const existing = this.symbolByAddress.get(symbol.address);
+			if (!existing || (!existing.demangled && symbol.demangled)) {
+				this.symbolByAddress.set(symbol.address, symbol);
+			}
+		}
 	}
 
 	extract(): SwiftMetadata {
@@ -153,9 +249,15 @@ class SwiftMetadataReader {
 			"__swift5_proto",
 			"__swift5_fieldmd"
 		);
+
+		this.indexMethodDescriptors();
+		this.indexClassMetadata();
+
 		const types = present ? this.extractTypes() : [];
 		const protocols = this.extractProtocols();
 		const { conformances, unresolved } = this.extractConformances();
+		this.attachSymbolMethods();
+		this.enrichProtocolRequirements(conformances);
 
 		types.sort((a, b) => a.fullName.localeCompare(b.fullName));
 		protocols.sort((a, b) => a.fullName.localeCompare(b.fullName));
@@ -163,7 +265,14 @@ class SwiftMetadataReader {
 			(a, b) =>
 				a.typeName.localeCompare(b.typeName) || a.protocolName.localeCompare(b.protocolName)
 		);
-		for (const type of types) type.protocols.sort();
+		for (const type of types) {
+			type.protocols.sort();
+			type.methods?.sort(
+				(a, b) =>
+					(a.slot ?? Number.MAX_SAFE_INTEGER) - (b.slot ?? Number.MAX_SAFE_INTEGER) ||
+					a.name.localeCompare(b.name)
+			);
+		}
 		for (const protocol of protocols) protocol.conformingTypes.sort();
 
 		return {
@@ -204,11 +313,15 @@ class SwiftMetadataReader {
 		return null;
 	}
 
+	private pointerSize(): number {
+		return this.is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
+	}
+
 	/**
-	 * Resolve a 32-bit relative pointer stored at `fieldOffset`.
+	 * Resolve a 32-bit relative pointer stored at `fieldOffset` to a vmaddr.
 	 * When `indirectable` is set, bit 0 marks a pointer-to-pointer.
 	 */
-	private relativeTarget(fieldOffset: number, indirectable = false): number | null {
+	private resolveRelativeVmaddr(fieldOffset: number, indirectable = false): bigint | null {
 		if (fieldOffset < 0 || fieldOffset + 4 > this.view.byteLength) return null;
 		const fieldVm = this.fileOffsetToVmaddr(fieldOffset);
 		if (fieldVm === null) return null;
@@ -219,7 +332,7 @@ class SwiftMetadataReader {
 		if (indirectable && (relative & 1) !== 0) {
 			targetVm = fieldVm + BigInt(relative & ~1);
 			const pointerOffset = vmaddrToFileOffset(targetVm, this.segments);
-			const pointerSize = this.is64Bit ? 8 : 4;
+			const pointerSize = this.pointerSize();
 			if (pointerOffset === null || pointerOffset + pointerSize > this.view.byteLength) {
 				return null;
 			}
@@ -236,7 +349,773 @@ class SwiftMetadataReader {
 			}
 		}
 
-		return vmaddrToFileOffset(targetVm, this.segments);
+		return targetVm;
+	}
+
+	/**
+	 * Resolve a 32-bit relative pointer stored at `fieldOffset` to a file offset.
+	 */
+	private relativeTarget(fieldOffset: number, indirectable = false): number | null {
+		const targetVm = this.resolveRelativeVmaddr(fieldOffset, indirectable);
+		return targetVm === null ? null : vmaddrToFileOffset(targetVm, this.segments);
+	}
+
+	/** Resolve a pointer-sized slot holding a rebase, a bind, or an absolute pointer. */
+	private resolvePointer(fileOffset: number): { vmaddr?: bigint; bound?: string } | null {
+		const pointerSize = this.pointerSize();
+		if (fileOffset < 0 || fileOffset + pointerSize > this.view.byteLength) return null;
+
+		const bound = this.bindMap.get(fileOffset);
+		if (bound) return { bound: bound.symbolName };
+
+		const rebased = this.rebaseMap.get(fileOffset);
+		if (rebased !== undefined) return { vmaddr: rebased };
+
+		const pointer = this.readPointer(fileOffset);
+		return pointer === 0n ? null : { vmaddr: pointer };
+	}
+
+	private vmaddrForOffset(offset: number): string | undefined {
+		const vmaddr = this.fileOffsetToVmaddr(offset);
+		return vmaddr === null ? undefined : hexAddress(vmaddr);
+	}
+
+	private symbolAt(vmaddr: bigint): SwiftSymbol | undefined {
+		return this.symbolByAddress.get(vmaddr);
+	}
+
+	private demangledSymbolName(symbol: SwiftSymbol | undefined): string | undefined {
+		if (!symbol) return undefined;
+		if (symbol.demangled) return symbol.demangled;
+		return looksLikeSwiftSymbol(symbol.name)
+			? (demangleSwiftSymbol(symbol.name) ?? undefined)
+			: undefined;
+	}
+
+	private demangleMangledType(body: string): string | undefined {
+		const cached = this.demangleCache.get(body);
+		if (cached !== undefined) return cached ?? undefined;
+		const demangled = demangleSwiftSymbol(`$s${body}`);
+		this.demangleCache.set(body, demangled);
+		return demangled ?? undefined;
+	}
+
+	// ── Symbol and metadata indexes ──────────────────────────────────
+
+	/** Map `Tq` method descriptors to their implementation addresses. */
+	private indexMethodDescriptors(): void {
+		const marker = "method descriptor for ";
+		for (const symbol of this.symbols) {
+			if (symbol.address === 0n) continue;
+			const demangled = this.demangledSymbolName(symbol);
+			if (!demangled?.startsWith(marker)) continue;
+
+			const fileOffset = vmaddrToFileOffset(symbol.address, this.segments);
+			if (fileOffset === null || fileOffset + METHOD_DESCRIPTOR_SIZE > this.view.byteLength) {
+				continue;
+			}
+
+			const name = demangled.slice(marker.length);
+			this.methodNameByDescriptor.set(symbol.address, name);
+
+			const implRelative = this.int32(fileOffset + 4);
+			if (implRelative === 0) continue;
+			const fieldVm = this.fileOffsetToVmaddr(fileOffset + 4);
+			if (fieldVm !== null) this.methodNameByImpl.set(fieldVm + BigInt(implRelative), name);
+		}
+	}
+
+	/** Class metadata field offsets inside the class object, in bytes. */
+	private classMetadataOffsets(): {
+		instanceSize: number;
+		classSize: number;
+		description: number;
+	} {
+		let offset = this.pointerSize() * 5; // Kind, Superclass, CacheData[2], Data
+		offset += 4; // Flags
+		offset += 4; // InstanceAddressPoint
+		const instanceSize = offset;
+		offset += 4;
+		offset += 4; // InstanceAlignMask + Reserved
+		const classSize = offset;
+		offset += 4;
+		offset += 4; // ClassAddressPoint
+		const description = offset;
+		return { instanceSize, classSize, description };
+	}
+
+	/**
+	 * Build the descriptor -> class-metadata map from __objc_classlist, and a
+	 * full-name fallback from `type metadata for …` symbols (useful when local
+	 * symbols are stripped but the class list is unavailable).
+	 */
+	private indexClassMetadata(): void {
+		const offsets = this.classMetadataOffsets();
+		const pointerSize = this.pointerSize();
+
+		for (const section of this.findSections("__objc_classlist")) {
+			const base = vmaddrToFileOffset(section.addr, this.segments) ?? section.offset;
+			const count = Math.floor(Number(section.size) / pointerSize);
+			for (let i = 0; i < count; i++) {
+				const slot = base + i * pointerSize;
+				const pointer = this.resolvePointer(slot);
+				if (pointer?.vmaddr === undefined) continue;
+				const metadataOffset = vmaddrToFileOffset(pointer.vmaddr, this.segments);
+				if (
+					metadataOffset === null ||
+					metadataOffset + offsets.description + pointerSize > this.view.byteLength
+				) {
+					continue;
+				}
+
+				const description = this.resolvePointer(metadataOffset + offsets.description);
+				if (description?.vmaddr === undefined) continue;
+				const descriptorOffset = vmaddrToFileOffset(description.vmaddr, this.segments);
+				if (
+					descriptorOffset === null ||
+					this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_CLASS
+				) {
+					continue;
+				}
+
+				if (!this.classMetadataByDescriptor.has(descriptorOffset)) {
+					this.classMetadataByDescriptor.set(descriptorOffset, {
+						metadataAddress: pointer.vmaddr,
+						metadataOffset
+					});
+				}
+			}
+		}
+
+		const typeMarker = "type metadata for ";
+		const fullMarker = "full type metadata for ";
+		for (const symbol of this.symbols) {
+			if (symbol.address === 0n) continue;
+			const demangled = this.demangledSymbolName(symbol);
+			if (!demangled) continue;
+
+			let fullName: string;
+			let full: boolean;
+			if (demangled.startsWith(fullMarker)) {
+				fullName = demangled.slice(fullMarker.length);
+				full = true;
+			} else if (demangled.startsWith(typeMarker)) {
+				fullName = demangled.slice(typeMarker.length);
+				full = false;
+			} else {
+				continue;
+			}
+
+			if (!fullName || fullName.includes("(")) continue;
+			const existing = this.metadataSymbolByFullName.get(fullName);
+			if (!existing || (existing.full && !full)) {
+				this.metadataSymbolByFullName.set(fullName, { address: symbol.address, full });
+			}
+		}
+	}
+
+	private classMetadataFor(
+		descriptorOffset: number,
+		fullName: string,
+		negativeSizeInWords: number
+	): { metadataAddress: bigint; metadataOffset: number } | null {
+		const fromClassList = this.classMetadataByDescriptor.get(descriptorOffset);
+		if (fromClassList) return fromClassList;
+
+		const symbol = this.metadataSymbolByFullName.get(fullName);
+		if (!symbol) return null;
+		const metadataAddress = symbol.full
+			? symbol.address + BigInt(negativeSizeInWords * this.pointerSize())
+			: symbol.address;
+		const metadataOffset = vmaddrToFileOffset(metadataAddress, this.segments);
+		return metadataOffset === null ? null : { metadataAddress, metadataOffset };
+	}
+
+	// ── Method descriptors and vtables ───────────────────────────────
+
+	private methodKindFromDescriptorFlags(flags: number): SwiftMethodKind | undefined {
+		switch (flags & 0xf) {
+			case 0:
+				return "method";
+			case 1:
+				return "init";
+			case 2:
+				return "getter";
+			case 3:
+				return "setter";
+			case 4:
+				return "modify";
+			case 5:
+				return "read";
+			default:
+				return undefined;
+		}
+	}
+
+	private typeReferenceKindFromFlags(flags: number): SwiftTypeReferenceKind {
+		switch ((flags >>> 3) & 0x7) {
+			case 1:
+				return "indirect";
+			case 2:
+				return "objc-name";
+			case 3:
+				return "objc-class";
+			default:
+				return "direct";
+		}
+	}
+
+	private requirementKindFromFlags(flags: number): SwiftRequirementKind {
+		switch (flags & 0xf) {
+			case 0:
+				return "base-protocol";
+			case 1:
+				return "method";
+			case 2:
+				return "init";
+			case 3:
+				return "getter";
+			case 4:
+				return "setter";
+			case 5:
+				return "read";
+			case 6:
+				return "modify";
+			case 7:
+				return "associated-type";
+			case 8:
+				return "associated-conformance";
+			default:
+				return "unknown";
+		}
+	}
+
+	/**
+	 * Walk a class descriptor's trailing vtable descriptor and method table.
+	 * Generic classes place their generic parameter and requirement descriptors
+	 * between the class descriptor and its own trailing objects.
+	 */
+	private readVTableMethods(
+		descriptorOffset: number,
+		flags: number,
+		generic: boolean
+	): SwiftMethod[] {
+		const typeFlags = (flags >>> 16) & 0xffff;
+		if ((typeFlags & TYPE_FLAG_HAS_VTABLE) === 0) return [];
+
+		let offset = descriptorOffset + CLASS_DESCRIPTOR_SIZE;
+		if (generic) {
+			const header = offset;
+			offset += GENERIC_HEADER_SIZE;
+			const numParams = this.u16(header + 8);
+			const numRequirements = this.u16(header + 10);
+			offset += numParams * GENERIC_PARAM_SIZE + numRequirements * GENERIC_REQUIREMENT_SIZE;
+			offset = (offset + 3) & ~3;
+		}
+		if ((typeFlags & TYPE_FLAG_HAS_RESILIENT_SUPERCLASS) !== 0) offset += 4;
+		const initialization = typeFlags & TYPE_FLAG_METADATA_INIT_MASK;
+		if (initialization === METADATA_INIT_FOREIGN) offset += 4;
+		else if (initialization === METADATA_INIT_SINGLETON) offset += 8;
+
+		if (offset + VTABLE_HEADER_SIZE > this.view.byteLength) return [];
+		const vtableOffset = this.u32(offset);
+		const vtableSize = this.u32(offset + 4);
+		if (vtableSize === 0 || vtableSize > MAX_VTABLE_SIZE) return [];
+
+		// The vtable occupies the tail of the metadata's positive-size region.
+		// This rejects a misaligned trailing-object walk on unusual generics.
+		if ((typeFlags & TYPE_FLAG_HAS_RESILIENT_SUPERCLASS) === 0) {
+			const positiveSize = this.u32(descriptorOffset + 28);
+			if (vtableOffset > positiveSize || vtableOffset + vtableSize > positiveSize) return [];
+		}
+
+		const descriptors = offset + VTABLE_HEADER_SIZE;
+		if (descriptors + vtableSize * METHOD_DESCRIPTOR_SIZE > this.view.byteLength) return [];
+
+		const methods: SwiftMethod[] = [];
+		for (let slot = 0; slot < vtableSize; slot++) {
+			const descriptor = descriptors + slot * METHOD_DESCRIPTOR_SIZE;
+			const methodFlags = this.u32(descriptor);
+			const kind = this.methodKindFromDescriptorFlags(methodFlags);
+			if (!kind) continue;
+
+			const implRelative = this.int32(descriptor + 4);
+			const fieldVm = this.fileOffsetToVmaddr(descriptor + 4);
+			if (implRelative === 0 || fieldVm === null) continue;
+			const implVm = fieldVm + BigInt(implRelative);
+			if (vmaddrToFileOffset(implVm, this.segments) === null) continue;
+
+			const descriptorVm = this.fileOffsetToVmaddr(descriptor);
+			const name =
+				(descriptorVm === null
+					? undefined
+					: this.methodNameByDescriptor.get(descriptorVm)) ??
+				this.methodNameByImpl.get(implVm) ??
+				this.demangledSymbolName(this.symbolAt(implVm)) ??
+				`vtable[${slot}]`;
+
+			const method: SwiftMethod = {
+				name,
+				address: hexAddress(implVm),
+				slot,
+				kind,
+				source: "vtable"
+			};
+			const symbol = this.symbolAt(implVm);
+			if (symbol) method.symbol = symbol.name;
+			if ((methodFlags & 0x10) !== 0) method.instance = true;
+			if ((methodFlags & 0x20) !== 0) method.dynamic = true;
+			if ((methodFlags & 0x40) !== 0 && kind !== "modify" && kind !== "read") {
+				method.async = true;
+			}
+			const discriminator = methodFlags >>> 16;
+			if (discriminator !== 0) method.discriminator = discriminator;
+			methods.push(method);
+		}
+
+		return methods;
+	}
+
+	/** Attach runtime metadata facts and field offsets to a class. */
+	private applyClassMetadata(
+		type: SwiftType,
+		descriptorOffset: number,
+		flags: number,
+		declaredFields: number
+	): void {
+		const typeFlags = (flags >>> 16) & 0xffff;
+		if ((typeFlags & TYPE_FLAG_HAS_RESILIENT_SUPERCLASS) !== 0) return;
+
+		const negativeSizeInWords = this.u32(descriptorOffset + 24);
+		const metadata = this.classMetadataFor(
+			descriptorOffset,
+			type.fullName,
+			negativeSizeInWords
+		);
+		if (!metadata) return;
+
+		const offsets = this.classMetadataOffsets();
+		const { metadataOffset } = metadata;
+		if (metadataOffset + offsets.classSize + 4 > this.view.byteLength) return;
+
+		type.metadataAddress = hexAddress(metadata.metadataAddress);
+		type.instanceSize = this.u32(metadataOffset + offsets.instanceSize);
+		type.classSize = this.u32(metadataOffset + offsets.classSize);
+
+		const fieldOffsetVector = this.u32(descriptorOffset + 40);
+		if (
+			fieldOffsetVector === 0 ||
+			declaredFields === 0 ||
+			type.fields.length !== declaredFields
+		) {
+			return;
+		}
+
+		const pointerSize = this.pointerSize();
+		const vectorOffset = metadataOffset + fieldOffsetVector * pointerSize;
+		if (vectorOffset + declaredFields * pointerSize > this.view.byteLength) return;
+		for (let i = 0; i < declaredFields; i++) {
+			const value = this.readPointer(vectorOffset + i * pointerSize);
+			const field = type.fields[i];
+			if (field && value <= BigInt(Number.MAX_SAFE_INTEGER)) field.offset = Number(value);
+		}
+	}
+
+	// ── Protocol requirements ────────────────────────────────────────
+
+	private readProtocolRequirements(
+		descriptorOffset: number,
+		count: number
+	): SwiftProtocolRequirement[] {
+		if (count <= 0 || count > MAX_REQUIREMENTS) return [];
+
+		const flags = this.u32(descriptorOffset);
+		const typeFlags = (flags >>> 16) & 0xffff;
+		const specialProtocol = (typeFlags >>> 2) & 0x3f;
+		const signatureCount = this.u32(descriptorOffset + 12);
+		if (signatureCount > MAX_REQUIREMENTS) return [];
+		let offset = descriptorOffset + PROTOCOL_DESCRIPTOR_SIZE;
+		if (specialProtocol === 2) offset += 16; // COM interface id
+		offset += signatureCount * GENERIC_REQUIREMENT_SIZE;
+		if (offset + count * PROTOCOL_REQUIREMENT_SIZE > this.view.byteLength) return [];
+
+		const associatedNames = this.relativeString(descriptorOffset + 20)?.split(" ") ?? [];
+		let associatedIndex = 0;
+		const requirements: SwiftProtocolRequirement[] = [];
+
+		for (let index = 0; index < count; index++) {
+			const requirementOffset = offset + index * PROTOCOL_REQUIREMENT_SIZE;
+			const requirementFlags = this.u32(requirementOffset);
+			const kind = this.requirementKindFromFlags(requirementFlags);
+			const requirement: SwiftProtocolRequirement = { index, kind, flags: requirementFlags };
+
+			if ((requirementFlags & 0x10) !== 0) requirement.instance = true;
+			if ((requirementFlags & 0x20) !== 0) requirement.async = true;
+			const discriminator = requirementFlags >>> 16;
+			if (discriminator !== 0) requirement.discriminator = discriminator;
+
+			if (kind === "associated-type") {
+				const name = associatedNames[associatedIndex++];
+				if (name) requirement.name = name;
+			}
+
+			const defaultRelative = this.int32(requirementOffset + 4);
+			const fieldVm = this.fileOffsetToVmaddr(requirementOffset + 4);
+			if (defaultRelative !== 0 && fieldVm !== null) {
+				const implVm = fieldVm + BigInt(defaultRelative);
+				if (vmaddrToFileOffset(implVm, this.segments) !== null) {
+					requirement.defaultImplementation = hexAddress(implVm);
+					const symbol = this.symbolAt(implVm);
+					if (symbol) {
+						requirement.symbol = symbol.name;
+						const demangled = this.demangledSymbolName(symbol);
+						if (demangled) {
+							requirement.name = demangled.startsWith("default implementation of ")
+								? demangled.slice("default implementation of ".length)
+								: demangled;
+						}
+					}
+				}
+			}
+
+			requirements.push(requirement);
+		}
+
+		return requirements;
+	}
+
+	// ── Witness tables ───────────────────────────────────────────────
+
+	private getLazyWitnessAccessors(): SwiftSymbol[] {
+		if (this.lazyWitnessAccessors === undefined) {
+			const marker = "lazy protocol witness table accessor for ";
+			this.lazyWitnessAccessors = this.symbols.flatMap((symbol) => {
+				const demangled = this.demangledSymbolName(symbol);
+				return demangled?.startsWith(marker) ? [{ ...symbol, demangled }] : [];
+			});
+		}
+		return this.lazyWitnessAccessors;
+	}
+
+	private findLazyWitnessAccessor(
+		typeName: string,
+		protocolName: string
+	): SwiftSymbol | undefined {
+		const needle = `lazy protocol witness table accessor for type ${typeName} and conformance ${typeName} : ${protocolName}`;
+		const accessors = this.getLazyWitnessAccessors();
+		return (
+			accessors.find((symbol) => symbol.demangled?.startsWith(needle)) ??
+			accessors.find(
+				(symbol) =>
+					symbol.demangled?.includes(`for type ${typeName}`) &&
+					symbol.demangled.includes(protocolName)
+			)
+		);
+	}
+
+	private readWitnessTable(
+		descriptorOffset: number,
+		typeName: string,
+		protocolName: string,
+		protocolDescriptorOffset: number | null,
+		flags: number
+	): SwiftWitnessTable | undefined {
+		const relative = this.int32(descriptorOffset + 8);
+
+		if (relative === 0) {
+			const accessor = this.findLazyWitnessAccessor(typeName, protocolName);
+			if (accessor) {
+				return {
+					lazy: true,
+					accessor: accessor.name,
+					accessorAddress: hexAddress(accessor.address),
+					...(accessor.demangled ? { accessorName: accessor.demangled } : {}),
+					entries: []
+				};
+			}
+
+			// Generic/resilient conformances may not emit a table or accessor
+			// symbol. Record that the table is runtime-instantiated rather than
+			// pretending the conformance has no witness table.
+			const runtimeInstantiated =
+				(flags &
+					(CONFORMANCE_FLAG_RESILIENT_WITNESSES |
+						CONFORMANCE_FLAG_GENERIC_WITNESS_TABLE)) !==
+				0;
+			return runtimeInstantiated ? { lazy: true, entries: [] } : undefined;
+		}
+
+		const tableVm = this.resolveRelativeVmaddr(descriptorOffset + 8);
+		if (tableVm === null) return undefined;
+		const tableOffset = vmaddrToFileOffset(tableVm, this.segments);
+		if (tableOffset === null) return undefined;
+
+		const table: SwiftWitnessTable = {
+			address: hexAddress(tableVm),
+			lazy: false,
+			entries: []
+		};
+		const tableSymbol = this.symbolAt(tableVm);
+		if (tableSymbol) {
+			table.symbol = tableSymbol.name;
+			const demangled = this.demangledSymbolName(tableSymbol);
+			if (demangled) table.name = demangled;
+		}
+
+		const requirements =
+			protocolDescriptorOffset === null
+				? undefined
+				: this.protocolRequirementsByDescriptor.get(protocolDescriptorOffset);
+		table.entries = this.readWitnessEntries(
+			tableOffset,
+			requirements,
+			protocolDescriptorOffset
+		);
+		return table;
+	}
+
+	private readWitnessEntries(
+		tableOffset: number,
+		requirements: SwiftProtocolRequirement[] | undefined,
+		protocolDescriptorOffset: number | null
+	): SwiftWitnessEntry[] {
+		const pointerSize = this.pointerSize();
+		let count: number;
+		if (requirements) {
+			count = requirements.length;
+		} else if (protocolDescriptorOffset !== null) {
+			count = Math.min(this.u32(protocolDescriptorOffset + 16), MAX_REQUIREMENTS);
+		} else {
+			// External protocol descriptors are not present in this image. Read a
+			// bounded prefix and stop at the first empty or non-pointer slot.
+			count = -1;
+		}
+
+		const limit =
+			count >= 0 ? Math.min(count, MAX_WITNESS_ENTRIES) : MAX_EXTERNAL_WITNESS_ENTRIES;
+		const entries: SwiftWitnessEntry[] = [];
+
+		for (let index = 0; index < limit; index++) {
+			const slot = tableOffset + pointerSize * (1 + index);
+			if (slot + pointerSize > this.view.byteLength) break;
+
+			const requirement = requirements?.[index];
+			const kind = requirement?.kind;
+			const bound = this.bindMap.get(slot);
+			if (bound) {
+				const entry: SwiftWitnessEntry = {
+					index,
+					symbol: bound.symbolName,
+					external: true
+				};
+				const demangled = demangleSwiftSymbol(bound.symbolName);
+				if (demangled) entry.name = demangled;
+				if (kind) entry.kind = kind;
+				entries.push(entry);
+				continue;
+			}
+
+			const rebased = this.rebaseMap.get(slot);
+			const pointer = rebased ?? this.readPointer(slot);
+			if (pointer === 0n) {
+				if (count < 0) break;
+				continue;
+			}
+
+			if (kind === "associated-type" && (pointer & ASSOCIATED_TYPE_MANGLED_NAME_BIT) !== 0n) {
+				const mangledVm = pointer & ~ASSOCIATED_TYPE_MANGLED_NAME_BIT;
+				const mangledOffset = vmaddrToFileOffset(mangledVm, this.segments);
+				const body = mangledOffset === null ? null : this.readStringAt(mangledOffset);
+				const entry: SwiftWitnessEntry = {
+					index,
+					address: hexAddress(mangledVm),
+					mangledName: true
+				};
+				if (body) {
+					const demangled = this.demangleMangledType(body);
+					if (demangled) entry.name = demangled;
+					else entry.name = body;
+				}
+				if (kind) entry.kind = kind;
+				entries.push(entry);
+				continue;
+			}
+
+			// Associated-conformance witnesses in a generic pattern are
+			// relative pointers, with bit 0 marking the indirection.
+			const relative = kind === "associated-conformance" && (pointer & 1n) !== 0n;
+			const target = relative ? pointer & ~1n : pointer;
+			const symbol = this.symbolAt(target);
+			if (count < 0 && !symbol && vmaddrToFileOffset(target, this.segments) === null) {
+				break;
+			}
+
+			const entry: SwiftWitnessEntry = { index, address: hexAddress(target) };
+			if (relative) entry.relative = true;
+			if (symbol) entry.symbol = symbol.name;
+			const demangled = this.demangledSymbolName(symbol);
+			if (demangled) entry.name = demangled;
+			if (kind) entry.kind = kind;
+			entries.push(entry);
+		}
+
+		return entries;
+	}
+
+	private requirementNameFromWitness(
+		demangled: string | undefined,
+		protocolName: string
+	): string | undefined {
+		if (!demangled) return undefined;
+		const marker = "protocol witness for ";
+		if (!demangled.startsWith(marker)) return undefined;
+
+		const rest = demangled.slice(marker.length);
+		const end = rest.indexOf(" in conformance ");
+		const qualified = end === -1 ? rest : rest.slice(0, end);
+		const prefix = `${protocolName}.`;
+		return qualified.startsWith(prefix) ? qualified.slice(prefix.length) : qualified;
+	}
+
+	private enrichProtocolRequirements(conformances: SwiftConformance[]): void {
+		for (const conformance of conformances) {
+			const table = conformance.witnessTable;
+			if (!table?.entries.length) continue;
+			const protocol = this.protocolByFullName.get(conformance.protocolName);
+			const requirements = protocol?.requirements;
+			if (!requirements?.length) continue;
+
+			for (const entry of table.entries) {
+				const requirement = requirements[entry.index];
+				if (!requirement) continue;
+				if (!entry.kind) entry.kind = requirement.kind;
+				if (requirement.name || entry.kind === "associated-type") continue;
+				const name = this.requirementNameFromWitness(entry.name, conformance.protocolName);
+				if (name) requirement.name = name;
+			}
+		}
+	}
+
+	// ── Symbol-derived methods ───────────────────────────────────────
+
+	private matchAngle(value: string, start: number): number {
+		let depth = 0;
+		for (let i = start; i < value.length; i++) {
+			if (value[i] === "<") depth++;
+			else if (value[i] === ">") {
+				depth--;
+				if (depth === 0) return i;
+			}
+		}
+		return -1;
+	}
+
+	private findTypeOwner(name: string): { type: SwiftType; fullName: string } | null {
+		const beforeParen = name.split("(", 1)[0] ?? name;
+		const parts = beforeParen.split(".");
+		for (let i = parts.length; i > 0; i--) {
+			const candidate = parts.slice(0, i).join(".");
+			const type = this.typeByFullName.get(candidate);
+			if (type) return { type, fullName: candidate };
+		}
+
+		const angle = name.indexOf("<");
+		if (angle !== -1) {
+			const close = this.matchAngle(name, angle);
+			if (close !== -1) {
+				const candidate = name.slice(0, angle);
+				const type = this.typeByFullName.get(candidate);
+				if (type) return { type, fullName: candidate };
+			}
+		}
+		return null;
+	}
+
+	private isMethodLike(relative: string): boolean {
+		if (relative.startsWith("__allocating_init") || relative.startsWith("__ivar_destroyer")) {
+			return false;
+		}
+		if (relative.includes("(closure ") || relative.includes("partial apply")) return false;
+		if (relative.includes("with unmangled suffix") || relative.includes(".resume."))
+			return false;
+		if (relative.includes("(")) return true;
+		return /\.(?:getter|setter|modify|read)\b/.test(relative) || relative.endsWith(".deinit");
+	}
+
+	private methodKindFromName(relative: string): SwiftMethodKind {
+		const accessor = /\.(getter|setter|modify|read)\b/.exec(relative);
+		if (accessor?.[1]) return accessor[1] as SwiftMethodKind;
+		if (/(?:^|\.)init\s*\(/.test(relative)) return "init";
+		return "method";
+	}
+
+	/** Attach method symbols that are not part of a class vtable. */
+	private attachSymbolMethods(): void {
+		const excludedPrefixes = [
+			"method descriptor for ",
+			"protocol witness for ",
+			"dispatch thunk of ",
+			"partial apply",
+			"outlined ",
+			"direct field offset for ",
+			"reflection metadata",
+			"nominal type descriptor",
+			"type metadata",
+			"full type metadata",
+			"value witness table",
+			"lazy protocol witness table",
+			"base witness table",
+			"protocol conformance descriptor",
+			"symbolic ",
+			"default implementation of "
+		];
+
+		for (const symbol of this.symbols) {
+			if (symbol.address === 0n) continue;
+			let name = this.demangledSymbolName(symbol);
+			if (!name) continue;
+
+			let isStatic = false;
+			if (name.startsWith("static ")) {
+				isStatic = true;
+				name = name.slice("static ".length);
+			}
+			if (name.startsWith("@objc ")) name = name.slice("@objc ".length);
+			if (name.startsWith("(extension in ")) {
+				const close = name.indexOf("):");
+				if (close !== -1) name = name.slice(close + 2);
+			}
+			if (excludedPrefixes.some((prefix) => name!.startsWith(prefix))) continue;
+
+			const owner = this.findTypeOwner(name);
+			if (!owner) continue;
+			const relative = name.slice(owner.fullName.length + 1);
+			if (!this.isMethodLike(relative)) continue;
+
+			const type = owner.type;
+			const existing = type.methods?.find(
+				(method) => method.address === hexAddress(symbol.address)
+			);
+			if (existing) {
+				if (existing.source === "vtable" && /^vtable\[\d+\]$/.test(existing.name)) {
+					existing.name = name;
+					existing.symbol = symbol.name;
+				}
+				continue;
+			}
+			if ((type.methods?.length ?? 0) >= MAX_METHODS_PER_TYPE) continue;
+
+			const method: SwiftMethod = {
+				name,
+				symbol: symbol.name,
+				address: hexAddress(symbol.address),
+				kind: this.methodKindFromName(relative),
+				source: "symbol"
+			};
+			if (isStatic) method.static = true;
+			if (!type.methods) type.methods = [];
+			type.methods.push(method);
+		}
 	}
 
 	private readStringAt(fileOffset: number): string | null {
@@ -626,6 +1505,8 @@ class SwiftMetadataReader {
 		const name = this.descriptorName(descriptorOffset);
 		if (!name) return null;
 
+		const flags = this.u32(descriptorOffset);
+		const generic = (flags & CONTEXT_FLAG_GENERIC) !== 0;
 		const context = this.resolveOwner(descriptorOffset);
 		const fields = this.parseFields(descriptorOffset);
 		const type: SwiftType = {
@@ -635,13 +1516,20 @@ class SwiftMetadataReader {
 			kind,
 			protocols: [],
 			fields: fields.fields,
-			generic: (this.u32(descriptorOffset) & CONTEXT_FLAG_GENERIC) !== 0,
+			generic,
 			fieldCount: fields.declared
 		};
+
+		const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
+		if (descriptorAddress) type.descriptorAddress = descriptorAddress;
 
 		if (kind === "class") {
 			const superclass = this.typeAtPointer(descriptorOffset + 20);
 			if (superclass) type.superclass = superclass;
+
+			const methods = this.readVTableMethods(descriptorOffset, flags, generic);
+			if (methods.length > 0) type.methods = methods;
+			this.applyClassMetadata(type, descriptorOffset, flags, fields.declared);
 		}
 
 		return type;
@@ -731,11 +1619,22 @@ class SwiftMetadataReader {
 					fullName: parsed.fullName,
 					module: parsed.module,
 					requirementCount:
-						requirementCount > 0 && requirementCount <= 10_000 ? requirementCount : 0,
+						requirementCount > 0 && requirementCount <= MAX_REQUIREMENTS
+							? requirementCount
+							: 0,
 					conformingTypes: []
 				};
+				const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
+				if (descriptorAddress) protocol.descriptorAddress = descriptorAddress;
 
 				if (this.protocolByFullName.has(protocol.fullName)) continue;
+
+				const requirements = this.readProtocolRequirements(
+					descriptorOffset,
+					protocol.requirementCount
+				);
+				if (requirements.length > 0) protocol.requirements = requirements;
+				this.protocolRequirementsByDescriptor.set(descriptorOffset, requirements);
 
 				this.protocolByFullName.set(protocol.fullName, protocol);
 				protocols.push(protocol);
@@ -745,7 +1644,9 @@ class SwiftMetadataReader {
 		return protocols;
 	}
 
-	private resolveConformanceProtocol(descriptorOffset: number): string | null {
+	private resolveConformanceProtocol(
+		descriptorOffset: number
+	): { name: string; descriptorOffset: number | null } | null {
 		const fieldVm = this.fileOffsetToVmaddr(descriptorOffset);
 		if (fieldVm === null) return null;
 
@@ -754,7 +1655,7 @@ class SwiftMetadataReader {
 
 		if ((relative & 1) !== 0) {
 			const pointerOffset = vmaddrToFileOffset(protocolVm, this.segments);
-			const pointerSize = this.is64Bit ? 8 : 4;
+			const pointerSize = this.pointerSize();
 			if (pointerOffset === null || pointerOffset + pointerSize > this.view.byteLength) {
 				return null;
 			}
@@ -762,7 +1663,10 @@ class SwiftMetadataReader {
 			// External protocol descriptors are bound at load time. The chained
 			// fixup import table carries the protocol descriptor symbol name.
 			const bind = this.bindMap.get(pointerOffset);
-			if (bind) return protocolNameFromSymbol(bind.symbolName);
+			if (bind) {
+				const name = protocolNameFromSymbol(bind.symbolName);
+				return name === null ? null : { name, descriptorOffset: null };
+			}
 
 			const rebased = this.rebaseMap.get(pointerOffset);
 			if (rebased !== undefined) {
@@ -782,7 +1686,9 @@ class SwiftMetadataReader {
 			return null;
 		}
 
-		return this.protocolNameAndOwner(protocolOffset)?.fullName ?? null;
+		const parsed = this.protocolNameAndOwner(protocolOffset);
+		if (!parsed) return null;
+		return { name: parsed.fullName, descriptorOffset: protocolOffset };
 	}
 
 	private resolveConformanceType(descriptorOffset: number): string | null {
@@ -827,21 +1733,54 @@ class SwiftMetadataReader {
 					continue;
 				}
 
-				const protocolName = this.resolveConformanceProtocol(descriptorOffset);
+				const protocolInfo = this.resolveConformanceProtocol(descriptorOffset);
 				const typeName = this.resolveConformanceType(descriptorOffset);
-				if (!protocolName || !typeName) {
+				if (!protocolInfo || !typeName) {
 					unresolved++;
 					continue;
 				}
 
-				const key = `${typeName}\u0000${protocolName}`;
+				const key = `${typeName}\u0000${protocolInfo.name}`;
 				if (seen.has(key)) continue;
 				seen.add(key);
-				conformances.push({ typeName, protocolName });
+
+				const flags = this.u32(descriptorOffset + 12);
+				const conformance: SwiftConformance = {
+					typeName,
+					protocolName: protocolInfo.name
+				};
+				const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
+				if (descriptorAddress) conformance.descriptorAddress = descriptorAddress;
+				if ((flags & CONFORMANCE_FLAG_RETROACTIVE) !== 0) conformance.retroactive = true;
+				if ((flags & CONFORMANCE_FLAG_SYNTHESIZED) !== 0) conformance.synthesized = true;
+				const conditionalRequirements = (flags >>> 8) & 0xff;
+				if (conditionalRequirements > 0) {
+					conformance.conditionalRequirements = conditionalRequirements;
+				}
+				if ((flags & CONFORMANCE_FLAG_RESILIENT_WITNESSES) !== 0) {
+					conformance.resilientWitnesses = true;
+				}
+				if ((flags & CONFORMANCE_FLAG_GENERIC_WITNESS_TABLE) !== 0) {
+					conformance.genericWitnessTable = true;
+				}
+				const typeReferenceKind = this.typeReferenceKindFromFlags(flags);
+				if (typeReferenceKind !== "direct") {
+					conformance.typeReferenceKind = typeReferenceKind;
+				}
+
+				const witnessTable = this.readWitnessTable(
+					descriptorOffset,
+					typeName,
+					protocolInfo.name,
+					protocolInfo.descriptorOffset,
+					flags
+				);
+				if (witnessTable) conformance.witnessTable = witnessTable;
+				conformances.push(conformance);
 
 				const type = this.typeByFullName.get(typeName);
-				if (type) type.protocols.push(protocolName);
-				const protocol = this.protocolByFullName.get(protocolName);
+				if (type) type.protocols.push(protocolInfo.name);
+				const protocol = this.protocolByFullName.get(protocolInfo.name);
 				if (protocol) protocol.conformingTypes.push(typeName);
 			}
 		}
@@ -860,6 +1799,8 @@ class SwiftMetadataReader {
  * @param bindMap      Chained-fixup bind map, used to name external protocols
  * @param rebaseMap    Chained-fixup rebase map, used to resolve indirect
  *                     context/type pointers in `__DATA_CONST`
+ * @param symbols      Symbol table entries, used to name vtable/witness entries
+ *                     and to recover methods for structs and enums
  */
 export function extractSwiftMetadata(
 	buffer: ArrayBuffer,
@@ -867,7 +1808,8 @@ export function extractSwiftMetadata(
 	littleEndian: boolean,
 	is64Bit: boolean = true,
 	bindMap: BindMap = new Map(),
-	rebaseMap: Map<number, bigint> = new Map()
+	rebaseMap: Map<number, bigint> = new Map(),
+	symbols: readonly SwiftSymbol[] = []
 ): SwiftMetadata {
 	return new SwiftMetadataReader(
 		buffer,
@@ -875,6 +1817,7 @@ export function extractSwiftMetadata(
 		littleEndian,
 		is64Bit,
 		bindMap,
-		rebaseMap
+		rebaseMap,
+		symbols
 	).extract();
 }

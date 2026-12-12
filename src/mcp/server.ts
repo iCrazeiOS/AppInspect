@@ -212,7 +212,8 @@ server.registerTool(
 			"frameworks), symbols (exported/imported/local), objc (ObjC classes " +
 			"with superclasses, methods, instance variables, and properties, plus " +
 			"categories and protocols), swift (Swift nominal types with stored " +
-			"properties, superclasses, protocols, and protocol conformances), " +
+			"properties, superclasses, protocols, method implementations with " +
+			"addresses, protocol requirements, and protocol witness tables), " +
 			"entitlements (parsed code-signing entitlements as entries, plus the " +
 			"raw XML plist in raw when embedded), infoPlist " +
 			"(Info.plist), electron (Electron version, fuses, ASAR header integrity " +
@@ -230,7 +231,7 @@ server.registerTool(
 				.describe(
 					"Case-insensitive substring filter on primary field: " +
 						"value (strings), name (symbols/objc/libraries), " +
-						"fullName (swift types)"
+						"fullName or method name (swift types)"
 				),
 			offset: z
 				.number()

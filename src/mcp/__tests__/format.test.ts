@@ -167,3 +167,50 @@ describe("buildLibraryGraphResult", () => {
 		expect(buildLibraryGraphResult({ nodes: [], edges: [] }, "system").nodes).toEqual([]);
 	});
 });
+
+describe("buildPaginatedResult swift filtering", () => {
+	it("matches a type by one of its method names", () => {
+		const swift = {
+			types: [
+				{
+					name: "Person",
+					fullName: "M.Person",
+					module: "M",
+					kind: "class",
+					protocols: [],
+					fields: [],
+					generic: false,
+					fieldCount: 0,
+					methods: [
+						{
+							name: "M.Person.greet() -> Swift.String",
+							address: "0x1000",
+							source: "symbol"
+						}
+					]
+				},
+				{
+					name: "Counter",
+					fullName: "M.Counter",
+					module: "M",
+					kind: "struct",
+					protocols: [],
+					fields: [],
+					generic: false,
+					fieldCount: 0
+				}
+			],
+			protocols: [],
+			conformances: [],
+			present: true,
+			unresolvedConformances: 0
+		};
+
+		const result = buildPaginatedResult(swift, "swift", "greet") as {
+			total: number;
+			types: { fullName: string }[];
+		};
+		expect(result.total).toBe(1);
+		expect(result.types[0]?.fullName).toBe("M.Person");
+	});
+});
