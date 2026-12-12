@@ -312,7 +312,7 @@ function updateEncryptionBanner(): void {
 			banner.className = "encryption-banner";
 			banner.innerHTML =
 				'<span class="encryption-banner-icon">\u26A0</span>' +
-				'<span class="encryption-banner-text">This binary is FairPlay encrypted. Strings, classes, and symbols data may be incomplete. Use a decrypted IPA for full analysis.</span>' +
+				'<span class="encryption-banner-text">This binary is FairPlay encrypted. Strings, Objective-C classes and Swift metadata are unavailable because their data lives in the encrypted __TEXT region. Use a decrypted IPA for full analysis.</span>' +
 				'<button class="encryption-banner-close">\u00D7</button>';
 			const mainContent = document.getElementById("main-content");
 			if (mainContent && tabContent) {

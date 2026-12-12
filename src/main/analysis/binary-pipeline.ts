@@ -391,9 +391,16 @@ export async function analyseBinaryFile(
 		};
 	}
 
+	// FairPlay encrypts the __TEXT payload, which holds every string, class name,
+	// selector, type encoding and Swift type descriptor. Parsing it yields
+	// ciphertext, so leave those sections empty instead of presenting gibberish.
+	// The symbol table lives in __LINKEDIT and stays readable.
+	const isEncrypted = encryptionInfo !== null && encryptionInfo.cryptid !== 0;
+
 	// Strings (CFString resolution), ObjC and Swift need the fixup maps.
 	// Header/symbol/size-only scans can skip them.
-	const needsFixups = !options.skipStrings || !options.skipObjC || !options.skipSwift;
+	const needsFixups =
+		!isEncrypted && (!options.skipStrings || !options.skipObjC || !options.skipSwift);
 	const needsObjectImage = header.filetype === MH_OBJECT && (needsFixups || !options.skipSize);
 
 	// Step 7: Build chained fixup map
@@ -453,7 +460,7 @@ export async function analyseBinaryFile(
 	const allSections: Section64[] = segments.flatMap((seg) => seg.sections);
 
 	// Step 8: Extract strings
-	if (!options.skipStrings) {
+	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
@@ -522,7 +529,7 @@ export async function analyseBinaryFile(
 	}
 
 	// Step 10: Extract ObjC metadata
-	if (!options.skipObjC) {
+	if (!options.skipObjC && !isEncrypted) {
 		progressCallback("Extracting ObjC metadata...", basePercent + 40);
 		await yieldToEventLoop();
 		try {
@@ -566,7 +573,7 @@ export async function analyseBinaryFile(
 	}
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)
-	if (!options.skipSwift) {
+	if (!options.skipSwift && !isEncrypted) {
 		progressCallback("Extracting Swift metadata...", basePercent + 45);
 		await yieldToEventLoop();
 		try {
