@@ -238,3 +238,163 @@
 .swift-module-select:disabled {
   opacity: 0.45;
 }
+
+.swift-detail-addresses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 0 6px;
+  color: var(--text-muted);
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+}
+
+.swift-detail-addresses span {
+  cursor: pointer;
+}
+
+.swift-detail-addresses span:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.swift-method-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.swift-method-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.swift-method-row:last-child {
+  border-bottom: none;
+}
+
+.swift-method-row:hover {
+  background: rgba(77, 166, 255, 0.08);
+}
+
+.swift-method-address {
+  flex-shrink: 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.swift-method-address:hover {
+  text-decoration: underline;
+}
+
+.swift-method-name {
+  flex: 1;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.swift-member-badge {
+  align-self: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.swift-field-offset {
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.swift-witness-block {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.swift-witness-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(77, 166, 255, 0.06);
+  cursor: pointer;
+}
+
+.swift-witness-protocol {
+  flex: 1;
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.swift-witness-meta {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+}
+
+.swift-witness-info {
+  padding: 5px 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.swift-witness-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 10px 6px;
+}
+
+.swift-witness-list {
+  border-top: 1px solid var(--border);
+}
+
+.swift-witness-list .swift-empty-line {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.swift-witness-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 10px;
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.swift-witness-row:last-child {
+  border-bottom: none;
+}
+
+.swift-witness-row:hover {
+  background: rgba(77, 166, 255, 0.08);
+}
+
+.swift-witness-index {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.swift-conforming-witness {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}

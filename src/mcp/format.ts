@@ -125,7 +125,16 @@ export function buildPaginatedResult(
 		const swift = data as SwiftMetadata;
 		const lower = filter?.toLowerCase();
 		const types = lower
-			? swift.types.filter((t) => t.fullName.toLowerCase().includes(lower))
+			? swift.types.filter(
+					(t) =>
+						t.fullName.toLowerCase().includes(lower) ||
+						(t.methods?.some(
+							(m) =>
+								m.name.toLowerCase().includes(lower) ||
+								m.symbol?.toLowerCase().includes(lower)
+						) ??
+							false)
+				)
 			: swift.types;
 		const total = types.length;
 		const sliced = sanitize(types.slice(offset, offset + limit));

@@ -522,10 +522,39 @@ export interface SizeTreeNode {
 
 export type SwiftTypeKind = "class" | "struct" | "enum";
 
+export type SwiftMethodKind = "method" | "init" | "getter" | "setter" | "modify" | "read";
+
+export interface SwiftMethod {
+	/** Demangled name, e.g. "Nationwide.Person.greet() -> Swift.String". */
+	name: string;
+	/** Mangled symbol when the implementation is in this image. */
+	symbol?: string;
+	/** Implementation address, e.g. "0x100000BDC". */
+	address: string;
+	/** Zero-based vtable slot for class vtable methods. */
+	slot?: number;
+	/** Decoded ABI kind for vtable entries. */
+	kind?: SwiftMethodKind;
+	/** True for instance members. */
+	instance?: boolean;
+	/** True for dynamically dispatched methods. */
+	dynamic?: boolean;
+	/** True for async implementations. */
+	async?: boolean;
+	/** True for static (type-level) methods. */
+	static?: boolean;
+	/** ODR discriminator from the method descriptor. */
+	discriminator?: number;
+	/** Where the implementation was recovered from. */
+	source: "vtable" | "symbol";
+}
+
 export interface SwiftField {
 	name: string;
 	/** Demangled Swift type (e.g. "Swift.String"), when the mangled name resolves. */
 	type?: string;
+	/** Byte offset in the instance for class stored properties, when metadata is available. */
+	offset?: number;
 	/** True for heap-boxed enum cases. */
 	indirect?: boolean;
 }
@@ -544,6 +573,49 @@ export interface SwiftType {
 	generic: boolean;
 	/** Number of fields declared in the field descriptor (may exceed fields.length if truncated). */
 	fieldCount: number;
+	/** Method implementations recovered from the class vtable and symbol table. */
+	methods?: SwiftMethod[];
+	/** Address of the nominal type descriptor, e.g. "0x1000014A8". */
+	descriptorAddress?: string;
+	/** Address point of the runtime metadata (the class object for classes). */
+	metadataAddress?: string;
+	/** Instance size in bytes for classes, when metadata is available. */
+	instanceSize?: number;
+	/** Total class object size in bytes for classes, when metadata is available. */
+	classSize?: number;
+}
+
+export type SwiftRequirementKind =
+	| "base-protocol"
+	| "method"
+	| "init"
+	| "getter"
+	| "setter"
+	| "read"
+	| "modify"
+	| "associated-type"
+	| "associated-conformance"
+	| "unknown";
+
+export interface SwiftProtocolRequirement {
+	/** Position in the protocol's requirement list; also the witness-table slot. */
+	index: number;
+	/** Decoded requirement kind. */
+	kind: SwiftRequirementKind;
+	/** Raw ProtocolRequirementFlags value. */
+	flags: number;
+	/** True for instance members. */
+	instance?: boolean;
+	/** True for async requirements. */
+	async?: boolean;
+	/** ODR discriminator from the requirement flags. */
+	discriminator?: number;
+	/** Requirement name from the associated-type names list or a witness symbol. */
+	name?: string;
+	/** Default implementation address, when the protocol extension provides one. */
+	defaultImplementation?: string;
+	/** Mangled symbol at the default implementation. */
+	symbol?: string;
 }
 
 export interface SwiftProtocol {
@@ -552,13 +624,72 @@ export interface SwiftProtocol {
 	module: string;
 	/** Number of requirements declared in the protocol descriptor. */
 	requirementCount: number;
+	/** Requirements recovered from the protocol descriptor. */
+	requirements?: SwiftProtocolRequirement[];
+	/** Address of the protocol descriptor, e.g. "0x100001480". */
+	descriptorAddress?: string;
 	/** Full names of in-binary types that conform, resolved from __swift5_proto. */
 	conformingTypes: string[];
+}
+
+export type SwiftTypeReferenceKind = "direct" | "indirect" | "objc-name" | "objc-class";
+
+export interface SwiftWitnessEntry {
+	/** Zero-based witness-table slot (after the conformance-descriptor header). */
+	index: number;
+	/** Implementation or metadata address, e.g. "0x100000CBC". */
+	address?: string;
+	/** Mangled symbol when the slot points into this image. */
+	symbol?: string;
+	/** Demangled symbol, associated type name, or foreign import name. */
+	name?: string;
+	/** Protocol requirement kind at this slot. */
+	kind?: SwiftRequirementKind;
+	/** True when the slot is satisfied by another image. */
+	external?: boolean;
+	/** True when the slot is a mangled type name rather than metadata. */
+	mangledName?: boolean;
+	/** True when the slot is a relative pointer rather than an absolute address. */
+	relative?: boolean;
+}
+
+export interface SwiftWitnessTable {
+	/** Address of a statically materialised witness table. */
+	address?: string;
+	/** Symbol at the witness table, e.g. "_$s…WP". */
+	symbol?: string;
+	/** Demangled witness-table symbol. */
+	name?: string;
+	/** True when only a lazy witness-table accessor exists. */
+	lazy: boolean;
+	/** Symbol of the lazy witness-table accessor. */
+	accessor?: string;
+	/** Address of the lazy witness-table accessor. */
+	accessorAddress?: string;
+	/** Demangled lazy witness-table accessor. */
+	accessorName?: string;
+	entries: SwiftWitnessEntry[];
 }
 
 export interface SwiftConformance {
 	typeName: string;
 	protocolName: string;
+	/** Address of the conformance descriptor. */
+	descriptorAddress?: string;
+	/** Resolved witness table, when one is emitted or an accessor is present. */
+	witnessTable?: SwiftWitnessTable;
+	/** True for retroactive conformances. */
+	retroactive?: boolean;
+	/** True for conformances synthesized non-uniquely for a foreign type. */
+	synthesized?: boolean;
+	/** Number of conditional requirements. */
+	conditionalRequirements?: number;
+	/** True when the conformance carries resilient witnesses. */
+	resilientWitnesses?: boolean;
+	/** True when the conformance uses a generic witness table. */
+	genericWitnessTable?: boolean;
+	/** How the conforming type is referenced by the descriptor. */
+	typeReferenceKind?: SwiftTypeReferenceKind;
 }
 
 export interface SwiftMetadata {
