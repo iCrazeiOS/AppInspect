@@ -123,11 +123,7 @@ describe("buildSizeTree", () => {
 		const main = write(root, "App", 1000);
 		const framework = write(root, "Frameworks/Lib.framework/Lib", 70);
 
-		const tree = buildSizeTree(
-			root,
-			{ path: main, breakdown: BREAKDOWN },
-			new Set([main, framework])
-		);
+		const tree = buildSizeTree(root, { path: main, breakdown: BREAKDOWN }, new Set([main, framework]));
 		const lib = child(child(child(tree, "Frameworks"), "Lib.framework"), "Lib");
 		expect(lib).toEqual({ name: "Lib", size: 70, kind: "binary" });
 	});
@@ -211,11 +207,7 @@ describe("buildSizeTree with an Electron archive", () => {
 		expect(node.kind).toBe("asar");
 		expect(node.size).toBe(1000);
 		// Unpacked entries are already counted under app.asar.unpacked
-		expect(node.children!.map((c) => c.name)).toEqual([
-			"node_modules",
-			"package.json",
-			"Archive header & padding"
-		]);
+		expect(node.children!.map((c) => c.name)).toEqual(["node_modules", "package.json", "Archive header & padding"]);
 		expect(child(node, "node_modules")).toMatchObject({
 			size: 600,
 			kind: "directory"

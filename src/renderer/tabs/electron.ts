@@ -176,26 +176,15 @@ function buildIntegrityIssueCard(issue: ElectronIntegrityIssue): HTMLElement {
 	return card;
 }
 
-function buildDependencyCard(
-	singular: string,
-	pluralForm: string,
-	value: PlistValue | undefined
-): HTMLElement | null {
+function buildDependencyCard(singular: string, pluralForm: string, value: PlistValue | undefined): HTMLElement | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const entries = Object.entries(value);
 	if (entries.length === 0) return null;
 	const rows = entries.map(([name, version]) => buildKV(name, textValue(version) ?? "—", true));
-	return buildCard(
-		`${plural(entries.length, singular, pluralForm)} (${entries.length})`,
-		...rows
-	);
+	return buildCard(`${plural(entries.length, singular, pluralForm)} (${entries.length})`, ...rows);
 }
 
-function buildPathCard(
-	title: string,
-	paths: string[],
-	onOpen: (path: string) => void
-): HTMLElement {
+function buildPathCard(title: string, paths: string[], onOpen: (path: string) => void): HTMLElement {
 	if (paths.length === 0) return buildCard(plural(0, title), el("p", "el-muted", "None."));
 	const rows = paths.map((path) => {
 		const button = el("button", "el-path-btn", path);
@@ -213,8 +202,7 @@ function buildMissingArchive(info: ElectronInfo): HTMLElement {
 		message: info.appPath
 			? "This Electron bundle ships an unpacked app directory instead of app.asar. " +
 				"Security checks ran against the directory, but the archive file browser is unavailable."
-			: "No readable app.asar was found in this Electron bundle. The archive may be missing " +
-				"or malformed."
+			: "No readable app.asar was found in this Electron bundle. The archive may be missing " + "or malformed."
 	});
 	empty.mount(wrap);
 
@@ -224,8 +212,7 @@ function buildMissingArchive(info: ElectronInfo): HTMLElement {
 
 	const fuses = Array.isArray(info.fuses) ? info.fuses : [];
 	if (fuses.length > 0) cards.appendChild(buildFusesCard(fuses));
-	if (info.integrity)
-		cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
+	if (info.integrity) cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
 	if (info.integrityIssue) cards.appendChild(buildIntegrityIssueCard(info.integrityIssue));
 	if (cards.childElementCount > 0) wrap.appendChild(cards);
 
@@ -234,11 +221,7 @@ function buildMissingArchive(info: ElectronInfo): HTMLElement {
 
 // ── Package view ──
 
-function renderPackageView(
-	container: HTMLElement,
-	info: ElectronInfo,
-	onOpenPath: (path: string) => void
-): void {
+function renderPackageView(container: HTMLElement, info: ElectronInfo, onOpenPath: (path: string) => void): void {
 	const cards = el("div", "el-cards");
 	const pkg = info.packageJson;
 	const packageCard = buildPackageCard(info);
@@ -257,11 +240,7 @@ function renderPackageView(
 	if (pkg) {
 		const dependencies = buildDependencyCard("Dependency", "Dependencies", pkg.dependencies);
 		if (dependencies) cards.appendChild(dependencies);
-		const optional = buildDependencyCard(
-			"Optional Dependency",
-			"Optional Dependencies",
-			pkg.optionalDependencies
-		);
+		const optional = buildDependencyCard("Optional Dependency", "Optional Dependencies", pkg.optionalDependencies);
 		if (optional) cards.appendChild(optional);
 		const dev = buildDependencyCard("Dev Dependency", "Dev Dependencies", pkg.devDependencies);
 		if (dev) cards.appendChild(dev);
@@ -270,8 +249,7 @@ function renderPackageView(
 	const fuses = Array.isArray(info.fuses) ? info.fuses : [];
 	cards.appendChild(buildFusesCard(fuses));
 
-	if (info.integrity)
-		cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
+	if (info.integrity) cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
 	if (info.integrityIssue) cards.appendChild(buildIntegrityIssueCard(info.integrityIssue));
 
 	const sourceMaps = Array.isArray(info.sourceMaps) ? info.sourceMaps : [];
@@ -322,16 +300,12 @@ export function renderElectron(
 			info.asarSize != null ? formatSize(info.asarSize) : "Archive size unknown"
 		)
 	);
-	summary.appendChild(
-		stat(String(info.unpackedCount), plural(info.unpackedCount, "Unpacked file"))
-	);
+	summary.appendChild(stat(String(info.unpackedCount), plural(info.unpackedCount, "Unpacked file")));
 	summary.appendChild(stat(String(sourceMaps.length), plural(sourceMaps.length, "Source map")));
 
 	const badges = el("div", "fb-summary-badges");
 	if (info.electronVersion) {
-		badges.appendChild(
-			el("span", "el-badge el-badge--version", `Electron ${info.electronVersion}`)
-		);
+		badges.appendChild(el("span", "el-badge el-badge--version", `Electron ${info.electronVersion}`));
 	}
 	if (info.integrity) {
 		const badge = integrityBadge(info);
@@ -362,9 +336,7 @@ export function renderElectron(
 				const skipped = result.skipped ?? 0;
 				showToast(
 					`Exported ${formatCount(result.files ?? 0, "file")} to ${result.path}` +
-						(skipped > 0
-							? ` (${formatCount(skipped, "entry", "entries")} skipped)`
-							: ""),
+						(skipped > 0 ? ` (${formatCount(skipped, "entry", "entries")} skipped)` : ""),
 					skipped > 0 ? "warning" : "success"
 				);
 			}
@@ -418,8 +390,7 @@ export function renderElectron(
 			stateKey: "electron",
 			widthKey: "electron-tree",
 			preview: {
-				read: (path, maxBytes, includeImage) =>
-					window.api.readAsarFile(sessionId, path, maxBytes, includeImage)
+				read: (path, maxBytes, includeImage) => window.api.readAsarFile(sessionId, path, maxBytes, includeImage)
 			},
 			onOpen: (entry) => window.api.openAsarFile(sessionId, entry.path),
 			badges: (entry) => {
@@ -454,9 +425,7 @@ export function renderElectron(
 	const target = takePendingTarget(sessionId, "electron");
 	if (target?.kind === "electron") {
 		if (target.path) {
-			const expanded = new Set<string>(
-				getTabState<string[]>(sessionId, "electron", "expanded") ?? []
-			);
+			const expanded = new Set<string>(getTabState<string[]>(sessionId, "electron", "expanded") ?? []);
 			for (const ancestor of ancestorPaths(target.path)) expanded.add(ancestor);
 			setTabState(sessionId, "electron", "expanded", [...expanded]);
 			setTabState(sessionId, "electron", "selected", target.path);
@@ -480,24 +449,22 @@ export function renderElectron(
 			};
 
 			if (target.fuse) {
-				const name = Array.from(
-					content.querySelectorAll<HTMLElement>(".el-fuse-name")
-				).find((node) => node.textContent === target.fuse);
+				const name = Array.from(content.querySelectorAll<HTMLElement>(".el-fuse-name")).find(
+					(node) => node.textContent === target.fuse
+				);
 				flash(name?.closest(".el-fuse-row") ?? name ?? null);
 				announce(name ? `Opened fuse ${target.fuse} in Electron` : "Fuse not found");
 			} else if (target.sourceMap) {
-				const button = Array.from(
-					content.querySelectorAll<HTMLElement>(".el-path-btn")
-				).find((node) => node.textContent === target.sourceMap);
+				const button = Array.from(content.querySelectorAll<HTMLElement>(".el-path-btn")).find(
+					(node) => node.textContent === target.sourceMap
+				);
 				flash(button ?? null);
 				announce(button ? "Opened source map in Electron" : "Source map not found");
 			} else if (!target.path) {
 				flash(content.querySelector(".el-card--integrity"));
 				announce("Opened ASAR integrity in Electron");
 			} else {
-				content
-					.querySelector<HTMLElement>(".fb-tree-row--selected")
-					?.scrollIntoView({ block: "center" });
+				content.querySelector<HTMLElement>(".fb-tree-row--selected")?.scrollIntoView({ block: "center" });
 				announce("Opened file in Electron");
 			}
 		});

@@ -78,9 +78,7 @@ describe("collectMatchedPaths", () => {
 
 	it("keeps intermediate directories for deep matches", () => {
 		const matches = collectMatchedPaths(entries, (entry) => entry.path.endsWith("index.js"));
-		expect(matches).toEqual(
-			new Set(["node_modules", "node_modules/pkg", "node_modules/pkg/index.js"])
-		);
+		expect(matches).toEqual(new Set(["node_modules", "node_modules/pkg", "node_modules/pkg/index.js"]));
 	});
 
 	it("matches root-level files without adding ancestors", () => {
@@ -157,12 +155,7 @@ describe("findEntry", () => {
 });
 
 describe("sortTree", () => {
-	const node = (
-		path: string,
-		size: number,
-		mtimeMs: number,
-		children?: BrowserTreeNode[]
-	): BrowserTreeNode => ({
+	const node = (path: string, size: number, mtimeMs: number, children?: BrowserTreeNode[]): BrowserTreeNode => ({
 		name: path.split("/").pop() ?? path,
 		path,
 		size,
@@ -236,11 +229,7 @@ describe("sortTree", () => {
 
 	it("keeps directories first when values tie", () => {
 		const entries = [node("b.txt", 5, 1), node("a.txt", 5, 1), node("Dir", 5, 1, [])];
-		expect(sortTree(entries, "size", "asc").map((entry) => entry.name)).toEqual([
-			"Dir",
-			"a.txt",
-			"b.txt"
-		]);
+		expect(sortTree(entries, "size", "asc").map((entry) => entry.name)).toEqual(["Dir", "a.txt", "b.txt"]);
 	});
 });
 

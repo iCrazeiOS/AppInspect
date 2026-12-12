@@ -62,10 +62,7 @@ function packAsar(json: string, data: Buffer): Buffer {
 	return buffer;
 }
 
-function buildJson(
-	tree: FixtureTree,
-	state: { offset: number; chunks: Buffer[] }
-): Record<string, unknown> {
+function buildJson(tree: FixtureTree, state: { offset: number; chunks: Buffer[] }): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
 	for (const [name, item] of Object.entries(tree)) {
 		if ("files" in item) {
@@ -140,11 +137,7 @@ describe("readAsarHeader", () => {
 
 		expect(archive.fileCount).toBe(3);
 		expect(archive.unpackedCount).toBe(0);
-		expect(archive.entries.map((entry) => entry.name)).toEqual([
-			"assets",
-			"index.js",
-			"package.json"
-		]);
+		expect(archive.entries.map((entry) => entry.name)).toEqual(["assets", "index.js", "package.json"]);
 
 		const assets = archive.entries[0];
 		expect(assets?.isDirectory).toBe(true);
@@ -244,9 +237,7 @@ describe("readAsarFile", () => {
 
 		expect(read(archive, "a/alias.txt").toString()).toBe("target");
 		expect(read(archive, "root-alias.txt").toString()).toBe("target");
-		expect(archive.entries.find((entry) => entry.name === "root-alias.txt")?.link).toBe(
-			"a/target.txt"
-		);
+		expect(archive.entries.find((entry) => entry.name === "root-alias.txt")?.link).toBe("a/target.txt");
 	});
 
 	it("rejects link cycles", () => {
@@ -306,9 +297,7 @@ describe("readAsarFile", () => {
 	});
 
 	it("returns an error when the unpacked directory is missing", () => {
-		const archive = parse(
-			writeFixture("missing-unpacked.asar", { "native.node": { unpacked: true, data: "" } })
-		);
+		const archive = parse(writeFixture("missing-unpacked.asar", { "native.node": { unpacked: true, data: "" } }));
 		expect(readAsarFile(archive, "native.node", 1024).ok).toBe(false);
 	});
 
@@ -466,16 +455,9 @@ describe("readAsarHeader validation", () => {
 	});
 
 	it("rejects invalid JSON and non-object roots", () => {
-		expect(
-			readAsarHeader(writeRaw("bad-json.asar", packAsar("{not json", Buffer.alloc(0)))).ok
-		).toBe(false);
-		expect(
-			readAsarHeader(writeRaw("array-root.asar", packAsar("[]", Buffer.alloc(0)))).ok
-		).toBe(false);
-		expect(
-			readAsarHeader(writeRaw("array-files.asar", packAsar('{"files":[]}', Buffer.alloc(0))))
-				.ok
-		).toBe(false);
+		expect(readAsarHeader(writeRaw("bad-json.asar", packAsar("{not json", Buffer.alloc(0)))).ok).toBe(false);
+		expect(readAsarHeader(writeRaw("array-root.asar", packAsar("[]", Buffer.alloc(0)))).ok).toBe(false);
+		expect(readAsarHeader(writeRaw("array-files.asar", packAsar('{"files":[]}', Buffer.alloc(0)))).ok).toBe(false);
 	});
 
 	it("rejects packed entries beyond the data region", () => {
@@ -508,9 +490,7 @@ describe("readAsarHeader validation", () => {
 	it("rejects over-long entry names", () => {
 		const name = "a".repeat(4097);
 		const json = JSON.stringify({ files: { [name]: { size: 0, offset: 0 } } });
-		expect(readAsarHeader(writeRaw("long-name.asar", packAsar(json, Buffer.alloc(0)))).ok).toBe(
-			false
-		);
+		expect(readAsarHeader(writeRaw("long-name.asar", packAsar(json, Buffer.alloc(0)))).ok).toBe(false);
 	});
 
 	it("rejects directory nesting beyond 64 levels", () => {

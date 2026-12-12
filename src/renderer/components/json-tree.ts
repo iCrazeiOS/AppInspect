@@ -56,11 +56,8 @@ export class JsonTree {
 	private render(): void {
 		if (!this.root) return;
 		this.overrides = this.state
-			? (getTabState<Record<string, boolean>>(
-					this.state.sessionId,
-					this.state.tabId,
-					this.overridesField()
-				) ?? {})
+			? (getTabState<Record<string, boolean>>(this.state.sessionId, this.state.tabId, this.overridesField()) ??
+				{})
 			: {};
 		this.root.innerHTML = "";
 		if (this.data === undefined) return;
@@ -68,12 +65,7 @@ export class JsonTree {
 		if (tree) this.root.appendChild(tree);
 	}
 
-	private buildNode(
-		key: string,
-		value: unknown,
-		depth: number,
-		path: string
-	): HTMLElement | null {
+	private buildNode(key: string, value: unknown, depth: number, path: string): HTMLElement | null {
 		const isExpandable = value !== null && typeof value === "object";
 
 		const wrapper = document.createElement("div");
@@ -154,12 +146,7 @@ export class JsonTree {
 
 			if (Array.isArray(value)) {
 				for (let i = 0; i < value.length; i++) {
-					const child = this.buildNode(
-						String(i),
-						value[i],
-						depth + 1,
-						`${path}\u0000${i}`
-					);
+					const child = this.buildNode(String(i), value[i], depth + 1, `${path}\u0000${i}`);
 					if (child) children.appendChild(child);
 				}
 			} else {

@@ -233,10 +233,7 @@ server.registerTool(
 						"value (strings), name (symbols/objc/libraries), " +
 						"fullName or method name (swift types)"
 				),
-			offset: z
-				.number()
-				.optional()
-				.describe("Items to skip (default: 0). Array sections only."),
+			offset: z.number().optional().describe("Items to skip (default: 0). Array sections only."),
 			limit: z
 				.number()
 				.optional()
@@ -300,10 +297,7 @@ server.registerTool(
 			"(.mlmodelc/.mlpackage/.mlmodel) are single 'mlmodel' leaves. Children are " +
 			"sorted by size, descending.",
 		inputSchema: {
-			maxDepth: z
-				.number()
-				.optional()
-				.describe("Levels of children to include below the root (default: 3)"),
+			maxDepth: z.number().optional().describe("Levels of children to include below the root (default: 3)"),
 			path: pathParam
 		}
 	},
@@ -329,15 +323,9 @@ server.registerTool(
 			"files sorted by archive path, with optional path filtering and pagination. " +
 			"Empty when the analysed input is not an Electron bundle with a readable archive.",
 		inputSchema: {
-			filter: z
-				.string()
-				.optional()
-				.describe("Case-insensitive substring filter on the archive path"),
+			filter: z.string().optional().describe("Case-insensitive substring filter on the archive path"),
 			offset: z.number().optional().describe("Files to skip (default: 0)"),
-			limit: z
-				.number()
-				.optional()
-				.describe(`Max files to return (default: ${DEFAULT_LIMIT})`),
+			limit: z.number().optional().describe(`Max files to return (default: ${DEFAULT_LIMIT})`),
 			path: pathParam
 		}
 	},
@@ -348,9 +336,7 @@ server.registerTool(
 			unpacked: entry.unpacked === true
 		}));
 		const lower = filter?.toLowerCase();
-		const filtered = lower
-			? all.filter((file) => file.path.toLowerCase().includes(lower))
-			: all;
+		const filtered = lower ? all.filter((file) => file.path.toLowerCase().includes(lower)) : all;
 		const start = Math.max(0, Math.floor(offset));
 		const count = Math.min(1000, Math.max(0, Math.floor(limit)));
 		return ok({
@@ -452,19 +438,12 @@ server.registerTool(
 			"raw binary content at specific offsets (e.g. segment/section data). " +
 			"Max 65536 bytes per request.",
 		inputSchema: {
-			offset: z
-				.number()
-				.describe("Byte offset within the binary (e.g. segment fileoff or section offset)"),
-			length: z
-				.number()
-				.optional()
-				.describe("Number of bytes to read (max 65536, default 256)"),
+			offset: z.number().describe("Byte offset within the binary (e.g. segment fileoff or section offset)"),
+			length: z.number().optional().describe("Number of bytes to read (max 65536, default 256)"),
 			format: z
 				.enum(["raw", "hexdump"])
 				.optional()
-				.describe(
-					"Output format: 'hexdump' returns formatted text (default), 'raw' returns byte array"
-				),
+				.describe("Output format: 'hexdump' returns formatted text (default), 'raw' returns byte array"),
 			binary: binaryParam,
 			path: pathParam
 		}
@@ -473,9 +452,7 @@ server.registerTool(
 		const session = getSession(path);
 		const len = length ?? 256;
 		const result =
-			binary !== undefined
-				? await session.readHexForBinary(binary, offset, len)
-				: session.readHex(offset, len);
+			binary !== undefined ? await session.readHexForBinary(binary, offset, len) : session.readHex(offset, len);
 		if (!result) throw new Error("No binary loaded or offset out of range.");
 
 		if ((format ?? "hexdump") === "hexdump") {
@@ -530,14 +507,8 @@ server.registerTool(
 						'bytes. Use "text:" prefix for an ASCII/UTF-8 string, e.g. "text:Bearer ".'
 				),
 			regionOffset: z.number().optional().describe("Start offset of the region (default 0)"),
-			regionSize: z
-				.number()
-				.optional()
-				.describe("Region size in bytes (default: whole file)"),
-			caseInsensitive: z
-				.boolean()
-				.optional()
-				.describe("Match ASCII letters case-insensitively (default false)"),
+			regionSize: z.number().optional().describe("Region size in bytes (default: whole file)"),
+			caseInsensitive: z.boolean().optional().describe("Match ASCII letters case-insensitively (default false)"),
 			binary: binaryParam,
 			path: pathParam
 		}

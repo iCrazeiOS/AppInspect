@@ -51,13 +51,7 @@ function makeSegment(
 }
 
 /** Create a minimal Section64. */
-function makeSection(
-	segname: string,
-	sectname: string,
-	addr: bigint,
-	size: bigint,
-	offset: number
-): Section64 {
+function makeSection(segname: string, sectname: string, addr: bigint, size: bigint, offset: number): Section64 {
 	return {
 		sectname,
 		segname,
@@ -315,23 +309,11 @@ describe("objc", () => {
 
 				writeCString(view, 0x3000, "SegClass");
 
-				const classlistSection = makeSection(
-					segname,
-					"__objc_classlist",
-					baseVmaddr,
-					8n,
-					0
-				);
+				const classlistSection = makeSection(segname, "__objc_classlist", baseVmaddr, 8n, 0);
 				const segments = [makeSegment(segname, baseVmaddr, 0x5000n, 0n, 0x5000n)];
 
 				const rebaseMap = new Map<number, bigint>();
-				const result = extractObjCMetadata(
-					buf,
-					[classlistSection],
-					segments,
-					rebaseMap,
-					le
-				);
+				const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
 
 				expect(result.classes.length).toBe(1);
 				expect(result.classes[0]!.name).toBe("SegClass");
@@ -528,10 +510,7 @@ describe("objc", () => {
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("MyViewController");
-			expect(result.classes[0]!.protocols).toEqual([
-				"UITableViewDelegate",
-				"UITableViewDataSource"
-			]);
+			expect(result.classes[0]!.protocols).toEqual(["UITableViewDelegate", "UITableViewDataSource"]);
 		});
 
 		it("extracts protocol details with instance and class methods", () => {
@@ -731,15 +710,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
 			const bindMap = new Map([[0x1000 + 8, { symbolName: "_OBJC_CLASS_$_UIView" }]]);
 
-			const result = extractObjCMetadata(
-				buf,
-				[classlistSection],
-				segments,
-				new Map(),
-				le,
-				true,
-				bindMap
-			);
+			const result = extractObjCMetadata(buf, [classlistSection], segments, new Map(), le, true, bindMap);
 
 			expect(result.classes[0]!.name).toBe("MyView");
 			expect(result.classes[0]!.superclass).toBe("UIView");
@@ -799,15 +770,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
 			const bindMap = new Map([[0x2000 + 8, { symbolName: "_OBJC_CLASS_$_NSString" }]]);
 
-			const result = extractObjCMetadata(
-				buf,
-				[catlistSection],
-				segments,
-				new Map(),
-				le,
-				true,
-				bindMap
-			);
+			const result = extractObjCMetadata(buf, [catlistSection], segments, new Map(), le, true, bindMap);
 
 			expect(result.categories[0]!.name).toBe("MD5");
 			expect(result.categories[0]!.className).toBe("NSString");
@@ -890,9 +853,7 @@ describe("objc", () => {
 				{
 					name: "Pasteboard",
 					className: "?",
-					methods: [
-						{ selector: "", signature: "B16@0:8", _imp: 0x7000n, _nameOffset: 700 }
-					],
+					methods: [{ selector: "", signature: "B16@0:8", _imp: 0x7000n, _nameOffset: 700 }],
 					properties: [],
 					protocols: []
 				}
@@ -940,12 +901,7 @@ describe("objc", () => {
 					optionalClassMethods: []
 				}
 			];
-			enrichMethodsFromSymbols(
-				classes,
-				[{ name: "-[A one:]" }, { name: "-[B two:]" }],
-				[],
-				protocols
-			);
+			enrichMethodsFromSymbols(classes, [{ name: "-[A one:]" }, { name: "-[B two:]" }], [], protocols);
 
 			// Offset 100 maps to two different selectors, so it is untrusted: the protocol
 			// method stays unnamed rather than guessing.
@@ -956,9 +912,7 @@ describe("objc", () => {
 			const classes: ObjCClass[] = [
 				{
 					name: "Foo",
-					methods: [
-						{ selector: "", signature: "v24@0:8@16", _imp: 0x1000n, _nameOffset: 100 }
-					]
+					methods: [{ selector: "", signature: "v24@0:8@16", _imp: 0x1000n, _nameOffset: 100 }]
 				}
 			];
 			const protocols: ObjCProtocol[] = [
@@ -976,13 +930,7 @@ describe("objc", () => {
 				[10500n, "foo:"],
 				[12900n, "bar:"]
 			]);
-			enrichMethodsFromSymbols(
-				classes,
-				[{ name: "-[Foo foo:]", address: 0x1000n }],
-				[],
-				protocols,
-				pool
-			);
+			enrichMethodsFromSymbols(classes, [{ name: "-[Foo foo:]", address: 0x1000n }], [], protocols, pool);
 
 			expect(classes[0]!.methods[0]!.selector).toBe("foo:");
 			expect(protocols[0]!.instanceMethods[0]!.selector).toBe("bar:");

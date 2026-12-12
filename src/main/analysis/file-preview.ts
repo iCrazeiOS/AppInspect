@@ -98,13 +98,7 @@ export function readFilePreview(
 			const fd = fs.openSync(target, "r");
 			try {
 				const read = fs.readSync(fd, data, 0, data.length, 0);
-				return buildFilePreview(
-					filePath,
-					data.subarray(0, read),
-					stat.size,
-					truncated,
-					includeImage
-				);
+				return buildFilePreview(filePath, data.subarray(0, read), stat.size, truncated, includeImage);
 			} finally {
 				fs.closeSync(fd);
 			}

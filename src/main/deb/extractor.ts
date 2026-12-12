@@ -147,9 +147,7 @@ function findBinariesRecursive(
 
 		// Classify by location
 		if (entry.name.endsWith(".dylib")) {
-			const isTweak =
-				relPath.includes("MobileSubstrate/DynamicLibraries") ||
-				relPath.includes("TweakInject");
+			const isTweak = relPath.includes("MobileSubstrate/DynamicLibraries") || relPath.includes("TweakInject");
 			results.push({
 				name: entry.name,
 				path: fullPath,
@@ -208,16 +206,12 @@ function discoverDEBBinaries(dataDir: string): DEBBinaryInfo[] {
 
 // ── Main extraction ────────────────────────────────────────────────
 
-export async function extractDEB(
-	debPath: string,
-	destDir?: string
-): Promise<DEBExtractionResult | DEBExtractionError> {
+export async function extractDEB(debPath: string, destDir?: string): Promise<DEBExtractionResult | DEBExtractionError> {
 	try {
 		const buf = fs.readFileSync(debPath);
 		const members = parseARMembers(buf);
 
-		const tempDir =
-			destDir ?? path.join(os.tmpdir(), `appinspect-deb-${process.pid}-${Date.now()}`);
+		const tempDir = destDir ?? path.join(os.tmpdir(), `appinspect-deb-${process.pid}-${Date.now()}`);
 		fs.mkdirSync(tempDir, { recursive: true });
 
 		// Check if a previous extraction already populated this directory

@@ -255,9 +255,7 @@ function formatUUID(dataView: DataView, offset: number): string {
 		);
 	}
 	const h = hex.join("");
-	return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)]
-		.join("-")
-		.toUpperCase();
+	return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join("-").toUpperCase();
 }
 
 // ── Section Parser ────────────────────────────────────────────────────
@@ -519,11 +517,7 @@ export function parseLoadCommands(
 						size: dyldInfo.exportSize
 					};
 				}
-				if (
-					dyldInfo.bindSize > 0 ||
-					dyldInfo.weakBindSize > 0 ||
-					dyldInfo.lazyBindSize > 0
-				) {
+				if (dyldInfo.bindSize > 0 || dyldInfo.weakBindSize > 0 || dyldInfo.lazyBindSize > 0) {
 					result.bindInfo = {
 						bindOff: dyldInfo.bindOff,
 						bindSize: dyldInfo.bindSize,

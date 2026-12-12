@@ -32,7 +32,7 @@ We use [Biome](https://biomejs.dev) for linting and formatting. The configuratio
 | Setting | Value |
 |---------|-------|
 | Indentation | Tabs |
-| Line width | 100 characters |
+| Line width | 120 characters |
 | Semicolons | Always |
 | Quotes | Double quotes |
 | Trailing commas | None |

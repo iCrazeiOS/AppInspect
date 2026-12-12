@@ -19,12 +19,7 @@ function key(sessionId: string, tabId: string): string {
 }
 
 /** Save search state for a tab. Called by tab renderers on input change. */
-export function saveSearchState(
-	sessionId: string,
-	tabId: string,
-	term: string,
-	isRegex: boolean
-): void {
+export function saveSearchState(sessionId: string, tabId: string, term: string, isRegex: boolean): void {
 	tabSearchStates.set(key(sessionId, tabId), { term, isRegex });
 }
 
@@ -54,11 +49,7 @@ export function clearSearchStates(): void {
 const activeSearchBars = new Map<string, { focus: () => void }>();
 
 /** Register a tab's SearchBar instance so Ctrl/Cmd+F can focus it. */
-export function registerSearchBar(
-	sessionId: string,
-	tabId: string,
-	bar: { focus: () => void }
-): void {
+export function registerSearchBar(sessionId: string, tabId: string, bar: { focus: () => void }): void {
 	activeSearchBars.set(key(sessionId, tabId), bar);
 }
 

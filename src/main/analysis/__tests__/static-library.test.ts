@@ -85,10 +85,7 @@ function writeXCFramework(): string {
 			"</array></dict></plist>"
 	);
 	const device = path.join(xcf, "ios-arm64", "libDemo.a");
-	fs.writeFileSync(
-		device,
-		arArchive([{ name: "Device.o", data: object(CPU_TYPE_ARM64, "device arm64") }])
-	);
+	fs.writeFileSync(device, arArchive([{ name: "Device.o", data: object(CPU_TYPE_ARM64, "device arm64") }]));
 	const simulator = path.join(xcf, "ios-arm64_x86_64-simulator", "libDemo.a");
 	fs.writeFileSync(simulator, universalLibrary());
 	cacheDirs.push(getCacheDir(device), getCacheDir(simulator));
@@ -145,9 +142,7 @@ describe("AnalysisSession XCFramework static slices", () => {
 			["Beta.o (ios-arm64_x86_64-simulator)", "object"]
 		]);
 		expect(result.strings.map((s) => s.value)).toEqual(["device arm64"]);
-		expect(
-			result.overview.xcframeworkLibraries?.map((l) => [l.analysable, l.isStatic])
-		).toEqual([
+		expect(result.overview.xcframeworkLibraries?.map((l) => [l.analysable, l.isStatic])).toEqual([
 			[true, true],
 			[true, true]
 		]);

@@ -36,13 +36,7 @@ describe("parseArgs", () => {
 	});
 
 	it("collects repeated --section values in order", () => {
-		const options = parseArgs([
-			"--section",
-			"security",
-			"--section",
-			"strings",
-			"/tmp/App.ipa"
-		]);
+		const options = parseArgs(["--section", "security", "--section", "strings", "/tmp/App.ipa"]);
 		expect(options.sections).toEqual(["security", "strings"]);
 	});
 

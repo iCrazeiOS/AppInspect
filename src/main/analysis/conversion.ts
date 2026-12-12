@@ -144,13 +144,7 @@ export function convertLoadCommands(lcResult: LoadCommandsResult): SharedLoadCom
 	for (const lc of lcResult.loadCommands) {
 		const cmd = lc.cmd;
 		// Skip commands we already converted above
-		if (
-			"segname" in lc ||
-			"name" in lc ||
-			"symoff" in lc ||
-			"cryptoff" in lc ||
-			"platform" in lc
-		) {
+		if ("segname" in lc || "name" in lc || "symoff" in lc || "cryptoff" in lc || "platform" in lc) {
 			continue;
 		}
 

@@ -3,12 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type {
-	AnalysisResult,
-	BinaryHardening,
-	MachOHeader,
-	PlistValue
-} from "../../../shared/types";
+import type { AnalysisResult, BinaryHardening, MachOHeader, PlistValue } from "../../../shared/types";
 import { EMPTY_SIZE_BREAKDOWN } from "../../analysis/size-breakdown";
 import { exportAnalysis } from "../json";
 
@@ -31,10 +26,7 @@ const HARDENING: BinaryHardening = {
 	stripped: true
 };
 
-function makeResult(
-	infoPlist: { [key: string]: PlistValue } = {},
-	debVersion?: string
-): AnalysisResult {
+function makeResult(infoPlist: { [key: string]: PlistValue } = {}, debVersion?: string): AnalysisResult {
 	return {
 		overview: {
 			sourceType: "ipa",
@@ -42,9 +34,7 @@ function makeResult(
 			ipa: {
 				bundlePath: "/tmp/Example.app",
 				appName: "Example",
-				binaries: [
-					{ name: "Example", path: "/tmp/Example.app/Example", type: "main", size: 0 }
-				]
+				binaries: [{ name: "Example", path: "/tmp/Example.app/Example", type: "main", size: 0 }]
 			},
 			header: HEADER,
 			fatArchs: [],
@@ -109,9 +99,7 @@ describe("json export", () => {
 
 	it("falls back to the build number when the short version is missing or empty", () => {
 		expect(wrapper(makeResult({ CFBundleVersion: "42" })).version).toBe("42");
-		expect(
-			wrapper(makeResult({ CFBundleShortVersionString: "  ", CFBundleVersion: "42" })).version
-		).toBe("42");
+		expect(wrapper(makeResult({ CFBundleShortVersionString: "  ", CFBundleVersion: "42" })).version).toBe("42");
 	});
 
 	it("falls back to the DEB package version", () => {

@@ -55,9 +55,7 @@ describe("matchBinaryName", () => {
 
 describe("matchTreePath", () => {
 	it("resolves relative paths against absolute tree paths", () => {
-		expect(matchTreePath(["/tmp/x/App.app/www/js/app.js"], "www/js/app.js")).toBe(
-			"/tmp/x/App.app/www/js/app.js"
-		);
+		expect(matchTreePath(["/tmp/x/App.app/www/js/app.js"], "www/js/app.js")).toBe("/tmp/x/App.app/www/js/app.js");
 	});
 
 	it("prefers exact matches and rejects ambiguous base names", () => {
@@ -119,25 +117,15 @@ describe("resolveReference", () => {
 			...emptyContext,
 			binaries: [{ name: "Frameworks/Bar.framework/Bar", type: "framework" }]
 		};
-		expect(
-			resolveReference(finding({ source: "Frameworks/Bar.framework/Bar" }), "source", ctx)
-		).toBeNull();
+		expect(resolveReference(finding({ source: "Frameworks/Bar.framework/Bar" }), "source", ctx)).toBeNull();
 	});
 
 	it("routes unsafe API evidence to Symbols", () => {
 		expect(
-			resolveReference(
-				finding({ category: "unsafe-api", evidence: "_CC_MD5" }),
-				"evidence",
-				emptyContext
-			)
+			resolveReference(finding({ category: "unsafe-api", evidence: "_CC_MD5" }), "evidence", emptyContext)
 		).toEqual({ sectionTab: "symbols", kind: "symbol", name: "_CC_MD5" });
 		expect(
-			resolveReference(
-				finding({ category: "weak-crypto", evidence: "_MD5_Init" }),
-				"evidence",
-				emptyContext
-			)
+			resolveReference(finding({ category: "weak-crypto", evidence: "_MD5_Init" }), "evidence", emptyContext)
 		).toEqual({ sectionTab: "symbols", kind: "symbol", name: "_MD5_Init" });
 	});
 
@@ -182,11 +170,7 @@ describe("resolveReference", () => {
 
 		it("leaves unknown fuses non-navigable", () => {
 			expect(
-				resolveReference(
-					finding({ category: "electron-fuses", evidence: "FuseNope=enabled" }),
-					"evidence",
-					ctx
-				)
+				resolveReference(finding({ category: "electron-fuses", evidence: "FuseNope=enabled" }), "evidence", ctx)
 			).toBeNull();
 		});
 
@@ -271,11 +255,7 @@ describe("resolveReference", () => {
 	it("routes debug artifacts and source maps to Files", () => {
 		for (const category of ["debug-artifacts", "source-map"]) {
 			expect(
-				resolveReference(
-					finding({ category, source: "assets/main.js.map" }),
-					"source",
-					emptyContext
-				)
+				resolveReference(finding({ category, source: "assets/main.js.map" }), "source", emptyContext)
 			).toEqual({ sectionTab: "files", kind: "file", path: "assets/main.js.map" });
 		}
 	});
@@ -292,9 +272,7 @@ describe("resolveHardeningTarget", () => {
 			)
 		).toEqual({ sectionTab: "overview", kind: "hardening", key: "pie" });
 		expect(
-			resolveHardeningTarget(
-				finding({ category: "binary-hardening", message: "Stack canaries not detected" })
-			)
+			resolveHardeningTarget(finding({ category: "binary-hardening", message: "Stack canaries not detected" }))
 		).toEqual({ sectionTab: "overview", kind: "hardening", key: "stackCanaries" });
 		expect(
 			resolveHardeningTarget(

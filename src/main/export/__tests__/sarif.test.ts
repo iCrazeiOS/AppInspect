@@ -3,12 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type {
-	AnalysisResult,
-	BinaryHardening,
-	MachOHeader,
-	SecurityFinding
-} from "../../../shared/types";
+import type { AnalysisResult, BinaryHardening, MachOHeader, SecurityFinding } from "../../../shared/types";
 import { EMPTY_SIZE_BREAKDOWN } from "../../analysis/size-breakdown";
 import { exportSarif, findingsAtOrAbove } from "../sarif";
 
@@ -39,9 +34,7 @@ function makeResult(findings: SecurityFinding[]): AnalysisResult {
 			ipa: {
 				bundlePath: "/tmp/Example.app",
 				appName: "Example",
-				binaries: [
-					{ name: "Example", path: "/tmp/Example.app/Example", type: "main", size: 0 }
-				]
+				binaries: [{ name: "Example", path: "/tmp/Example.app/Example", type: "main", size: 0 }]
 			},
 			header: HEADER,
 			fatArchs: [],
@@ -116,15 +109,10 @@ describe("sarif export", () => {
 		const rules = log.runs[0].tool.driver.rules;
 		const ids = rules.map((r: { id: string }) => r.id);
 
-		expect(ids).toEqual([
-			"appinspect/binary-hardening",
-			"appinspect/credential-leak",
-			"appinspect/weak-crypto"
-		]);
+		expect(ids).toEqual(["appinspect/binary-hardening", "appinspect/credential-leak", "appinspect/weak-crypto"]);
 		expect(ids.filter((id: string) => id === "appinspect/credential-leak")).toHaveLength(1);
 		expect(
-			rules.find((r: { id: string }) => r.id === "appinspect/credential-leak")
-				.defaultConfiguration.level
+			rules.find((r: { id: string }) => r.id === "appinspect/credential-leak").defaultConfiguration.level
 		).toBe("error");
 	});
 
@@ -138,9 +126,7 @@ describe("sarif export", () => {
 		const log = JSON.parse(exportSarif(makeResult(FINDINGS)));
 		const result = log.runs[0].results[0];
 		expect(result.ruleId).toBe("appinspect/credential-leak");
-		expect(log.runs[0].tool.driver.rules[result.ruleIndex].id).toBe(
-			"appinspect/credential-leak"
-		);
+		expect(log.runs[0].tool.driver.rules[result.ruleIndex].id).toBe("appinspect/credential-leak");
 	});
 
 	it("parses an offset location into byteOffset and snippet", () => {
@@ -159,9 +145,7 @@ describe("sarif export", () => {
 	it("uses finding source, else the analysed file basename", () => {
 		const log = JSON.parse(exportSarif(makeResult(FINDINGS)));
 		const [first, second] = log.runs[0].results;
-		expect(first.locations[0].physicalLocation.artifactLocation.uri).toBe(
-			"Payload/Example.app/main.js"
-		);
+		expect(first.locations[0].physicalLocation.artifactLocation.uri).toBe("Payload/Example.app/main.js");
 		expect(second.locations[0].physicalLocation.artifactLocation.uri).toBe("Example");
 		expect(second.locations[0].physicalLocation.artifactLocation.uriBaseId).toBe("SRCROOT");
 	});

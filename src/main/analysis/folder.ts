@@ -40,8 +40,7 @@ function classify(root: string, fullPath: string): BinaryInfo["type"] {
 	if (rel.includes(".appex/") || rel.includes(".bundle/") || rel.includes("/PlugIns/")) {
 		return "extension";
 	}
-	if (rel.includes(".framework/") || root.toLowerCase().endsWith(".framework"))
-		return "framework";
+	if (rel.includes(".framework/") || root.toLowerCase().endsWith(".framework")) return "framework";
 	return "main";
 }
 
@@ -183,10 +182,7 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < debPaths.length; i++) {
 		const debPath = debPaths[i]!;
-		progressCallback(
-			`Extracting ${path.basename(debPath)}...`,
-			Math.round((i / debPaths.length) * 10)
-		);
+		progressCallback(`Extracting ${path.basename(debPath)}...`, Math.round((i / debPaths.length) * 10));
 		await yieldToEventLoop();
 		for (const binary of await discoverDebBinaries(debPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
@@ -195,10 +191,7 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < ipaPaths.length; i++) {
 		const ipaPath = ipaPaths[i]!;
-		progressCallback(
-			`Extracting ${path.basename(ipaPath)}...`,
-			10 + Math.round((i / ipaPaths.length) * 10)
-		);
+		progressCallback(`Extracting ${path.basename(ipaPath)}...`, 10 + Math.round((i / ipaPaths.length) * 10));
 		await yieldToEventLoop();
 		for (const binary of await discoverIpaBinaries(ipaPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
@@ -207,17 +200,12 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < staticLibPaths.length; i++) {
 		const libPath = staticLibPaths[i]!;
-		progressCallback(
-			`Extracting ${path.basename(libPath)}...`,
-			20 + Math.round((i / staticLibPaths.length) * 10)
-		);
+		progressCallback(`Extracting ${path.basename(libPath)}...`, 20 + Math.round((i / staticLibPaths.length) * 10));
 		await yieldToEventLoop();
 		for (const binary of await discoverStaticLibraryMembers(libPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
 		}
 	}
 
-	return binaries.sort(
-		(a, b) => TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type] || a.name.localeCompare(b.name)
-	);
+	return binaries.sort((a, b) => TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type] || a.name.localeCompare(b.name));
 }

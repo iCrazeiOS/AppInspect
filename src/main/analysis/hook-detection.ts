@@ -74,11 +74,7 @@ export const SYSTEM_CLASS_PREFIXES = [
 	"DOM"
 ];
 
-export function detectHooks(
-	symbols: SymbolEntry[],
-	classes: ObjCClass[],
-	strings: StringEntry[]
-): HookInfo {
+export function detectHooks(symbols: SymbolEntry[], classes: ObjCClass[], strings: StringEntry[]): HookInfo {
 	const frameworks = new Set<string>();
 	const hookSymbols: string[] = [];
 	const hookedClasses = new Set<string>();
@@ -106,11 +102,7 @@ export function detectHooks(
 			if (tweakClassNames.has(val)) continue;
 
 			for (const prefix of SYSTEM_CLASS_PREFIXES) {
-				if (
-					val.startsWith(prefix) &&
-					val.length > prefix.length &&
-					/^[A-Z]/.test(val[prefix.length]!)
-				) {
+				if (val.startsWith(prefix) && val.length > prefix.length && /^[A-Z]/.test(val[prefix.length]!)) {
 					hookedClasses.add(val);
 					break;
 				}

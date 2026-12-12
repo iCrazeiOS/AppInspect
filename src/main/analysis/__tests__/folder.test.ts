@@ -79,9 +79,7 @@ describe("discoverFolderBinaries", () => {
 	it("extracts .deb packages and names their binaries relative to the package", async () => {
 		const root = makeTempDir();
 		const debPath = write(root, "Tweak.deb", buildDeb([]));
-		const tar = buildTar([
-			{ name: "./Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", data: MACHO }
-		]);
+		const tar = buildTar([{ name: "./Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", data: MACHO }]);
 		fs.writeFileSync(
 			debPath,
 			buildDeb([
@@ -94,9 +92,7 @@ describe("discoverFolderBinaries", () => {
 		const binaries = await discoverFolderBinaries(root, noop);
 
 		expect(binaries).toHaveLength(1);
-		expect(binaries[0]!.name).toBe(
-			"Tweak.deb/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib"
-		);
+		expect(binaries[0]!.name).toBe("Tweak.deb/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib");
 		expect(binaries[0]!.type).toBe("main");
 	});
 

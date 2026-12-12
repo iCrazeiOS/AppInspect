@@ -1,10 +1,4 @@
-import type {
-	AnalysisResult,
-	AppSettings,
-	FilePreviewContent,
-	LibraryGraphData,
-	SizeTreeNode
-} from "../shared/types";
+import type { AnalysisResult, AppSettings, FilePreviewContent, LibraryGraphData, SizeTreeNode } from "../shared/types";
 import type {
 	SectionData,
 	SectionName,
@@ -26,14 +20,9 @@ export interface AppInspectAPI {
 		cpuSubtype?: number
 	): Promise<AnalysisResult>;
 	getSectionData(sessionId: string, section: SectionName): Promise<SectionData>;
-	exportJSON(
-		sessionId: string,
-		sections?: SectionName[]
-	): Promise<{ success: boolean; path?: string }>;
+	exportJSON(sessionId: string, sections?: SectionName[]): Promise<{ success: boolean; path?: string }>;
 	exportHeaders(sessionId: string): Promise<{ success: boolean; path?: string; files?: number }>;
-	exportAsar(
-		sessionId: string
-	): Promise<{ success: boolean; path?: string; files?: number; skipped?: number }>;
+	exportAsar(sessionId: string): Promise<{ success: boolean; path?: string; files?: number; skipped?: number }>;
 	savePNG(defaultName: string, data: Uint8Array): Promise<{ success: boolean; path?: string }>;
 	openFilePicker(): Promise<string | null>;
 	openFolderPicker(): Promise<string | null>;

@@ -50,12 +50,8 @@ describe("buildHeaders", () => {
 			protocols: ["Things"],
 			protocolDetails: [
 				protocol("Things", {
-					instanceMethods: [
-						{ selector: "requiredThing", signature: "-(void)requiredThing" }
-					],
-					optionalClassMethods: [
-						{ selector: "optional:", signature: "+(void)optional:(int)arg0" }
-					]
+					instanceMethods: [{ selector: "requiredThing", signature: "-(void)requiredThing" }],
+					optionalClassMethods: [{ selector: "optional:", signature: "+(void)optional:(int)arg0" }]
 				})
 			],
 			binaryName: "Example"
@@ -108,9 +104,7 @@ describe("buildHeaders", () => {
 
 	it("forward-declares superclasses and protocols that are not exported", () => {
 		const files = buildHeaders({
-			classes: [
-				cls("Controller", "UIViewController", [], ["UITableViewDataSource", "Exported"])
-			],
+			classes: [cls("Controller", "UIViewController", [], ["UITableViewDataSource", "Exported"])],
 			protocols: [],
 			protocolDetails: []
 		});
@@ -118,9 +112,7 @@ describe("buildHeaders", () => {
 		const header = find(files, "Controller.h");
 		expect(header).toContain("@class UIViewController;");
 		expect(header).toContain("@protocol UITableViewDataSource;");
-		expect(header).toContain(
-			"@interface Controller : UIViewController <Exported, UITableViewDataSource>"
-		);
+		expect(header).toContain("@interface Controller : UIViewController <Exported, UITableViewDataSource>");
 		expect(header).toContain("#import <Foundation/Foundation.h>");
 	});
 
@@ -205,10 +197,7 @@ describe("buildHeaders", () => {
 				{ selector: "alloc", signature: "+(id)alloc" }
 			]
 		};
-		const header = find(
-			buildHeaders({ classes: [cls], protocols: [], protocolDetails: [] }),
-			"Ordered.h"
-		);
+		const header = find(buildHeaders({ classes: [cls], protocols: [], protocolDetails: [] }), "Ordered.h");
 		// Both class methods appear before either instance method, and each block is sorted.
 		expect(header.indexOf("+(id)alloc;")).toBeLessThan(header.indexOf("+(id)shared;"));
 		expect(header.indexOf("+(id)shared;")).toBeLessThan(header.indexOf("-(void)aaa;"));

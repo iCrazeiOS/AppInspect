@@ -42,10 +42,7 @@ const EXPORT_SYMBOL_FLAGS_REEXPORT = 0x08;
  * Read a ULEB128-encoded unsigned integer from a DataView.
  * Returns the decoded value and number of bytes consumed.
  */
-export function readULEB128(
-	dataView: DataView,
-	offset: number
-): { value: number; bytesRead: number } {
+export function readULEB128(dataView: DataView, offset: number): { value: number; bytesRead: number } {
 	let value = 0;
 	let shift = 0;
 	let bytesRead = 0;
@@ -115,9 +112,7 @@ export function parseSymbolTable(
 		const n_sect = view.getUint8(entryOffset + 5);
 		// n_desc (+6, int16) is the library ordinal for imported symbols. It is a
 		// real nlist field but SymbolEntry does not carry it yet, so it is skipped.
-		const n_value = is64Bit
-			? view.getBigUint64(entryOffset + 8, le)
-			: BigInt(view.getUint32(entryOffset + 8, le));
+		const n_value = is64Bit ? view.getBigUint64(entryOffset + 8, le) : BigInt(view.getUint32(entryOffset + 8, le));
 
 		// Skip STABS debug symbols
 		if ((n_type & N_STAB_MASK) !== 0) continue;
@@ -157,11 +152,7 @@ export function parseSymbolTable(
  * @param is64Bit    Whether this is a 64-bit Mach-O (nlist_64 vs nlist)
  * @returns          Number of STABS entries
  */
-export function countStabsSymbols(
-	buffer: ArrayBuffer,
-	symtabInfo: SymtabInfo | null,
-	is64Bit: boolean = true
-): number {
+export function countStabsSymbols(buffer: ArrayBuffer, symtabInfo: SymtabInfo | null, is64Bit: boolean = true): number {
 	if (!symtabInfo || symtabInfo.nsyms === 0) return 0;
 
 	const view = new DataView(buffer);
@@ -192,11 +183,7 @@ export function countStabsSymbols(
  *                     and absolute symbols have no address in this image
  *                     and are skipped.
  */
-export function parseExportTrie(
-	buffer: ArrayBuffer,
-	exportOffset: number,
-	exportSize: number
-): SymbolEntry[] {
+export function parseExportTrie(buffer: ArrayBuffer, exportOffset: number, exportSize: number): SymbolEntry[] {
 	if (exportSize === 0) return [];
 	if (exportOffset + exportSize > buffer.byteLength) return [];
 
@@ -222,8 +209,7 @@ export function parseExportTrie(
 			cursor += addr.bytesRead;
 
 			const isReexport = (flags.value & EXPORT_SYMBOL_FLAGS_REEXPORT) !== 0;
-			const isAbsolute =
-				(flags.value & EXPORT_SYMBOL_FLAGS_KIND_MASK) === EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE;
+			const isAbsolute = (flags.value & EXPORT_SYMBOL_FLAGS_KIND_MASK) === EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE;
 			if (!isReexport && !isAbsolute) {
 				symbols.push({
 					name: prefix,

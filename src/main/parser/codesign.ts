@@ -157,11 +157,7 @@ function parseCodeDirectoryBlob(view: DataView, blobStart: number): CodeDirector
  * @param csSize   Size in bytes of the code signature region
  * @returns Parsed code signature info, or an error if offset/size/magic is invalid
  */
-export function parseCodeSignature(
-	buffer: ArrayBuffer,
-	csOffset: number,
-	csSize: number
-): Result<CodeSignatureResult> {
+export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize: number): Result<CodeSignatureResult> {
 	if (csOffset == null || csSize == null || csOffset < 0 || csSize < 12) {
 		return {
 			ok: false,

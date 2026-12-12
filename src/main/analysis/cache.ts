@@ -18,10 +18,7 @@ const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
  */
 export function getCacheDir(filePath: string): string {
 	const stat = fs.statSync(filePath);
-	const key = crypto
-		.createHash("md5")
-		.update(`${filePath}\0${stat.size}\0${stat.mtimeMs}`)
-		.digest("hex");
+	const key = crypto.createHash("md5").update(`${filePath}\0${stat.size}\0${stat.mtimeMs}`).digest("hex");
 	return path.join(CACHE_BASE, key);
 }
 

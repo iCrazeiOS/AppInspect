@@ -25,10 +25,7 @@ export interface ExtractionError {
  * Extract an IPA file (ZIP archive) to a destination directory.
  * Uses async system tools so the main thread stays responsive.
  */
-export async function extractIPA(
-	ipaPath: string,
-	destDir: string
-): Promise<ExtractionResult | ExtractionError> {
+export async function extractIPA(ipaPath: string, destDir: string): Promise<ExtractionResult | ExtractionError> {
 	try {
 		// Ensure destDir exists
 		fs.mkdirSync(destDir, { recursive: true });
@@ -56,10 +53,7 @@ function psLiteral(value: string): string {
 	return value.replace(/'/g, "''");
 }
 
-async function extractWithSystem(
-	ipaPath: string,
-	destDir: string
-): Promise<ExtractionResult | ExtractionError> {
+async function extractWithSystem(ipaPath: string, destDir: string): Promise<ExtractionResult | ExtractionError> {
 	const args: string[] = [];
 	let cmd: string;
 
@@ -419,11 +413,7 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 
 					for (const candidate of candidates) {
 						try {
-							if (
-								fs.existsSync(candidate) &&
-								fs.statSync(candidate).isFile() &&
-								isMachOFile(candidate)
-							) {
+							if (fs.existsSync(candidate) && fs.statSync(candidate).isFile() && isMachOFile(candidate)) {
 								addBinary(
 									{ name: fwName, path: candidate, type: "framework" },
 									binaries,
@@ -457,37 +447,21 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 		try {
 			const entries = fs.readdirSync(plugInsDir, { withFileTypes: true });
 			for (const entry of entries) {
-				if (
-					entry.isDirectory() &&
-					(entry.name.endsWith(".appex") || entry.name.endsWith(".bundle"))
-				) {
+				if (entry.isDirectory() && (entry.name.endsWith(".appex") || entry.name.endsWith(".bundle"))) {
 					const ext = path.extname(entry.name);
 					const extName = path.basename(entry.name, ext);
 					const pluginDir = path.join(plugInsDir, entry.name);
 					// Read the plugin's own CFBundleExecutable, or fall back to folder name
 					const pluginExec =
-						readCFBundleExecutable(path.join(pluginDir, "Contents", "Info.plist")) ??
-						extName;
+						readCFBundleExecutable(path.join(pluginDir, "Contents", "Info.plist")) ?? extName;
 					// CFBundleExecutable is attacker-supplied, so keep both candidates
 					// inside the plugin bundle rather than letting `..` escape the .app.
 					// Extension binary may be in Contents/MacOS/ or flat
-					const nestedPath = safeJoin(
-						pluginDir,
-						path.join("Contents", "MacOS", pluginExec)
-					);
+					const nestedPath = safeJoin(pluginDir, path.join("Contents", "MacOS", pluginExec));
 					const flatPath = safeJoin(pluginDir, pluginExec);
-					const extBinaryPath =
-						nestedPath && fs.existsSync(nestedPath) ? nestedPath : flatPath;
-					if (
-						extBinaryPath &&
-						fs.existsSync(extBinaryPath) &&
-						isMachOFile(extBinaryPath)
-					) {
-						addBinary(
-							{ name: extName, path: extBinaryPath, type: "extension" },
-							binaries,
-							seenRealPaths
-						);
+					const extBinaryPath = nestedPath && fs.existsSync(nestedPath) ? nestedPath : flatPath;
+					if (extBinaryPath && fs.existsSync(extBinaryPath) && isMachOFile(extBinaryPath)) {
+						addBinary({ name: extName, path: extBinaryPath, type: "extension" }, binaries, seenRealPaths);
 					}
 				}
 			}

@@ -20,16 +20,7 @@ const ML_MODEL_EXTENSIONS = new Set([".mlmodelc", ".mlpackage", ".mlmodel"]);
  * -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude
  * PrivateHeaders -exclude Modules -exclude *.tbd`), matched at any depth.
  */
-const NOT_EMBEDDED_NAMES = new Set([
-	".DS_Store",
-	"CVS",
-	".svn",
-	".git",
-	".hg",
-	"Headers",
-	"PrivateHeaders",
-	"Modules"
-]);
+const NOT_EMBEDDED_NAMES = new Set([".DS_Store", "CVS", ".svn", ".git", ".hg", "Headers", "PrivateHeaders", "Modules"]);
 
 export function isStrippedWhenEmbedded(name: string): boolean {
 	return NOT_EMBEDDED_NAMES.has(name) || name.toLowerCase().endsWith(".tbd");
@@ -48,11 +39,7 @@ function bySizeDesc(a: SizeTreeNode, b: SizeTreeNode): number {
 }
 
 /** Children of a binary file: its modules, then the bytes no module owns. */
-export function splitBinaryNode(
-	name: string,
-	fileSize: number,
-	breakdown: SizeBreakdown
-): SizeTreeNode {
+export function splitBinaryNode(name: string, fileSize: number, breakdown: SizeBreakdown): SizeTreeNode {
 	const children: SizeTreeNode[] = [];
 	for (const mod of breakdown.modules) {
 		if (mod.kind === "unattributed" || mod.size === 0) continue;
@@ -63,10 +50,7 @@ export function splitBinaryNode(
 	const overhead: [string, number][] = [
 		["Unattributed section data", breakdown.sectionSize - breakdown.attributedSize],
 		["Link-edit data", linkedit],
-		[
-			"Headers & padding",
-			breakdown.binarySize - breakdown.sectionSize - Math.min(linkedit, breakdown.binarySize)
-		],
+		["Headers & padding", breakdown.binarySize - breakdown.sectionSize - Math.min(linkedit, breakdown.binarySize)],
 		// Fat files: the breakdown covers one slice
 		["Other architecture slices", fileSize - breakdown.binarySize]
 	];
@@ -166,8 +150,7 @@ function buildTree(
 
 		const packedSize = children.reduce((sum, c) => sum + c.size, 0);
 		const overhead = size - packedSize;
-		if (overhead > 0)
-			children.push({ name: "Archive header & padding", size: overhead, kind: "overhead" });
+		if (overhead > 0) children.push({ name: "Archive header & padding", size: overhead, kind: "overhead" });
 		children.sort(bySizeDesc);
 
 		return {

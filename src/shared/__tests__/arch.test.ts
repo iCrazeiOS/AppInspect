@@ -45,12 +45,8 @@ describe("archMatches", () => {
 	const arm64eWithCapability = { cputype: CPU_TYPE_ARM64, cpusubtype: 0x80000002 };
 
 	it("matches a bare architecture name only for its generic subtypes", () => {
-		expect(
-			archMatches({ cputype: CPU_TYPE_ARM64, cpusubtype: 0 }, { cpuType: CPU_TYPE_ARM64 })
-		).toBe(true);
-		expect(
-			archMatches({ cputype: CPU_TYPE_ARM64, cpusubtype: 1 }, { cpuType: CPU_TYPE_ARM64 })
-		).toBe(true);
+		expect(archMatches({ cputype: CPU_TYPE_ARM64, cpusubtype: 0 }, { cpuType: CPU_TYPE_ARM64 })).toBe(true);
+		expect(archMatches({ cputype: CPU_TYPE_ARM64, cpusubtype: 1 }, { cpuType: CPU_TYPE_ARM64 })).toBe(true);
 		expect(archMatches(arm64e, { cpuType: CPU_TYPE_ARM64 })).toBe(false);
 	});
 
@@ -60,9 +56,7 @@ describe("archMatches", () => {
 	});
 
 	it("masks capability bits in the subtype", () => {
-		expect(archMatches(arm64eWithCapability, { cpuType: CPU_TYPE_ARM64, cpuSubtype: 2 })).toBe(
-			true
-		);
+		expect(archMatches(arm64eWithCapability, { cpuType: CPU_TYPE_ARM64, cpuSubtype: 2 })).toBe(true);
 	});
 
 	it("matches arm64e.x1 only when its subtype is requested", () => {

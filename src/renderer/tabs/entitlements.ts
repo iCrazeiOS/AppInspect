@@ -25,11 +25,7 @@ function classifyKey(key: string): BadgeLevel {
 	return null;
 }
 
-export function renderEntitlements(
-	container: HTMLElement,
-	data: unknown,
-	sessionId: string = ""
-): void {
+export function renderEntitlements(container: HTMLElement, data: unknown, sessionId: string = ""): void {
 	container.innerHTML = "";
 
 	// The IPC layer sends { entries, raw } for this binary.
@@ -38,9 +34,7 @@ export function renderEntitlements(
 			? (data as { entries?: unknown; raw?: unknown })
 			: null;
 	const flat =
-		payload?.entries && typeof payload.entries === "object"
-			? (payload.entries as Record<string, unknown>)
-			: null;
+		payload?.entries && typeof payload.entries === "object" ? (payload.entries as Record<string, unknown>) : null;
 	const raw = typeof payload?.raw === "string" && payload.raw !== "" ? payload.raw : null;
 
 	const entries: Record<string, unknown> = flat ?? {};
@@ -145,9 +139,7 @@ export function renderEntitlements(
 				badge.className = `ent-badge ent-badge-${entry.level}`;
 				badge.textContent = entry.key;
 				badge.title =
-					entry.level === "red"
-						? "Private / dangerous entitlement"
-						: "Potentially risky entitlement";
+					entry.level === "red" ? "Private / dangerous entitlement" : "Potentially risky entitlement";
 				badgeList.appendChild(badge);
 			}
 

@@ -14,16 +14,7 @@ import { isStaticLibraryFile } from "../static-library/extractor";
 import { isXCFrameworkPath } from "../xcframework/discovery";
 
 /** Extensions accepted regardless of the bytes they contain. */
-const KNOWN_EXTENSIONS = new Set([
-	".ipa",
-	".tipa",
-	".deb",
-	".dylib",
-	".a",
-	".zip",
-	".app",
-	".xcframework"
-]);
+const KNOWN_EXTENSIONS = new Set([".ipa", ".tipa", ".deb", ".dylib", ".a", ".zip", ".app", ".xcframework"]);
 
 /** Read the leading 8 bytes (never the whole file) and identify the container. */
 function sniffMagic(filePath: string): SourceType | null {

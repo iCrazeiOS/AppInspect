@@ -4,25 +4,18 @@ import type { AppSettings } from "../shared/types";
 contextBridge.exposeInMainWorld("api", {
 	analyseFile: (filePath: string) => ipcRenderer.invoke("analyse-file", { path: filePath }),
 	analyseIPA: (filePath: string) => ipcRenderer.invoke("analyse-ipa", { path: filePath }),
-	analyseBinary: (
-		sessionId: string,
-		binaryIndex: number,
-		cpuType?: number,
-		cpuSubtype?: number
-	) => ipcRenderer.invoke("analyse-binary", { sessionId, binaryIndex, cpuType, cpuSubtype }),
+	analyseBinary: (sessionId: string, binaryIndex: number, cpuType?: number, cpuSubtype?: number) =>
+		ipcRenderer.invoke("analyse-binary", { sessionId, binaryIndex, cpuType, cpuSubtype }),
 	getSectionData: (sessionId: string, section: string) =>
 		ipcRenderer.invoke("get-section-data", { sessionId, section }),
-	savePNG: (defaultName: string, data: Uint8Array) =>
-		ipcRenderer.invoke("save-png", { defaultName, data }),
-	exportJSON: (sessionId: string, sections?: string[]) =>
-		ipcRenderer.invoke("export-json", { sessionId, sections }),
+	savePNG: (defaultName: string, data: Uint8Array) => ipcRenderer.invoke("save-png", { defaultName, data }),
+	exportJSON: (sessionId: string, sections?: string[]) => ipcRenderer.invoke("export-json", { sessionId, sections }),
 	exportHeaders: (sessionId: string) => ipcRenderer.invoke("export-headers", { sessionId }),
 	exportAsar: (sessionId: string) => ipcRenderer.invoke("export-asar", { sessionId }),
 	openFilePicker: () => ipcRenderer.invoke("open-file-picker", { mode: "file" }),
 	openFolderPicker: () => ipcRenderer.invoke("open-file-picker", { mode: "folder" }),
 	isDirectory: (filePath: string) => ipcRenderer.invoke("is-directory", { path: filePath }),
-	isSupportedFile: (filePath: string) =>
-		ipcRenderer.invoke("is-supported-file", { path: filePath }),
+	isSupportedFile: (filePath: string) => ipcRenderer.invoke("is-supported-file", { path: filePath }),
 	getSettings: () => ipcRenderer.invoke("get-settings"),
 	setSettings: (settings: AppSettings) => ipcRenderer.invoke("set-settings", settings),
 	getCacheInfo: () => ipcRenderer.invoke("get-cache-info"),
@@ -48,8 +41,7 @@ contextBridge.exposeInMainWorld("api", {
 		ipcRenderer.invoke("read-hex", { sessionId, offset, length }),
 	readAsarFile: (sessionId: string, path: string, maxBytes?: number, includeImage?: boolean) =>
 		ipcRenderer.invoke("read-asar-file", { sessionId, path, maxBytes, includeImage }),
-	openAsarFile: (sessionId: string, path: string) =>
-		ipcRenderer.invoke("open-asar-file", { sessionId, path }),
+	openAsarFile: (sessionId: string, path: string) => ipcRenderer.invoke("open-asar-file", { sessionId, path }),
 	readFilePreview: (sessionId: string, path: string, maxBytes?: number, includeImage?: boolean) =>
 		ipcRenderer.invoke("read-file-preview", { sessionId, path, maxBytes, includeImage }),
 	searchHex: (
@@ -66,14 +58,11 @@ contextBridge.exposeInMainWorld("api", {
 			pattern,
 			caseInsensitive
 		}),
-	showItemInFolder: (filePath: string) =>
-		ipcRenderer.invoke("show-item-in-folder", { path: filePath }),
+	showItemInFolder: (filePath: string) => ipcRenderer.invoke("show-item-in-folder", { path: filePath }),
 	openFile: (filePath: string) => ipcRenderer.invoke("open-file", { path: filePath }),
 	getPlatform: () => ipcRenderer.invoke("get-platform"),
 	getPathForFile: (file: File) => webUtils.getPathForFile(file),
-	onProgress: (
-		cb: (data: { sessionId: string; phase: string; percent: number; message: string }) => void
-	) => {
+	onProgress: (cb: (data: { sessionId: string; phase: string; percent: number; message: string }) => void) => {
 		ipcRenderer.on("update-progress", (_event, data) => cb(data));
 	},
 	onComplete: (cb: (data: { sessionId: string }) => void) => {

@@ -143,20 +143,11 @@ describe("buildObjectImage (arm64)", () => {
 		const sections2 = sections.map((s) => ({ ...s, data: s.data.slice() }));
 		// The section-relative pointer holds __cstring + 1, known only after layout
 		const probe = buildObjectFile({ cputype: CPU_TYPE_ARM64, sections: sections2, symbols });
-		new DataView(sections2[3]!.data.buffer).setBigUint64(
-			0x10,
-			BigInt(probe.sectionAddrs[2]! + 1),
-			true
-		);
+		new DataView(sections2[3]!.data.buffer).setBigUint64(0x10, BigInt(probe.sectionAddrs[2]! + 1), true);
 		return build({ cputype: CPU_TYPE_ARM64, sections: sections2, symbols });
 	})();
 	const { image, view, sections: parsed, sectionAddrs } = fixture;
-	const [textAddr, constAddr, cstrAddr, dataAddr] = sectionAddrs as [
-		number,
-		number,
-		number,
-		number
-	];
+	const [textAddr, constAddr, cstrAddr, dataAddr] = sectionAddrs as [number, number, number, number];
 	const text = parsed[0]!;
 	const constSect = parsed[1]!;
 	const dataSect = parsed[3]!;
@@ -166,11 +157,7 @@ describe("buildObjectImage (arm64)", () => {
 
 	it("groups sections by their segment name and appends the GOT", () => {
 		expect(image.segments.map((s) => s.segname)).toEqual(["__TEXT", "__DATA", "__DATA_CONST"]);
-		expect(image.segments[0]!.sections.map((s) => s.sectname)).toEqual([
-			"__text",
-			"__const",
-			"__cstring"
-		]);
+		expect(image.segments[0]!.sections.map((s) => s.sectname)).toEqual(["__text", "__const", "__cstring"]);
 		expect(image.sectionSegments.map((s) => s.segname)).toEqual(["__TEXT", "__DATA"]);
 		expect(got.sections[0]!.size).toBe(8n);
 		// File offsets of existing data are unchanged
@@ -226,11 +213,7 @@ describe("buildObjectImage (arm64)", () => {
 	});
 
 	it("sizes segments by their own sections plus trailing link-edit data", () => {
-		const sized = objectSizeSegments(
-			fixture.lc,
-			image.sectionSegments,
-			fixture.buffer.byteLength
-		);
+		const sized = objectSizeSegments(fixture.lc, image.sectionSegments, fixture.buffer.byteLength);
 		expect(sized.map((s) => s.segname)).toEqual(["__TEXT", "__DATA", "__LINKEDIT"]);
 		const textSize = parsed.slice(0, 3).reduce((n, s) => n + Number(s.size), 0);
 		expect(Number(sized[0]!.filesize)).toBe(textSize + text.offset);
@@ -499,9 +482,7 @@ describe("object files through the readers", () => {
 				{
 					segname: "__TEXT",
 					sectname: "__cstring",
-					data: new TextEncoder().encode(
-						`${"c string".padEnd(31, "\0")}\0swift literal\0`
-					)
+					data: new TextEncoder().encode(`${"c string".padEnd(31, "\0")}\0swift literal\0`)
 				}
 			]
 		});

@@ -1,12 +1,7 @@
 // Renderer entry point
 /// <reference path="./global.d.ts" />
 
-import {
-	CPU_SUBTYPE_X86_64_ALL,
-	CPU_SUBTYPE_X86_ALL,
-	CPU_TYPE_X86,
-	CPU_TYPE_X86_64
-} from "../shared/arch";
+import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../shared/arch";
 import type { SectionName } from "../shared/ipc-types";
 import type { AnalysisResult, BinaryInfo } from "../shared/types";
 import { showToast } from "./components/toast";
@@ -231,10 +226,7 @@ $<HTMLElement>("#sidebar").addEventListener("keydown", (e: KeyboardEvent) => {
 	if (currentIdx === -1) return;
 
 	e.preventDefault();
-	const nextIdx =
-		e.key === "ArrowDown"
-			? Math.min(currentIdx + 1, items.length - 1)
-			: Math.max(currentIdx - 1, 0);
+	const nextIdx = e.key === "ArrowDown" ? Math.min(currentIdx + 1, items.length - 1) : Math.max(currentIdx - 1, 0);
 
 	const next = items[nextIdx];
 	if (next) {
@@ -265,8 +257,7 @@ function setGlobalState(state: AppState): void {
 }
 
 function setLoadingPhase(phase: string, percent?: number): void {
-	titlebarStatus.textContent =
-		percent != null && percent > 0 ? `${phase} (${Math.round(percent)}%)` : phase;
+	titlebarStatus.textContent = percent != null && percent > 0 ? `${phase} (${Math.round(percent)}%)` : phase;
 	titlebarStatus.classList.remove("hidden");
 }
 
@@ -279,10 +270,7 @@ function showError(message: string): void {
 function updateTabsForResult(result: AnalysisResult): void {
 	const sourceType = result.overview?.sourceType ?? "ipa";
 	const isTweak =
-		sourceType === "deb" ||
-		sourceType === "macho" ||
-		sourceType === "staticlib" ||
-		sourceType === "folder";
+		sourceType === "deb" || sourceType === "macho" || sourceType === "staticlib" || sourceType === "folder";
 	tabBtnInfoPlist.classList.toggle("hidden", isTweak);
 	tabBtnHooks.classList.toggle("hidden", !isTweak);
 	tabBtnElectron.classList.toggle("hidden", result.electron == null);
@@ -294,8 +282,7 @@ function updateTabsForResult(result: AnalysisResult): void {
 function checkEncryptionBanner(tab: FileTabState, result: AnalysisResult): void {
 	const encrypted =
 		result.overview?.hardening?.encrypted === true ||
-		(result.overview?.encryptionInfo?.cryptid != null &&
-			result.overview.encryptionInfo.cryptid !== 0);
+		(result.overview?.encryptionInfo?.cryptid != null && result.overview.encryptionInfo.cryptid !== 0);
 
 	tab.isEncrypted = encrypted;
 	tab.encryptionBannerDismissed = false;
@@ -489,9 +476,7 @@ function setSectionTabLoading(sessionId: string, tabId: string, loading: boolean
 /** Mount or remove the spinner depending on whether the active section tab is loading. */
 function updateSectionTabLoading(): void {
 	const tab = getActiveFileTab();
-	const loading = tab
-		? pendingTabLoads.has(tabLoadKey(tab.sessionId, tab.currentSectionTab))
-		: false;
+	const loading = tab ? pendingTabLoads.has(tabLoadKey(tab.sessionId, tab.currentSectionTab)) : false;
 
 	let overlay = document.getElementById("tab-loading-overlay");
 	if (!loading) {
@@ -518,11 +503,7 @@ async function loadTabData(tabId: string): Promise<void> {
 		tab.loadedSectionTabs.add(tabId);
 		const panel = document.getElementById("tab-hex");
 		if (panel && tab.analysisResult) {
-			renderHex(
-				panel,
-				{ loadCommands: tab.analysisResult.headers.loadCommands },
-				tab.sessionId
-			);
+			renderHex(panel, { loadCommands: tab.analysisResult.headers.loadCommands }, tab.sessionId);
 			restoreScroll(tab, tabId);
 		}
 		// Discard a target that could not be consumed (no data/panel).
@@ -550,8 +531,7 @@ async function loadTabData(tabId: string): Promise<void> {
 			if (panel && sectionData != null) {
 				const sid = tab.sessionId;
 				const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
-				const currentBinary =
-					tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
+				const currentBinary = tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
 				switch (sectionData.section) {
 					case "overview":
 						renderOverview(panel, sectionData.data, sid);
@@ -569,13 +549,7 @@ async function loadTabData(tabId: string): Promise<void> {
 						renderSymbols(panel, sectionData.data, binCount, sid);
 						break;
 					case "security":
-						renderSecurity(
-							panel,
-							sectionData.data,
-							sid,
-							tab.analysisResult,
-							tab.currentBinaryIndex
-						);
+						renderSecurity(panel, sectionData.data, sid, tab.analysisResult, tab.currentBinaryIndex);
 						break;
 					case "files":
 						renderFiles(panel, sectionData.data, sid);
@@ -800,9 +774,7 @@ function analysedArchIndex(result: AnalysisResult): number {
 	const archs = (result.overview?.fatArchs ?? []) as FatArchInfo[];
 	if (!header) return 0;
 	const index = archs.findIndex(
-		(a) =>
-			a.cputype === header.cputype &&
-			(a.cpusubtype & 0x00ffffff) === (header.cpusubtype & 0x00ffffff)
+		(a) => a.cputype === header.cputype && (a.cpusubtype & 0x00ffffff) === (header.cpusubtype & 0x00ffffff)
 	);
 	return Math.max(0, index);
 }
@@ -846,12 +818,7 @@ async function handleArchChange(): Promise<void> {
 	setBinarySwitchLoading(true);
 
 	try {
-		const result = await window.api.analyseBinary(
-			tab.sessionId,
-			tab.currentBinaryIndex,
-			cpuType,
-			cpuSubtype
-		);
+		const result = await window.api.analyseBinary(tab.sessionId, tab.currentBinaryIndex, cpuType, cpuSubtype);
 		if (!result) throw new Error("Architecture analysis returned no result");
 		tab.analysisResult = result;
 		clearAllTabContent();
@@ -1272,8 +1239,7 @@ btnSettings.addEventListener("click", () => {
 
 async function refreshCacheSize(): Promise<void> {
 	try {
-		const { totalBytes, entryCount, clearableEntries, keptInUse, keptRecentTemp } =
-			await window.api.getCacheInfo();
+		const { totalBytes, entryCount, clearableEntries, keptInUse, keptRecentTemp } = await window.api.getCacheInfo();
 		cacheSize.textContent = `${formatSize(totalBytes)} · ${formatCount(entryCount, "entry", "entries")}`;
 		btnClearCache.disabled = clearableEntries === 0;
 		btnClearCache.title =
@@ -1308,10 +1274,7 @@ btnClearCache.addEventListener("click", async () => {
 			showToast("Cache is already empty", "info");
 		}
 		if (result.failed > 0)
-			showToast(
-				`Failed to remove ${formatCount(result.failed, "cache entry", "cache entries")}`,
-				"warning"
-			);
+			showToast(`Failed to remove ${formatCount(result.failed, "cache entry", "cache entries")}`, "warning");
 	} catch (err) {
 		showToast(err instanceof Error ? err.message : "Failed to clear cache", "error");
 	} finally {
@@ -1329,10 +1292,7 @@ optScanAllBinaries.addEventListener("change", async () => {
 	}
 });
 
-async function saveNumberSetting(
-	key: "maxBundleSizeMB" | "maxFileSizeMB",
-	el: HTMLInputElement
-): Promise<void> {
+async function saveNumberSetting(key: "maxBundleSizeMB" | "maxFileSizeMB", el: HTMLInputElement): Promise<void> {
 	const val = parseInt(el.value, 10);
 	if (Number.isNaN(val) || val < 1) return;
 	try {
@@ -1344,9 +1304,7 @@ async function saveNumberSetting(
 	}
 }
 
-optMaxBundleSize.addEventListener("change", () =>
-	saveNumberSetting("maxBundleSizeMB", optMaxBundleSize)
-);
+optMaxBundleSize.addEventListener("change", () => saveNumberSetting("maxBundleSizeMB", optMaxBundleSize));
 optMaxFileSize.addEventListener("change", () => saveNumberSetting("maxFileSizeMB", optMaxFileSize));
 
 // Load settings on startup

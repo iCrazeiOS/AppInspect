@@ -117,9 +117,7 @@ describe("extractDEB – well-formed archive", () => {
 		const base = makeTempDir("valid");
 		const destDir = path.join(base, "dest");
 
-		const tar = buildTar([
-			{ name: "./usr/lib/test.txt", data: Buffer.from("hello world", "utf-8") }
-		]);
+		const tar = buildTar([{ name: "./usr/lib/test.txt", data: Buffer.from("hello world", "utf-8") }]);
 		const debPath = path.join(base, "valid.deb");
 		fs.writeFileSync(
 			debPath,

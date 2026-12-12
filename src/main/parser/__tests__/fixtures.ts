@@ -386,8 +386,7 @@ export interface ArMemberSpec {
 export function arArchive(members: ArMemberSpec[]): Uint8Array {
 	const parts: Uint8Array[] = [new TextEncoder().encode("!<arch>\n")];
 	for (const member of members) {
-		const data =
-			typeof member.data === "string" ? new TextEncoder().encode(member.data) : member.data;
+		const data = typeof member.data === "string" ? new TextEncoder().encode(member.data) : member.data;
 		let name = member.name;
 		let body = data;
 		if (member.style === "bsd") {

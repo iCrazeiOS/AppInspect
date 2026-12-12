@@ -86,9 +86,7 @@ describe("strings", () => {
 
 			const sectionSize = pos - sectionOffset;
 			const sect = makeSection("__TEXT", "__cstring", sectionOffset, sectionSize);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 
@@ -113,9 +111,7 @@ describe("strings", () => {
 				...makeSection("__TEXT", "__cstring", realOffset, size),
 				offset: bufSize + 5_000_000 // past end of file, like otool reports
 			};
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 			expect(result.map((e) => e.value)).toContain("cachedString");
@@ -137,9 +133,7 @@ describe("strings", () => {
 
 			const sectionSize = pos - sectionOffset;
 			const sect = makeSection("__TEXT", "__cstring", sectionOffset, sectionSize);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 			expect(result).toHaveLength(1);
@@ -169,9 +163,7 @@ describe("strings", () => {
 			// __DATA segment: vmaddr 0x100000100, fileoff 256, size 256
 			const cfstringSectionOffset = 256;
 			const cfstringSection = makeSection("__DATA", "__cfstring", cfstringSectionOffset, 32);
-			const dataSeg = makeSegment("__DATA", 0x100000100n, 256n, 256n, 256n, [
-				cfstringSection
-			]);
+			const dataSeg = makeSegment("__DATA", 0x100000100n, 256n, 256n, 256n, [cfstringSection]);
 
 			// Write the CFString struct at offset 256:
 			//   isa (8 bytes) — don't care
@@ -185,13 +177,7 @@ describe("strings", () => {
 			const rebaseMap = new Map<number, bigint>();
 			rebaseMap.set(272, stringVmaddr); // data_ptr field offset -> resolved vmaddr
 
-			const result = extractStrings(
-				buf,
-				[cfstringSection],
-				[textSeg, dataSeg],
-				rebaseMap,
-				true
-			);
+			const result = extractStrings(buf, [cfstringSection], [textSeg, dataSeg], rebaseMap, true);
 
 			expect(result).toHaveLength(1);
 			expect(result[0]!.value).toBe("CFStringTest");
@@ -212,9 +198,7 @@ describe("strings", () => {
 
 			const sectionSize = pos - sectionOffset;
 			const sect = makeSection("__TEXT", "__ustring", sectionOffset, sectionSize);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 
@@ -235,9 +219,7 @@ describe("strings", () => {
 
 			const sectionSize = pos - sectionOffset;
 			const sect = makeSection("__TEXT", "__ustring", sectionOffset, sectionSize);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 
@@ -251,9 +233,7 @@ describe("strings", () => {
 			const bufSize = 256;
 			const buf = new ArrayBuffer(bufSize);
 			const sect = makeSection("__TEXT", "__cstring", 0, 0);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 			expect(result).toEqual([]);
@@ -293,13 +273,7 @@ describe("strings", () => {
 			const rebaseMap = new Map<number, bigint>();
 			rebaseMap.set(528, 0x100000000n + BigInt(cstringOffset));
 
-			const result = extractStrings(
-				buf,
-				[cstringSect, cfstringSect],
-				[textSeg, dataSeg],
-				rebaseMap,
-				true
-			);
+			const result = extractStrings(buf, [cstringSect, cfstringSect], [textSeg, dataSeg], rebaseMap, true);
 
 			// Should have only one entry for "SharedString"
 			const matches = result.filter((e) => e.value === "SharedString");
@@ -322,9 +296,7 @@ describe("strings", () => {
 
 			const sectionSize = pos - sectionOffset;
 			const sect = makeSection("__TEXT", "__objc_methname", sectionOffset, sectionSize);
-			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [
-				sect
-			]);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
 			const result = extractStrings(buf, [sect], [seg], new Map(), true);
 

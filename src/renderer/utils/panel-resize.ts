@@ -19,15 +19,7 @@ interface PanelResizeOptions {
 export function initPanelResize(
 	handle: HTMLElement,
 	getTargetEl: () => HTMLElement,
-	{
-		side,
-		min = 180,
-		max,
-		storageKey,
-		activeClass,
-		pinMinWidth = false,
-		restore = true
-	}: PanelResizeOptions
+	{ side, min = 180, max, storageKey, activeClass, pinMinWidth = false, restore = true }: PanelResizeOptions
 ): void {
 	if (restore) {
 		const saved = loadWidths(storageKey);

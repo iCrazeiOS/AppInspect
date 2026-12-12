@@ -113,8 +113,7 @@ export function renderObjC(
 		protocols: [],
 		protocolDetails: []
 	};
-	const isEmpty =
-		!objcData.classes?.length && !objcData.categories?.length && !objcData.protocols?.length;
+	const isEmpty = !objcData.classes?.length && !objcData.categories?.length && !objcData.protocols?.length;
 	if (isEmpty && !(browseAllBinaries && binaryCount > 1)) {
 		mountEmptyBinaryState(container, {
 			icon: "\u{1F3D7}",
@@ -192,9 +191,7 @@ export function renderObjC(
 	const totalMethods = allClasses.reduce((s, c) => s + c.methods.length, 0);
 	const statParts = [
 		formatCount(allClasses.length, "class", "classes"),
-		...(allCategories.length > 0
-			? [formatCount(allCategories.length, "category", "categories")]
-			: []),
+		...(allCategories.length > 0 ? [formatCount(allCategories.length, "category", "categories")] : []),
 		formatCount(totalMethods, "method"),
 		formatCount(allProtocols.length, "protocol")
 	];
@@ -207,17 +204,13 @@ export function renderObjC(
 	exportBtn.type = "button";
 	exportBtn.className = "cls-export-btn";
 	exportBtn.textContent = "Export Headers";
-	exportBtn.title =
-		"Write .h files for every class, category, and protocol in this binary to a folder";
+	exportBtn.title = "Write .h files for every class, category, and protocol in this binary to a folder";
 	exportBtn.addEventListener("click", async () => {
 		exportBtn.disabled = true;
 		try {
 			const result = await window.api.exportHeaders(sessionId);
 			if (result.success) {
-				showToast(
-					`Exported ${formatCount(result.files ?? 0, "header file")} to ${result.path}`,
-					"success"
-				);
+				showToast(`Exported ${formatCount(result.files ?? 0, "header file")} to ${result.path}`, "success");
 			}
 		} catch (err) {
 			console.error("[AppInspect] Header export failed:", err);
@@ -352,9 +345,7 @@ export function renderObjC(
 				const flags = caseSensitive ? "" : "i";
 				const re = isRegex ? new RegExp(term, flags) : null;
 				if (caseSensitive) {
-					filteredClasses = allClasses.filter((c) =>
-						re ? re.test(c.name) : c.name.includes(term)
-					);
+					filteredClasses = allClasses.filter((c) => (re ? re.test(c.name) : c.name.includes(term)));
 				} else {
 					const lower = term.toLowerCase();
 					filteredClasses = allClasses.filter((c) =>
@@ -526,9 +517,7 @@ export function renderObjC(
 			row.appendChild(binSpan);
 
 			row.addEventListener("click", () => {
-				const dropdown = document.getElementById(
-					"binary-dropdown"
-				) as HTMLSelectElement | null;
+				const dropdown = document.getElementById("binary-dropdown") as HTMLSelectElement | null;
 				const sameBinary = !dropdown || dropdown.value === String(result.binaryIndex);
 
 				if (sameBinary) {
@@ -631,12 +620,7 @@ export function renderObjC(
 
 	scrollContainer.addEventListener("keydown", (e: KeyboardEvent) => {
 		const target = e.target as HTMLElement;
-		if (
-			target.tagName === "INPUT" ||
-			target.tagName === "TEXTAREA" ||
-			target.tagName === "SELECT"
-		)
-			return;
+		if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
 		const total = xbin.active ? xbin.results.length : filteredClasses.length;
 		if (total === 0) return;
 
@@ -850,11 +834,7 @@ export function renderObjC(
 			selectedProtocol.optionalInstanceMethods.length > 0 ||
 			selectedProtocol.optionalClassMethods.length > 0;
 		const inheritedProtocols = selectedProtocol.protocols ?? [];
-		const hasProtocols = appendProtocolGroup(
-			methodListContainer,
-			inheritedProtocols,
-			"cls-proto-method-group"
-		);
+		const hasProtocols = appendProtocolGroup(methodListContainer, inheritedProtocols, "cls-proto-method-group");
 
 		if (!hasAnyMethods && properties.length === 0 && !hasProtocols) {
 			const hint = document.createElement("div");
@@ -923,11 +903,7 @@ export function renderObjC(
 
 		addMethodGroup("Required Instance Methods", selectedProtocol.instanceMethods, false);
 		addMethodGroup("Required Class Methods", selectedProtocol.classMethods, true);
-		addMethodGroup(
-			"Optional Instance Methods",
-			selectedProtocol.optionalInstanceMethods,
-			false
-		);
+		addMethodGroup("Optional Instance Methods", selectedProtocol.optionalInstanceMethods, false);
 		addMethodGroup("Optional Class Methods", selectedProtocol.optionalClassMethods, true);
 
 		methodListContainer.appendChild(methodList);
@@ -1195,18 +1171,12 @@ export function renderObjC(
 		countEl.className = "cls-detail-count";
 		countEl.textContent = [
 			formatCount(cls.methods.length, "method"),
-			...(properties.length > 0
-				? [formatCount(properties.length, "property", "properties")]
-				: []),
+			...(properties.length > 0 ? [formatCount(properties.length, "property", "properties")] : []),
 			...(ivars.length > 0 ? [formatCount(ivars.length, "ivar")] : [])
 		].join(" · ");
 		detailHeader.appendChild(countEl);
 
-		const hasProtocols = appendProtocolGroup(
-			methodListContainer,
-			cls.protocols ?? [],
-			"cls-member-group"
-		);
+		const hasProtocols = appendProtocolGroup(methodListContainer, cls.protocols ?? [], "cls-member-group");
 
 		const list = document.createElement("ul");
 		list.className = "cls-method-list";
@@ -1250,28 +1220,21 @@ export function renderObjC(
 				renderSidebar();
 			}
 		});
-		const instanceEntries = instanceMethods
-			.filter((m) => !matcher || matcher(m.signature))
-			.map(methodEntry);
-		const classEntries = classMethods
-			.filter((m) => !matcher || matcher(m.signature))
-			.map(methodEntry);
+		const instanceEntries = instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
+		const classEntries = classMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 
 		appendMemberGroup(list, "Properties", propEntries);
 		appendMemberGroup(list, "Instance variables", ivarEntries);
 		appendMemberGroup(list, "Instance methods", instanceEntries);
 		appendMemberGroup(list, "Class methods", classEntries);
 
-		const shown =
-			propEntries.length + ivarEntries.length + instanceEntries.length + classEntries.length;
+		const shown = propEntries.length + ivarEntries.length + instanceEntries.length + classEntries.length;
 		methodSearchBar.updateCount(shown, total);
 
 		if (shown === 0 && !hasProtocols) {
 			const hint = document.createElement("div");
 			hint.className = "cls-detail-hint";
-			hint.textContent = methodSearchTerm
-				? "No matching members."
-				: "No members for this class.";
+			hint.textContent = methodSearchTerm ? "No matching members." : "No members for this class.";
 			methodListContainer.appendChild(hint);
 			return;
 		}
@@ -1293,9 +1256,7 @@ export function renderObjC(
 		countEl.className = "cls-detail-count";
 		countEl.textContent = [
 			formatCount(cat.methods.length, "method"),
-			...(cat.properties.length > 0
-				? [formatCount(cat.properties.length, "property", "properties")]
-				: [])
+			...(cat.properties.length > 0 ? [formatCount(cat.properties.length, "property", "properties")] : [])
 		].join(" · ");
 		detailHeader.appendChild(countEl);
 
@@ -1306,11 +1267,7 @@ export function renderObjC(
 		const list = document.createElement("ul");
 		list.className = "cls-method-list";
 
-		const hasProtocols = appendProtocolGroup(
-			methodListContainer,
-			cat.protocols,
-			"cls-member-group"
-		);
+		const hasProtocols = appendProtocolGroup(methodListContainer, cat.protocols, "cls-member-group");
 
 		const propEntries = cat.properties
 			.filter((p) => !matcher || matcher(formatProperty(p)) || matcher(p.name))
@@ -1357,9 +1314,7 @@ export function renderObjC(
 		if (list.childElementCount === 0 && !hasProtocols) {
 			const hint = document.createElement("div");
 			hint.className = "cls-detail-hint";
-			hint.textContent = methodSearchTerm
-				? "No matching members."
-				: "No members in this category.";
+			hint.textContent = methodSearchTerm ? "No matching members." : "No members in this category.";
 			methodListContainer.appendChild(hint);
 		} else {
 			methodListContainer.appendChild(list);
@@ -1426,8 +1381,7 @@ export function renderObjC(
 				match.kind === "method"
 					? selectedMethod === match.method
 					: match.kind === "property"
-						? selectedMember?.kind === "property" &&
-							selectedMember.property === match.property
+						? selectedMember?.kind === "property" && selectedMember.property === match.property
 						: selectedMember?.kind === "ivar" && selectedMember.ivar === match.ivar;
 
 			const li = document.createElement("li");
@@ -1457,11 +1411,7 @@ export function renderObjC(
 	}
 
 	/** Append a collapsible "Conforms to" protocol badge group; returns false when there are none. */
-	function appendProtocolGroup(
-		container: HTMLElement,
-		protocols: string[],
-		headerClass: string
-	): boolean {
+	function appendProtocolGroup(container: HTMLElement, protocols: string[], headerClass: string): boolean {
 		if (protocols.length === 0) return false;
 
 		const section = document.createElement("div");
@@ -1552,8 +1502,7 @@ export function renderObjC(
 
 		const hookClassName = selectedClass?.name ?? selectedCategory?.className ?? "";
 		const displayOwner =
-			selectedClass?.name ??
-			(selectedCategory ? `${selectedCategory.className} (${selectedCategory.name})` : "");
+			selectedClass?.name ?? (selectedCategory ? `${selectedCategory.className} (${selectedCategory.name})` : "");
 		if (!selectedMethod || !hookClassName) {
 			sidebar.classList.remove("cls-sidebar--open");
 			sidebar.style.width = "";
@@ -1603,9 +1552,7 @@ export function renderObjC(
 			const copySelectorBtn = document.createElement("button");
 			copySelectorBtn.className = "cls-sb-btn";
 			copySelectorBtn.textContent = "Copy Selector";
-			copySelectorBtn.addEventListener("click", () =>
-				copyText(parsed.selector, "Copied selector")
-			);
+			copySelectorBtn.addEventListener("click", () => copyText(parsed.selector, "Copied selector"));
 			actions.appendChild(copySelectorBtn);
 
 			// Copy full signature
@@ -1682,9 +1629,7 @@ export function renderObjC(
 		const copyProtoBtn = document.createElement("button");
 		copyProtoBtn.className = "cls-sb-btn";
 		copyProtoBtn.textContent = "Copy Protocol Name";
-		copyProtoBtn.addEventListener("click", () =>
-			copyText(selectedProtocol!.name, "Copied protocol name")
-		);
+		copyProtoBtn.addEventListener("click", () => copyText(selectedProtocol!.name, "Copied protocol name"));
 		actions.appendChild(copyProtoBtn);
 
 		// Copy selector
@@ -1719,8 +1664,7 @@ export function renderObjC(
 
 		const sigBlock = document.createElement("div");
 		sigBlock.className = "cls-sb-sig";
-		const declaration =
-			member.kind === "property" ? formatProperty(member.property) : formatIvar(member.ivar);
+		const declaration = member.kind === "property" ? formatProperty(member.property) : formatIvar(member.ivar);
 		sigBlock.textContent = declaration;
 		inner.appendChild(sigBlock);
 

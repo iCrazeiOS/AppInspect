@@ -75,20 +75,12 @@ describe("hidden blocks", () => {
 	});
 
 	it("leaves hidden blocks out of role totals", () => {
-		const totals = roleTotals(
-			root,
-			{ code: 0, mlmodel: 0, file: 0, overhead: 0 },
-			(_anc, node) => node === b
-		);
+		const totals = roleTotals(root, { code: 0, mlmodel: 0, file: 0, overhead: 0 }, (_anc, node) => node === b);
 		expect(totals.file).toBe(6);
 	});
 
 	it("leaves a hidden group's whole subtree out of role totals", () => {
-		const totals = roleTotals(
-			root,
-			{ code: 0, mlmodel: 0, file: 0, overhead: 0 },
-			(_anc, node) => node === folder
-		);
+		const totals = roleTotals(root, { code: 0, mlmodel: 0, file: 0, overhead: 0 }, (_anc, node) => node === folder);
 		expect(totals.file).toBe(0);
 	});
 });

@@ -161,14 +161,12 @@ export async function renderTreemapPng(
 	const keyHeaderHeight = key.length > 0 ? 70 : 0;
 	const keyRows = Math.ceil(key.length / KEY_COLUMNS);
 	const width = MAP_WIDTH + PADDING * 2;
-	const fullHeight =
-		PADDING + titleHeight + MAP_HEIGHT + keyHeaderHeight + keyRows * KEY_ROW_HEIGHT + PADDING;
+	const fullHeight = PADDING + titleHeight + MAP_HEIGHT + keyHeaderHeight + keyRows * KEY_ROW_HEIGHT + PADDING;
 	const height = Math.min(fullHeight, MAX_CANVAS_HEIGHT);
 	const visibleRows = Math.max(
 		0,
-		Math.floor(
-			(height - PADDING * 2 - titleHeight - MAP_HEIGHT - keyHeaderHeight) / KEY_ROW_HEIGHT
-		) - (height < fullHeight ? 1 : 0)
+		Math.floor((height - PADDING * 2 - titleHeight - MAP_HEIGHT - keyHeaderHeight) / KEY_ROW_HEIGHT) -
+			(height < fullHeight ? 1 : 0)
 	);
 
 	const page = document.createElement("canvas");

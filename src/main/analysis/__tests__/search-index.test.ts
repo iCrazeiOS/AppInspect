@@ -98,8 +98,7 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 			libraries: [],
 			swift
 		};
-		(session as unknown as { searchIndex: Map<number, BinarySearchIndex> }).searchIndex =
-			new Map([[0, entry]]);
+		(session as unknown as { searchIndex: Map<number, BinarySearchIndex> }).searchIndex = new Map([[0, entry]]);
 		return session;
 	}
 
@@ -112,9 +111,7 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 
 	it("honours case sensitivity and regex", async () => {
 		const session = await sessionWithSwift(["Sample.Foo.Bar", "Other.Baz"]);
-		expect(await session.searchAllBinaries("foo", "swift", () => {}, false, true)).toHaveLength(
-			0
-		);
+		expect(await session.searchAllBinaries("foo", "swift", () => {}, false, true)).toHaveLength(0);
 		const re = await session.searchAllBinaries("^Other\\.", "swift", () => {}, true, true);
 		expect(re.map((r) => r.match)).toEqual(["Other.Baz"]);
 	});

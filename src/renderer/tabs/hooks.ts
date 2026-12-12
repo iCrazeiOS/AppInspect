@@ -54,11 +54,7 @@ export function renderHooks(container: HTMLElement, data: unknown): void {
 	if (hooks.hookedClasses.length) {
 		const info = document.createElement("span");
 		info.className = "hooks-stat";
-		info.textContent = formatCount(
-			hooks.hookedClasses.length,
-			"hooked class",
-			"hooked classes"
-		);
+		info.textContent = formatCount(hooks.hookedClasses.length, "hooked class", "hooked classes");
 		summary.appendChild(info);
 	}
 

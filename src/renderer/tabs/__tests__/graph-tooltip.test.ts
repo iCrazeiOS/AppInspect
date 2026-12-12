@@ -105,9 +105,7 @@ describe("buildTooltipFragment", () => {
 		// one "/" text node + one <wbr> per separator
 		const slashCount = id.split("/").length - 1;
 		expect(strong.children.filter((c) => c.tag === "wbr")).toHaveLength(slashCount);
-		expect(strong.children.filter((c) => c.tag === "#text" && c.text === "/")).toHaveLength(
-			slashCount
-		);
+		expect(strong.children.filter((c) => c.tag === "#text" && c.text === "/")).toHaveLength(slashCount);
 
 		// version line present, then the type line with the weak suffix
 		expect(childAt(frag, 2).text).toBe("Version: 1.2.3");

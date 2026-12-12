@@ -238,11 +238,7 @@ function decodeLDR64(insn: number): { rt: number; rn: number; offset: number } |
  * This is the common pattern in THUMB-2 code.
  * Note: THUMB PC is instruction address + 4, aligned to 4.
  */
-function decodeThumb2_LDR_PC(
-	hw1: number,
-	hw2: number,
-	pc: bigint
-): { rd: number; target: bigint } | null {
+function decodeThumb2_LDR_PC(hw1: number, hw2: number, pc: bigint): { rd: number; target: bigint } | null {
 	// LDR.W Rt, [PC, #imm12] or LDR.W Rt, [PC, #-imm12]
 	// Encoding: 1111 1000 U 101 1111 | Rt [imm12]
 	// hw1: F8DF (add) or F85F (subtract)
@@ -319,10 +315,7 @@ function decodeThumb16_LDR_PC(hw: number, pc: bigint): { rd: number; target: big
  * Decode x86 MOV EAX, [addr] - direct load to EAX.
  * Opcode: A1 [addr32]
  */
-function decodeX86_MOV_EAX_mem(
-	bytes: Uint8Array,
-	offset: number
-): { address: number; length: number } | null {
+function decodeX86_MOV_EAX_mem(bytes: Uint8Array, offset: number): { address: number; length: number } | null {
 	if (offset >= bytes.length) return null;
 	if (bytes[offset] !== 0xa1) return null;
 	if (offset + 5 > bytes.length) return null;
@@ -873,12 +866,7 @@ function isStringStart(ctx: XrefContext, bytes: Uint8Array, vmaddr: bigint): boo
  * Shift such targets onto the string they name: when the target is not itself a
  * string start, or when the referencing function is Swift code.
  */
-function swiftLiteralTarget(
-	ctx: XrefContext,
-	bytes: Uint8Array,
-	target: bigint,
-	pc: bigint
-): bigint {
+function swiftLiteralTarget(ctx: XrefContext, bytes: Uint8Array, target: bigint, pc: bigint): bigint {
 	const shifted = target + SWIFT_LITERAL_BIAS;
 	if (!isStringStart(ctx, bytes, shifted)) return target;
 	if (!isStringStart(ctx, bytes, target)) return shifted;
@@ -907,15 +895,7 @@ export function buildStringXrefMap(
 	cputype: number = CPU_TYPE_ARM64,
 	is64Bit: boolean = true
 ): Map<number, string[]> {
-	const ctx = createXrefContext(
-		buffer,
-		segments,
-		functionStarts,
-		symbols,
-		littleEndian,
-		rebaseMap,
-		is64Bit
-	);
+	const ctx = createXrefContext(buffer, segments, functionStarts, symbols, littleEndian, rebaseMap, is64Bit);
 	if (!ctx) return new Map();
 
 	// Dispatch to architecture-specific scanner

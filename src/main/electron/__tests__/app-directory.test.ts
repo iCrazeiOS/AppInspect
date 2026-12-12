@@ -105,9 +105,7 @@ describe("readAppDirectoryTextFiles", () => {
 			return; // symlink creation may require privileges
 		}
 
-		expect(readAppDirectoryTextFiles(appDir, LIMITS).map((file) => file.relativePath)).toEqual([
-			"app/main.js"
-		]);
+		expect(readAppDirectoryTextFiles(appDir, LIMITS).map((file) => file.relativePath)).toEqual(["app/main.js"]);
 	});
 });
 

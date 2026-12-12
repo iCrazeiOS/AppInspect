@@ -86,12 +86,7 @@ describe("extractIPA", () => {
 		expect(fs.existsSync(infoPlist)).toBe(true);
 
 		// Verify framework
-		const fwBinary = path.join(
-			appDir,
-			"Frameworks",
-			"SomeFramework.framework",
-			"SomeFramework"
-		);
+		const fwBinary = path.join(appDir, "Frameworks", "SomeFramework.framework", "SomeFramework");
 		expect(fs.existsSync(fwBinary)).toBe(true);
 	});
 
@@ -119,10 +114,7 @@ describe("extractIPA", () => {
 		const tmpDir = makeTempDir("nofile");
 		tempDirs.push(tmpDir);
 
-		const result = await extractIPA(
-			path.join(tmpDir, "does-not-exist.ipa"),
-			path.join(tmpDir, "out")
-		);
+		const result = await extractIPA(path.join(tmpDir, "does-not-exist.ipa"), path.join(tmpDir, "out"));
 
 		expect(result.success).toBe(false);
 	});
@@ -285,10 +277,7 @@ describe("discoverMacOSBinaries – CFBundleExecutable traversal", () => {
 		fs.mkdirSync(macosDir, { recursive: true });
 		fs.mkdirSync(pluginMacosDir, { recursive: true });
 
-		fs.writeFileSync(
-			path.join(appDir, "Contents", "Info.plist"),
-			plistWithExecutable("TestApp")
-		);
+		fs.writeFileSync(path.join(appDir, "Contents", "Info.plist"), plistWithExecutable("TestApp"));
 		fs.writeFileSync(path.join(macosDir, "TestApp"), machO);
 
 		// A Mach-O outside the bundle that the traversal would otherwise reach.
@@ -296,10 +285,7 @@ describe("discoverMacOSBinaries – CFBundleExecutable traversal", () => {
 		fs.writeFileSync(outsidePath, machO);
 
 		const escapePath = path.relative(pluginMacosDir, outsidePath).split(path.sep).join("/");
-		fs.writeFileSync(
-			path.join(pluginDir, "Contents", "Info.plist"),
-			plistWithExecutable(escapePath)
-		);
+		fs.writeFileSync(path.join(pluginDir, "Contents", "Info.plist"), plistWithExecutable(escapePath));
 
 		const binaries = discoverMacOSBinaries(appDir);
 
@@ -317,15 +303,9 @@ describe("discoverMacOSBinaries – CFBundleExecutable traversal", () => {
 		fs.mkdirSync(macosDir, { recursive: true });
 		fs.mkdirSync(path.join(pluginDir, "Contents", "MacOS"), { recursive: true });
 
-		fs.writeFileSync(
-			path.join(appDir, "Contents", "Info.plist"),
-			plistWithExecutable("TestApp")
-		);
+		fs.writeFileSync(path.join(appDir, "Contents", "Info.plist"), plistWithExecutable("TestApp"));
 		fs.writeFileSync(path.join(macosDir, "TestApp"), machO);
-		fs.writeFileSync(
-			path.join(pluginDir, "Contents", "Info.plist"),
-			plistWithExecutable("WidgetExt")
-		);
+		fs.writeFileSync(path.join(pluginDir, "Contents", "Info.plist"), plistWithExecutable("WidgetExt"));
 		fs.writeFileSync(path.join(pluginDir, "Contents", "MacOS", "WidgetExt"), machO);
 
 		const binaries = discoverMacOSBinaries(appDir);

@@ -67,11 +67,7 @@ exec "$0" "$@"
  * spin forever. Node's own `timeout` sends SIGTERM and only kills the direct
  * child, so use SIGKILL and track the process group.
  */
-export function runSystemTool(
-	command: string,
-	args: string[],
-	options: SystemExecOptions
-): Promise<void> {
+export function runSystemTool(command: string, args: string[], options: SystemExecOptions): Promise<void> {
 	const [file, fileArgs] =
 		process.platform === "win32"
 			? [command, args]

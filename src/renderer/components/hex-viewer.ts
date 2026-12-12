@@ -272,8 +272,7 @@ export class HexViewer {
 
 		// Adjust scroll position to keep roughly the same data in view
 		if (this.scrollContainer && oldBytesPerRow !== best) {
-			const topByte =
-				Math.floor(this.scrollContainer.scrollTop / ROW_HEIGHT) * oldBytesPerRow;
+			const topByte = Math.floor(this.scrollContainer.scrollTop / ROW_HEIGHT) * oldBytesPerRow;
 			const newRow = Math.floor(topByte / this.bytesPerRow);
 			this.scrollContainer.scrollTop = newRow * ROW_HEIGHT;
 		}
@@ -312,10 +311,7 @@ export class HexViewer {
 		gotoInput.addEventListener("keydown", (e) => {
 			if (e.key === "Enter") {
 				const raw = gotoInput.value.trim();
-				const offset =
-					raw.startsWith("0x") || raw.startsWith("0X")
-						? parseInt(raw, 16)
-						: parseInt(raw, 10);
+				const offset = raw.startsWith("0x") || raw.startsWith("0X") ? parseInt(raw, 16) : parseInt(raw, 10);
 				if (!Number.isNaN(offset)) this.scrollToOffset(offset);
 			}
 		});
@@ -391,9 +387,7 @@ export class HexViewer {
 			modeBtn.textContent = this.searchMode === "hex" ? "Hex" : "Text";
 			caseBtn.style.display = this.searchMode === "hex" ? "none" : "";
 			input.placeholder =
-				this.searchMode === "hex"
-					? "Search hex bytes (e.g. CF FA ED FE)"
-					: "Search text (e.g. dyld)";
+				this.searchMode === "hex" ? "Search hex bytes (e.g. CF FA ED FE)" : "Search text (e.g. dyld)";
 			if (input.value.trim()) this.executeSearch(input.value);
 		});
 		bar.appendChild(modeBtn);
@@ -602,19 +596,13 @@ export class HexViewer {
 		}
 	}
 
-	private buildRow(
-		fileOffset: number,
-		bytes: (number | undefined)[],
-		regionByteOffset: number
-	): HTMLElement {
+	private buildRow(fileOffset: number, bytes: (number | undefined)[], regionByteOffset: number): HTMLElement {
 		const row = el("div", "hv-row");
 		row.style.height = `${ROW_HEIGHT}px`;
 
 		// Offset column
 		const offsetText =
-			this.offsetMode === "hex"
-				? `0x${hexOffset(fileOffset)}`
-				: String(fileOffset).padStart(10, "0");
+			this.offsetMode === "hex" ? `0x${hexOffset(fileOffset)}` : String(fileOffset).padStart(10, "0");
 		row.appendChild(el("span", "hv-offset", offsetText));
 
 		// Hex column
@@ -836,9 +824,7 @@ export class HexViewer {
 		} else {
 			this.matchInfoEl.classList.remove("hv-match-count--error");
 			if (!hasMatches) {
-				const input = this.root?.querySelector(
-					".hv-search-input"
-				) as HTMLInputElement | null;
+				const input = this.root?.querySelector(".hv-search-input") as HTMLInputElement | null;
 				this.matchInfoEl.textContent = input?.value.trim() ? "No results" : "";
 				this.matchInfoEl.style.cursor = "";
 			} else {

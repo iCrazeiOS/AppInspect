@@ -89,13 +89,7 @@ export function doCrossBinarySearch(
 		state.loading = true;
 		onResults();
 		try {
-			state.results = await window.api.searchAllBinaries(
-				sessionId,
-				term,
-				section,
-				isRegex,
-				caseSensitive
-			);
+			state.results = await window.api.searchAllBinaries(sessionId, term, section, isRegex, caseSensitive);
 		} catch {
 			state.results = [];
 		}

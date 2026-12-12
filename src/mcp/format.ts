@@ -8,12 +8,7 @@
 import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import type { SectionName } from "../shared/ipc-types";
-import type {
-	AnalysisResult,
-	LibraryGraphData,
-	LibraryGraphNode,
-	SwiftMetadata
-} from "../shared/types";
+import type { AnalysisResult, LibraryGraphData, LibraryGraphNode, SwiftMetadata } from "../shared/types";
 
 export const DEFAULT_LIMIT = 200;
 
@@ -37,13 +32,7 @@ export const SECTION_NAMES = [
 export type DetailSectionName = (typeof SECTION_NAMES)[number];
 
 /** Sections that return filterable/paginatable arrays */
-export const PAGINATED_SECTIONS = new Set<DetailSectionName>([
-	"strings",
-	"symbols",
-	"objc",
-	"swift",
-	"libraries"
-]);
+export const PAGINATED_SECTIONS = new Set<DetailSectionName>(["strings", "symbols", "objc", "swift", "libraries"]);
 
 // ── BigInt serialisation ─────────────────────────────────────────────
 
@@ -129,9 +118,7 @@ export function buildPaginatedResult(
 					(t) =>
 						t.fullName.toLowerCase().includes(lower) ||
 						(t.methods?.some(
-							(m) =>
-								m.name.toLowerCase().includes(lower) ||
-								m.symbol?.toLowerCase().includes(lower)
+							(m) => m.name.toLowerCase().includes(lower) || m.symbol?.toLowerCase().includes(lower)
 						) ??
 							false)
 				)
@@ -139,9 +126,7 @@ export function buildPaginatedResult(
 		const total = types.length;
 		const sliced = sanitize(types.slice(offset, offset + limit));
 		const returnedNames = new Set(sliced.map((t) => t.fullName));
-		const conformances = sanitize(
-			swift.conformances.filter((c) => returnedNames.has(c.typeName)).slice(0, 5000)
-		);
+		const conformances = sanitize(swift.conformances.filter((c) => returnedNames.has(c.typeName)).slice(0, 5000));
 		return {
 			total,
 			offset,
@@ -181,9 +166,7 @@ export function buildPaginatedResult(
 		result.classes = sliced;
 		result.categories = sanitize((data as { categories: unknown[] }).categories ?? []);
 		result.protocols = sanitize((data as { protocols: unknown[] }).protocols);
-		result.protocolDetails = sanitize(
-			(data as { protocolDetails?: unknown[] }).protocolDetails ?? []
-		);
+		result.protocolDetails = sanitize((data as { protocolDetails?: unknown[] }).protocolDetails ?? []);
 	} else {
 		result.data = sliced;
 	}
@@ -233,8 +216,7 @@ export function parseHexPattern(pattern: string): number[] {
 		}
 		if (digits.length % 2 !== 0) throw new Error("Pattern has an odd number of hex digits.");
 		bytes = [];
-		for (let i = 0; i < digits.length; i += 2)
-			bytes.push(Number.parseInt(digits.slice(i, i + 2), 16));
+		for (let i = 0; i < digits.length; i += 2) bytes.push(Number.parseInt(digits.slice(i, i + 2), 16));
 	}
 	if (bytes.length === 0) throw new Error("Pattern is empty.");
 	if (bytes.length > MAX_HEX_PATTERN_BYTES) {

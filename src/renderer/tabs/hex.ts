@@ -31,11 +31,7 @@ const S_THREAD_LOCAL_ZEROFILL = 0x12;
 
 function isZerofillSection(flags: number): boolean {
 	const sectionType = flags & 0xff;
-	return (
-		sectionType === S_ZEROFILL ||
-		sectionType === S_GB_ZEROFILL ||
-		sectionType === S_THREAD_LOCAL_ZEROFILL
-	);
+	return sectionType === S_ZEROFILL || sectionType === S_GB_ZEROFILL || sectionType === S_THREAD_LOCAL_ZEROFILL;
 }
 
 function buildRegions(loadCommands: LoadCommand[]): Region[] {
@@ -106,11 +102,7 @@ function buildRegions(loadCommands: LoadCommand[]): Region[] {
 	return regions;
 }
 
-export function renderHex(
-	container: HTMLElement,
-	data: HexTabData | null,
-	sessionId: string
-): void {
+export function renderHex(container: HTMLElement, data: HexTabData | null, sessionId: string): void {
 	container.innerHTML = "";
 
 	if (activeHexViewer) {
@@ -185,8 +177,7 @@ export function renderHex(
 		let best = -1;
 		for (let i = 0; i < regions.length; i++) {
 			const region = regions[i]!;
-			if (target.offset < region.offset || target.offset >= region.offset + region.size)
-				continue;
+			if (target.offset < region.offset || target.offset >= region.offset + region.size) continue;
 			if (best < 0 || region.size < regions[best]!.size) best = i;
 		}
 		if (best < 0 && regions[0]?.offset === 0) best = 0;

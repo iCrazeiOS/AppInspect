@@ -43,10 +43,7 @@ function buildEntitlementsXml(entries: Record<string, unknown>): string {
  * The entire buffer is prefixed with `prefixSize` bytes of zeros
  * to simulate the SuperBlob living at an offset within a larger file.
  */
-function buildSuperBlob(
-	subBlobs: Array<{ type: number; data: Uint8Array }>,
-	prefixSize: number = 0
-): ArrayBuffer {
+function buildSuperBlob(subBlobs: Array<{ type: number; data: Uint8Array }>, prefixSize: number = 0): ArrayBuffer {
 	// SuperBlob header: magic(4) + length(4) + count(4) = 12 bytes
 	// BlobIndex entries: count * 8 bytes
 	const headerSize = 12 + subBlobs.length * 8;
@@ -192,9 +189,7 @@ describe("parseCodeSignature", () => {
 
 		expect(data.entitlements).not.toBeNull();
 		expect(data.entitlements!["com.apple.security.app-sandbox"]).toBe(true);
-		expect(data.entitlements!["com.apple.application-identifier"]).toBe(
-			"TEAM123.com.example.app"
-		);
+		expect(data.entitlements!["com.apple.application-identifier"]).toBe("TEAM123.com.example.app");
 
 		expect(data.codeDirectory).not.toBeNull();
 		expect(data.codeDirectory!.teamID).toBe("TEAM123ABC");

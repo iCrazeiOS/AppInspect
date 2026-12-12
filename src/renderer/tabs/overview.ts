@@ -66,11 +66,7 @@ function buildHardeningRow(
 	const neutral = !enabled && neutralNote !== undefined;
 	const indicator = el(
 		"span",
-		enabled
-			? "ov-check ov-check--pass"
-			: neutral
-				? "ov-check ov-check--na"
-				: "ov-check ov-check--fail"
+		enabled ? "ov-check ov-check--pass" : neutral ? "ov-check ov-check--na" : "ov-check ov-check--fail"
 	);
 	indicator.textContent = enabled ? "\u2713" : neutral ? "\u2013" : "\u2717";
 	if (neutral) row.title = neutralNote;
@@ -90,11 +86,7 @@ function buildCard(title: string, ...children: HTMLElement[]): HTMLElement {
 
 // ── Main render ──
 
-export function renderOverview(
-	container: HTMLElement,
-	data: OverviewData | null,
-	sessionId: string = ""
-): void {
+export function renderOverview(container: HTMLElement, data: OverviewData | null, sessionId: string = ""): void {
 	container.innerHTML = "";
 
 	if (!data) {
@@ -122,9 +114,7 @@ export function renderOverview(
 	const fileType = decodeFileType(header.filetype);
 
 	const encrypted = encryptionInfo ? encryptionInfo.cryptid !== 0 : false;
-	const encBadge = encrypted
-		? buildBadge("Encrypted", "red")
-		: buildBadge("Not Encrypted", "green");
+	const encBadge = encrypted ? buildBadge("Encrypted", "red") : buildBadge("Not Encrypted", "green");
 
 	const teamId = data.teamId ?? "N/A";
 	const uuid = data.uuid ?? "N/A";
@@ -139,16 +129,12 @@ export function renderOverview(
 			debItems.push(buildKV("Version", String(debControl.version || "N/A")));
 			debItems.push(buildKV("Architecture", String(debControl.architecture || "N/A")));
 			if (debControl.author) debItems.push(buildKV("Author", String(debControl.author)));
-			if (debControl.maintainer)
-				debItems.push(buildKV("Maintainer", String(debControl.maintainer)));
+			if (debControl.maintainer) debItems.push(buildKV("Maintainer", String(debControl.maintainer)));
 			if (debControl.section) debItems.push(buildKV("Section", String(debControl.section)));
 			if (debControl.depends) debItems.push(buildKV("Depends", String(debControl.depends)));
-			if (debControl.description)
-				debItems.push(buildKV("Description", String(debControl.description)));
+			if (debControl.description) debItems.push(buildKV("Description", String(debControl.description)));
 			if (debControl.installedSize) {
-				debItems.push(
-					buildKV("Installed Size", formatSize(Number(debControl.installedSize) * 1024))
-				);
+				debItems.push(buildKV("Installed Size", formatSize(Number(debControl.installedSize) * 1024)));
 			}
 		}
 		wrapper.appendChild(buildCard("Package Info", ...debItems));
@@ -174,8 +160,7 @@ export function renderOverview(
 	} else if (sourceType === "app") {
 		// ── macOS .app Bundle Summary card ──
 		const bundleId = infoPlist?.CFBundleIdentifier ?? "N/A";
-		const displayName =
-			infoPlist?.CFBundleDisplayName ?? infoPlist?.CFBundleName ?? ipa?.appName ?? "N/A";
+		const displayName = infoPlist?.CFBundleDisplayName ?? infoPlist?.CFBundleName ?? ipa?.appName ?? "N/A";
 		const version = infoPlist?.CFBundleShortVersionString ?? "N/A";
 		const buildNumber = infoPlist?.CFBundleVersion ?? "N/A";
 		const lsMinSys = infoPlist?.LSMinimumSystemVersion;
@@ -203,9 +188,7 @@ export function renderOverview(
 		// Show detected frameworks
 		if (appFrameworks && appFrameworks.length > 0) {
 			const fwRow = el("div", "ov-kv");
-			fwRow.appendChild(
-				el("span", "ov-kv-label", appFrameworks.length > 1 ? "Frameworks" : "Framework")
-			);
+			fwRow.appendChild(el("span", "ov-kv-label", appFrameworks.length > 1 ? "Frameworks" : "Framework"));
 			const badgeWrap = el("span", "ov-badge-group");
 			for (const fw of appFrameworks) {
 				badgeWrap.appendChild(buildBadge(fw, "yellow"));
@@ -229,9 +212,7 @@ export function renderOverview(
 
 			if (info.integrity) {
 				const enforced = (info.fuses ?? []).some(
-					(fuse) =>
-						fuse.name === "EnableEmbeddedAsarIntegrityValidation" &&
-						fuse.state === "enabled"
+					(fuse) => fuse.name === "EnableEmbeddedAsarIntegrityValidation" && fuse.state === "enabled"
 				);
 				const integrityRow = el("div", "ov-kv");
 				integrityRow.appendChild(el("span", "ov-kv-label", "Integrity"));
@@ -247,9 +228,7 @@ export function renderOverview(
 
 			const fuses = info.fuses ?? [];
 			const enabled = fuses.filter((fuse) => fuse.state === "enabled").length;
-			electronItems.push(
-				buildKV("Fuses Enabled", fuses.length > 0 ? `${enabled} of ${fuses.length}` : "N/A")
-			);
+			electronItems.push(buildKV("Fuses Enabled", fuses.length > 0 ? `${enabled} of ${fuses.length}` : "N/A"));
 			electronItems.push(buildKV("Source Maps", String(info.sourceMaps?.length ?? 0)));
 
 			const addons = info.nativeAddons ?? [];
@@ -291,19 +270,13 @@ export function renderOverview(
 				: "";
 			const platformLabel = XCF_PLATFORM_NAMES[lib.platform] ?? lib.platform;
 			value.appendChild(
-				el(
-					"span",
-					"ov-kv-value",
-					`${platformLabel}${variant} · ${lib.architectures.join(", ")}`
-				)
+				el("span", "ov-kv-value", `${platformLabel}${variant} · ${lib.architectures.join(", ")}`)
 			);
 			if (lib.isStatic) value.appendChild(buildBadge("Static", "yellow"));
 			row.appendChild(value);
 			return row;
 		});
-		wrapper.appendChild(
-			buildCard(`${plural(libraries.length, "Slice")} (${libraries.length})`, ...sliceItems)
-		);
+		wrapper.appendChild(buildCard(`${plural(libraries.length, "Slice")} (${libraries.length})`, ...sliceItems));
 	} else if (sourceType === "staticlib") {
 		// ── Static Library card ──
 		const memberCount = ipa?.binaries?.length ?? 0;
@@ -324,10 +297,7 @@ export function renderOverview(
 		const folderName = (data.filePath ?? "").split(/[\\/]/).pop() ?? "N/A";
 		const folderItems: HTMLElement[] = [
 			buildKV("Folder", folderName),
-			buildKV(
-				plural(ipa?.binaries?.length ?? 0, "Binary", "Binaries"),
-				String(ipa?.binaries?.length ?? 0)
-			),
+			buildKV(plural(ipa?.binaries?.length ?? 0, "Binary", "Binaries"), String(ipa?.binaries?.length ?? 0)),
 			buildKV("Architecture", arch),
 			buildKV("File Type", fileType),
 			buildKV("UUID", String(uuid))
@@ -343,8 +313,7 @@ export function renderOverview(
 	} else {
 		// ── IPA App Summary card (existing) ──
 		const bundleId = infoPlist?.CFBundleIdentifier ?? "N/A";
-		const displayName =
-			infoPlist?.CFBundleDisplayName ?? infoPlist?.CFBundleName ?? ipa?.appName ?? "N/A";
+		const displayName = infoPlist?.CFBundleDisplayName ?? infoPlist?.CFBundleName ?? ipa?.appName ?? "N/A";
 		const version = infoPlist?.CFBundleShortVersionString ?? "N/A";
 		const buildNumber = infoPlist?.CFBundleVersion ?? "N/A";
 
@@ -358,18 +327,12 @@ export function renderOverview(
 		];
 		if (platformName) summaryItems.push(buildKV("Platform", platformName));
 		summaryItems.push(buildKV(minOSLabel, String(minOS)));
-		summaryItems.push(
-			buildKV("Architecture", arch),
-			buildKV("File Type", fileType),
-			buildKV("UUID", String(uuid))
-		);
+		summaryItems.push(buildKV("Architecture", arch), buildKV("File Type", fileType), buildKV("UUID", String(uuid)));
 
 		// Show detected frameworks
 		if (appFrameworks && appFrameworks.length > 0) {
 			const fwRow = el("div", "ov-kv");
-			fwRow.appendChild(
-				el("span", "ov-kv-label", appFrameworks.length > 1 ? "Frameworks" : "Framework")
-			);
+			fwRow.appendChild(el("span", "ov-kv-label", appFrameworks.length > 1 ? "Frameworks" : "Framework"));
 			const badgeWrap = el("span", "ov-badge-group");
 			for (const fw of appFrameworks) {
 				badgeWrap.appendChild(buildBadge(fw, "yellow"));
@@ -412,9 +375,7 @@ export function renderOverview(
 	// PIE is a property of linked images; an object file (static library member) has none yet
 	const isObjectFile = header.filetype === MH_OBJECT;
 	const hardeningItems = [
-		...(isObjectFile
-			? []
-			: [buildHardeningRow("PIE (Position Independent)", hardening.pie, "pie")]),
+		...(isObjectFile ? [] : [buildHardeningRow("PIE (Position Independent)", hardening.pie, "pie")]),
 		buildHardeningRow(
 			"ARC (Automatic Reference Counting)",
 			hardening.arc,
@@ -441,10 +402,7 @@ export function renderOverview(
 	// ── Hooks summary (compact — full detail in Hooks tab) ──
 	const hooks = data.hooks;
 
-	if (
-		hooks &&
-		(hooks.frameworks?.length || hooks.hookedClasses?.length || hooks.targetBundles?.length)
-	) {
+	if (hooks && (hooks.frameworks?.length || hooks.hookedClasses?.length || hooks.targetBundles?.length)) {
 		const hookItems: HTMLElement[] = [];
 
 		if (hooks.frameworks?.length) {
@@ -467,12 +425,9 @@ export function renderOverview(
 	if (profile) {
 		const provItems: HTMLElement[] = [];
 		if (profile.teamName) provItems.push(buildKV("Team Name", String(profile.teamName)));
-		if (profile.expirationDate)
-			provItems.push(buildKV("Expiration", String(profile.expirationDate)));
-		if (profile.deviceCount != null)
-			provItems.push(buildKV("Device Count", String(profile.deviceCount)));
-		if (profile.devices)
-			provItems.push(buildKV("Device Count", String(profile.devices.length)));
+		if (profile.expirationDate) provItems.push(buildKV("Expiration", String(profile.expirationDate)));
+		if (profile.deviceCount != null) provItems.push(buildKV("Device Count", String(profile.deviceCount)));
+		if (profile.devices) provItems.push(buildKV("Device Count", String(profile.devices.length)));
 		if (provItems.length > 0) {
 			wrapper.appendChild(buildCard("Provisioning Profile", ...provItems));
 		}
@@ -487,9 +442,7 @@ export function renderOverview(
 			const card = wrapper.querySelector<HTMLElement>("#ov-card-hardening");
 			if (!card) return;
 			card.scrollIntoView({ block: "center" });
-			const row = target.key
-				? card.querySelector<HTMLElement>(`[data-hardening="${target.key}"]`)
-				: null;
+			const row = target.key ? card.querySelector<HTMLElement>(`[data-hardening="${target.key}"]`) : null;
 			const highlight = row ?? card;
 			highlight.classList.add("ov-jump");
 			setTimeout(() => highlight.classList.remove("ov-jump"), 1600);

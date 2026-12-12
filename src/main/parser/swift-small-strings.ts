@@ -100,11 +100,7 @@ function findTextSection(segments: Segment64[]): Section64 | null {
 	return null;
 }
 
-function scanConstantSections(
-	bytes: Uint8Array,
-	segments: Segment64[],
-	hits: SmallStringHit[]
-): void {
+function scanConstantSections(bytes: Uint8Array, segments: Segment64[], hits: SmallStringHit[]): void {
 	for (const seg of segments) {
 		for (const sect of seg.sections) {
 			const sectname = sect.sectname.trim();
@@ -163,11 +159,7 @@ function scanArm64(view: DataView, start: number, end: number, hits: SmallString
 		const insn = view.getUint32(off, true);
 
 		// BL, RET and unconditional B end the current basic block.
-		if (
-			(insn & 0xfc000000) === 0x94000000 ||
-			insn === 0xd65f03c0 ||
-			(insn & 0x7c000000) === 0x14000000
-		) {
+		if ((insn & 0xfc000000) === 0x94000000 || insn === 0xd65f03c0 || (insn & 0x7c000000) === 0x14000000) {
 			regs.clear();
 			prev = null;
 			continue;
@@ -226,13 +218,7 @@ function scanArm64(view: DataView, start: number, end: number, hits: SmallString
 
 const X86_PAIR_WINDOW = 16;
 
-function scanX86_64(
-	view: DataView,
-	bytes: Uint8Array,
-	start: number,
-	end: number,
-	hits: SmallStringHit[]
-): void {
+function scanX86_64(view: DataView, bytes: Uint8Array, start: number, end: number, hits: SmallStringHit[]): void {
 	const scratch = new Uint8Array(SIZE);
 	let prev: Word | null = null;
 
@@ -278,12 +264,7 @@ function scanX86_64(
 	}
 }
 
-function emitX86Pair(
-	prev: Word | null,
-	word: Word,
-	scratch: Uint8Array,
-	hits: SmallStringHit[]
-): Word {
+function emitX86Pair(prev: Word | null, word: Word, scratch: Uint8Array, hits: SmallStringHit[]): Word {
 	if (prev && word.firstOff - prev.endOff <= X86_PAIR_WINDOW) {
 		const value = pairValue(prev.value, word.value, scratch);
 		if (value !== null) {

@@ -73,11 +73,7 @@ function readFiles(appBundlePath: string): BundleFileEntry[] {
 
 			if (entry.isDirectory()) {
 				// Skip known binary-only directories
-				if (
-					entry.name === "Frameworks" ||
-					entry.name === "PlugIns" ||
-					entry.name === "_CodeSignature"
-				) {
+				if (entry.name === "Frameworks" || entry.name === "PlugIns" || entry.name === "_CodeSignature") {
 					continue;
 				}
 				walk(fullPath);
@@ -172,12 +168,8 @@ function parseStringsFile(buf: Buffer): Record<string, string> {
 	function unescapeStringsText(s: string): string {
 		// Apple .strings sometimes uses \UXXXX sequences.
 		return s
-			.replace(/\\U([0-9a-fA-F]{4})/g, (_m, hex: string) =>
-				String.fromCharCode(Number.parseInt(hex, 16))
-			)
-			.replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) =>
-				String.fromCharCode(Number.parseInt(hex, 16))
-			)
+			.replace(/\\U([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+			.replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
 			.replace(/\\"/g, '"')
 			.replace(/\\n/g, "\n")
 			.replace(/\\r/g, "\r")

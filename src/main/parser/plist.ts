@@ -157,9 +157,7 @@ export function parseInfoPlist(appBundlePath: string): Result<InfoPlistData> | n
 			LSRequiresIPhoneOS: raw.LSRequiresIPhoneOS as boolean | undefined,
 			UIRequiredDeviceCapabilities: raw.UIRequiredDeviceCapabilities as string[] | undefined,
 			CFBundleURLTypes: raw.CFBundleURLTypes as unknown[] | undefined,
-			NSAppTransportSecurity: raw.NSAppTransportSecurity as
-				| Record<string, unknown>
-				| undefined,
+			NSAppTransportSecurity: raw.NSAppTransportSecurity as Record<string, unknown> | undefined,
 			UIBackgroundModes: raw.UIBackgroundModes as string[] | undefined,
 			privacyUsageStrings: extractPrivacyStrings(raw),
 			raw

@@ -157,18 +157,7 @@ for (const prefix of [
 }
 
 /** Top-level domains that start reverse-DNS Kotlin packages (group by 3 segments). */
-const REVERSE_DNS_ROOTS = new Set([
-	"com",
-	"org",
-	"io",
-	"net",
-	"dev",
-	"app",
-	"me",
-	"co",
-	"uk",
-	"de"
-]);
+const REVERSE_DNS_ROOTS = new Set(["com", "org", "io", "net", "dev", "app", "me", "co", "uk", "de"]);
 
 /** ObjC metadata symbol infixes between "$_" and the class/protocol name. */
 const OBJC_METADATA_INFIX =
@@ -273,8 +262,7 @@ function classifyName(name: string): ModuleKey {
 	if (name.startsWith("_Z")) return cppModule(name.slice(2));
 
 	// Swift metadata references: "symbolic _____ 9ReadID_UI8DocumentV"
-	const symbolic =
-		/^(?:symbolic|associated conformance|get_type_metadata|get_witness_table) [_ ]*/.exec(name);
+	const symbolic = /^(?:symbolic|associated conformance|get_type_metadata|get_witness_table) [_ ]*/.exec(name);
 	if (symbolic) return swiftModule(name.slice(symbolic[0].length));
 
 	// Kotlin/Native: kfun:com.example.Foo#bar(){}, kclass:..., plus ObjC bridges
@@ -371,10 +359,7 @@ function buildSegments(lc: LoadCommandsResult, is64Bit: boolean): SizeSegment[] 
 				// Only unlinked object files carry relocation entries
 				[
 					"Relocations",
-					lc.segments.reduce(
-						(sum, s) => sum + s.sections.reduce((n, sec) => n + sec.nreloc * 8, 0),
-						0
-					)
+					lc.segments.reduce((sum, s) => sum + s.sections.reduce((n, sec) => n + sec.nreloc * 8, 0), 0)
 				]
 			];
 			for (const [blob, size] of blobs) {

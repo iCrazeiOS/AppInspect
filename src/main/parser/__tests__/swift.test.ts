@@ -76,12 +76,7 @@ function writeRelative(buffer: ArrayBuffer, fieldOffset: number, targetOffset: n
 	new DataView(buffer).setInt32(fieldOffset, targetOffset - fieldOffset, true);
 }
 
-function writeSymbolicRef(
-	buffer: ArrayBuffer,
-	kindOffset: number,
-	kind: number,
-	targetOffset: number
-): void {
+function writeSymbolicRef(buffer: ArrayBuffer, kindOffset: number, kind: number, targetOffset: number): void {
 	new DataView(buffer).setUint8(kindOffset, kind);
 	writeRelative(buffer, kindOffset + 1, targetOffset);
 }
@@ -691,15 +686,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("recovers class vtable methods, metadata, field offsets, and extra symbol methods", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
-		const result = extractSwiftMetadata(
-			buffer,
-			segments,
-			true,
-			true,
-			new Map(),
-			new Map(),
-			symbols
-		);
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
 
 		const service = result.types.find((type) => type.fullName === "Test.Service");
 		expect(service).toBeDefined();
@@ -740,20 +727,10 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("resolves witness-table entries and enriches protocol requirement names", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
-		const result = extractSwiftMetadata(
-			buffer,
-			segments,
-			true,
-			true,
-			new Map(),
-			new Map(),
-			symbols
-		);
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
 
 		const convention = result.conformances.find(
-			(conformance) =>
-				conformance.typeName === "Test.Service" &&
-				conformance.protocolName === "Test.Loadable"
+			(conformance) => conformance.typeName === "Test.Service" && conformance.protocolName === "Test.Loadable"
 		);
 		expect(convention?.descriptorAddress).toBe("0x100000400");
 		expect(convention?.witnessTable).toEqual({
@@ -800,15 +777,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("records lazy witness tables and their accessors", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
-		const result = extractSwiftMetadata(
-			buffer,
-			segments,
-			true,
-			true,
-			new Map(),
-			new Map(),
-			symbols
-		);
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
 
 		const conformance = result.conformances.find(
 			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"
@@ -826,15 +795,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("finds a generic class vtable after the generic header", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildGenericVTableFixture();
-		const result = extractSwiftMetadata(
-			buffer,
-			segments,
-			true,
-			true,
-			new Map(),
-			new Map(),
-			symbols
-		);
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
 
 		const box = result.types.find((type) => type.fullName === "Box");
 		expect(box?.generic).toBe(true);
@@ -854,15 +815,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
 		new DataView(buffer).setUint32(0x400 + 12, 0x20000, true);
 		const withoutAccessor = symbols.filter((symbol) => !symbol.name.endsWith("Wl"));
-		const result = extractSwiftMetadata(
-			buffer,
-			segments,
-			true,
-			true,
-			new Map(),
-			new Map(),
-			withoutAccessor
-		);
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), withoutAccessor);
 
 		const conformance = result.conformances.find(
 			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"
