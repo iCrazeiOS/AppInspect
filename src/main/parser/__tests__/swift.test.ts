@@ -774,6 +774,57 @@ describe("Swift methods, vtables, and witness tables", () => {
 		]);
 	});
 
+	it("names stripped base-protocol witnesses from the base conformance's table", async () => {
+		await initSwiftDemangler();
+		const { buffer, symbols } = buildMethodAndWitnessFixture();
+		const view = new DataView(buffer);
+		const BASE_PROTOCOL = 0x600;
+		const BASE_CONFORMANCE = 0x440;
+		const BASE_TABLE = 0x840;
+
+		// Protocol Test.Named with no requirements, and Service's conformance to it.
+		writeCString(buffer, 0x550, "Named");
+		view.setUint32(BASE_PROTOCOL, 3, true);
+		writeRelative(buffer, BASE_PROTOCOL + 4, 0x100);
+		writeRelative(buffer, BASE_PROTOCOL + 8, 0x550);
+		writeRelative(buffer, BASE_CONFORMANCE, BASE_PROTOCOL);
+		writeRelative(buffer, BASE_CONFORMANCE + 4, 0x120);
+		writeRelative(buffer, BASE_CONFORMANCE + 8, BASE_TABLE);
+		view.setBigUint64(BASE_TABLE, BASE + BigInt(BASE_CONFORMANCE), true);
+
+		// Loadable's first requirement becomes its base protocol, Named.
+		view.setUint32(0x200 + 0x18, 0, true);
+		view.setBigUint64(0x808, BASE + BigInt(BASE_TABLE), true);
+		writeRelative(buffer, 0x1014, BASE_PROTOCOL);
+		writeRelative(buffer, 0x1024, BASE_CONFORMANCE);
+
+		const segments = [
+			makeSegment([
+				makeSection("__TEXT", "__swift5_fieldmd", 0x300, 0x100),
+				makeSection("__TEXT", "__swift5_types", 0x1000, 4),
+				makeSection("__TEXT", "__swift5_protos", 0x1010, 8),
+				makeSection("__TEXT", "__swift5_proto", 0x1020, 8),
+				makeSection("__DATA_CONST", "__objc_classlist", 0x1100, 8)
+			])
+		];
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+
+		const conformance = result.conformances.find((item) => item.protocolName === "Test.Loadable");
+		expect(conformance?.witnessTable?.entries[0]).toEqual({
+			index: 0,
+			address: "0x100000840",
+			kind: "base-protocol",
+			name: "protocol witness table for Test.Service : Test.Named"
+		});
+		const protocol = result.protocols.find((item) => item.fullName === "Test.Loadable");
+		expect(protocol?.requirements?.[0]).toEqual({
+			index: 0,
+			kind: "base-protocol",
+			flags: 0,
+			name: "Test.Named"
+		});
+	});
+
 	it("records lazy witness tables and their accessors", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);

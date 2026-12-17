@@ -849,6 +849,12 @@ class SwiftMetadataReader {
 			const requirement = requirements?.[index];
 			const kind = requirement?.kind;
 			const bound = this.bindMap.get(slot);
+			if (bound && isDeletedMethodStub(bound.symbolName)) {
+				const entry: SwiftWitnessEntry = { index, symbol: bound.symbolName, deleted: true };
+				if (kind) entry.kind = kind;
+				entries.push(entry);
+				continue;
+			}
 			if (bound) {
 				const entry: SwiftWitnessEntry = {
 					index,
@@ -900,6 +906,7 @@ class SwiftMetadataReader {
 			const entry: SwiftWitnessEntry = { index, address: hexAddress(target) };
 			if (relative) entry.relative = true;
 			if (symbol) entry.symbol = symbol.name;
+			if (symbol && isDeletedMethodStub(symbol.name)) entry.deleted = true;
 			const demangled = this.demangledSymbolName(symbol);
 			if (demangled) entry.name = demangled;
 			if (kind) entry.kind = kind;
@@ -922,6 +929,15 @@ class SwiftMetadataReader {
 	}
 
 	private enrichProtocolRequirements(conformances: SwiftConformance[]): void {
+		// A base-protocol slot points at the witness table of the conformance to
+		// the base protocol. Stripped images carry no symbol for that table, so
+		// name it from the conformance that owns it.
+		const conformanceByTable = new Map<string, SwiftConformance>();
+		for (const conformance of conformances) {
+			const address = conformance.witnessTable?.address;
+			if (address) conformanceByTable.set(address, conformance);
+		}
+
 		for (const conformance of conformances) {
 			const table = conformance.witnessTable;
 			if (!table?.entries.length) continue;
@@ -933,6 +949,13 @@ class SwiftMetadataReader {
 				const requirement = requirements[entry.index];
 				if (!requirement) continue;
 				if (!entry.kind) entry.kind = requirement.kind;
+				if (entry.kind === "base-protocol") {
+					const base = entry.address ? conformanceByTable.get(entry.address) : undefined;
+					if (!base) continue;
+					entry.name ??= `protocol witness table for ${base.typeName} : ${base.protocolName}`;
+					requirement.name ??= base.protocolName;
+					continue;
+				}
 				if (requirement.name || entry.kind === "associated-type") continue;
 				const name = this.requirementNameFromWitness(entry.name, conformance.protocolName);
 				if (name) requirement.name = name;
@@ -1690,6 +1713,11 @@ class SwiftMetadataReader {
 
 		return { conformances, unresolved };
 	}
+}
+
+/** True for the runtime stub the optimizer puts in place of a removed witness. */
+function isDeletedMethodStub(symbolName: string): boolean {
+	return symbolName === "_swift_deletedMethodError" || symbolName === "swift_deletedMethodError";
 }
 
 /**

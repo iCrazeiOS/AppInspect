@@ -395,7 +395,15 @@ export function renderSwift(
 
 	function witnessDisplayName(entry: SwiftWitnessEntry, protocolName: string): string {
 		const name = entry.name;
-		if (!name) return entry.symbol ?? (entry.mangledName ? "(mangled type name)" : "(unnamed)");
+		if (!name) return entry.symbol ?? (entry.mangledName ? "(mangled type name)" : "(no symbol)");
+		if (entry.kind === "base-protocol" && name.startsWith("protocol witness table for ")) {
+			// "protocol witness table for T : P in M" -> "P"
+			const rest = name.slice("protocol witness table for ".length);
+			const colon = rest.lastIndexOf(" : ");
+			const qualified = colon === -1 ? rest : rest.slice(colon + 3);
+			const end = qualified.indexOf(" in ");
+			return end === -1 ? qualified : qualified.slice(0, end);
+		}
 		if (name.startsWith("protocol witness for ")) {
 			const rest = name.slice("protocol witness for ".length);
 			const end = rest.indexOf(" in conformance ");
@@ -485,6 +493,58 @@ export function renderSwift(
 			copyText([entry.address, entry.symbol ?? entry.name].filter(Boolean).join("  "), "Copied witness");
 		});
 		return row;
+	}
+
+	/** One row for a run of witnesses the optimizer replaced with swift_deletedMethodError. */
+	function deletedWitnessRow(run: SwiftWitnessEntry[]): HTMLElement {
+		const row = document.createElement("div");
+		row.className = "swift-witness-row swift-witness-row--deleted";
+
+		const first = run[0]!.index;
+		const last = run[run.length - 1]!.index;
+		const index = document.createElement("span");
+		index.className = "swift-witness-index";
+		index.textContent = first === last ? `[${first}]` : `[${first}\u2013${last}]`;
+		row.appendChild(index);
+
+		const name = document.createElement("span");
+		name.className = "swift-method-name";
+		name.textContent =
+			run.length === 1 ? "Removed by the optimizer" : `${run.length} witnesses removed by the optimizer`;
+		row.appendChild(name);
+
+		const kindCounts = new Map<string, number>();
+		for (const entry of run) {
+			const label = entry.kind ? (REQUIREMENT_KIND_LABEL[entry.kind] ?? entry.kind) : "unknown";
+			kindCounts.set(label, (kindCounts.get(label) ?? 0) + 1);
+		}
+		for (const [label, count] of kindCounts) {
+			appendBadge(row, count === 1 ? label : `${label} \u00D7${count}`);
+		}
+
+		row.title =
+			"Dead witness elimination removed these implementations because nothing in this image " +
+			"calls them through the protocol. Each slot is bound to swift_deletedMethodError, " +
+			"which traps if called.";
+		return row;
+	}
+
+	function appendWitnessEntries(list: HTMLElement, entries: SwiftWitnessEntry[], protocolName: string): void {
+		let run: SwiftWitnessEntry[] = [];
+		const flush = (): void => {
+			if (run.length > 0) list.appendChild(deletedWitnessRow(run));
+			run = [];
+		};
+		for (const entry of entries) {
+			if (entry.deleted && (run.length === 0 || run[run.length - 1]!.index === entry.index - 1)) {
+				run.push(entry);
+				continue;
+			}
+			flush();
+			if (entry.deleted) run.push(entry);
+			else list.appendChild(witnessEntryRow(entry, protocolName));
+		}
+		flush();
 	}
 
 	function requirementsSection(protocol: SwiftProtocol): void {
@@ -616,6 +676,8 @@ export function renderSwift(
 			if (conformance.resilientWitnesses) flagParts.push("resilient");
 			if (conformance.genericWitnessTable) flagParts.push("generic");
 			if (conformance.typeReferenceKind) flagParts.push(conformance.typeReferenceKind);
+			const deleted = table.entries.filter((entry) => entry.deleted).length;
+			if (deleted > 0) flagParts.push(`${deleted} of ${table.entries.length} removed`);
 			if (flagParts.length > 0) {
 				const flags = document.createElement("div");
 				flags.className = "swift-witness-flags";
@@ -633,9 +695,7 @@ export function renderSwift(
 					: "No witness entries were decoded.";
 				entries.appendChild(empty);
 			} else {
-				for (const entry of table.entries) {
-					entries.appendChild(witnessEntryRow(entry, conformance.protocolName));
-				}
+				appendWitnessEntries(entries, table.entries, conformance.protocolName);
 			}
 			block.appendChild(entries);
 			detailScroll.appendChild(block);

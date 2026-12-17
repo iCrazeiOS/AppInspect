@@ -386,6 +386,12 @@
   background: rgba(77, 166, 255, 0.08);
 }
 
+.swift-witness-row--deleted .swift-method-name {
+  color: var(--text-muted);
+  font-family: inherit;
+  font-style: italic;
+}
+
 .swift-witness-index {
   flex-shrink: 0;
   color: var(--text-muted);
