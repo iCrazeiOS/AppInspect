@@ -640,6 +640,11 @@ export interface SwiftWitnessEntry {
 	kind?: SwiftRequirementKind;
 	/** True when the slot is satisfied by another image. */
 	external?: boolean;
+	/**
+	 * True when the optimizer removed the witness (dead witness elimination)
+	 * and filled the slot with `swift_deletedMethodError`, which traps if called.
+	 */
+	deleted?: boolean;
 	/** True when the slot is a mangled type name rather than metadata. */
 	mangledName?: boolean;
 	/** True when the slot is a relative pointer rather than an absolute address. */
