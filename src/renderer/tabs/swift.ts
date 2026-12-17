@@ -931,9 +931,6 @@ export function renderSwift(
 			detailHeader.appendChild(protoLine);
 		}
 
-		methodsSection(type);
-		witnessTablesSection(type);
-
 		const fieldsTitle = document.createElement("div");
 		fieldsTitle.className = "swift-section-title";
 		fieldsTitle.textContent =
@@ -1013,6 +1010,9 @@ export function renderSwift(
 			}
 			detailScroll.appendChild(nestedList);
 		}
+
+		methodsSection(type);
+		witnessTablesSection(type);
 	}
 
 	function renderProtocolDetail(protocol: SwiftProtocol): void {
@@ -1043,8 +1043,6 @@ export function renderSwift(
 			detailHeader.appendChild(addresses);
 		}
 
-		requirementsSection(protocol);
-
 		const title = document.createElement("div");
 		title.className = "swift-section-title";
 		title.textContent = `${plural(protocol.conformingTypes.length, "Conforming Type")} (${protocol.conformingTypes.length})`;
@@ -1055,9 +1053,14 @@ export function renderSwift(
 			none.className = "swift-empty-line";
 			none.textContent = "No in-binary conforming types were resolved.";
 			detailScroll.appendChild(none);
-			return;
+		} else {
+			conformingTypesList(protocol);
 		}
 
+		requirementsSection(protocol);
+	}
+
+	function conformingTypesList(protocol: SwiftProtocol): void {
 		const list = document.createElement("div");
 		list.className = "swift-nested-list";
 		for (const typeName of protocol.conformingTypes) {
