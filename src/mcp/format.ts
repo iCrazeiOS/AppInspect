@@ -8,6 +8,7 @@
 import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import type { SectionName } from "../shared/ipc-types";
+import { bigintReplacer } from "../shared/json";
 import type { AnalysisResult, LibraryGraphData, LibraryGraphNode, SwiftMetadata } from "../shared/types";
 
 export const DEFAULT_LIMIT = 200;
@@ -35,16 +36,6 @@ export type DetailSectionName = (typeof SECTION_NAMES)[number];
 export const PAGINATED_SECTIONS = new Set<DetailSectionName>(["strings", "symbols", "objc", "swift", "libraries"]);
 
 // ── BigInt serialisation ─────────────────────────────────────────────
-
-export function bigintReplacer(_key: string, value: unknown): unknown {
-	if (typeof value === "bigint") {
-		if (value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)) {
-			return Number(value);
-		}
-		return value.toString();
-	}
-	return value;
-}
 
 export function sanitize<T>(obj: T): T {
 	return JSON.parse(JSON.stringify(obj, bigintReplacer)) as T;

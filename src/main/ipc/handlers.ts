@@ -12,6 +12,7 @@ import { entitlementsToObject } from "../../shared/entitlements";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
 import type { SectionName } from "../../shared/ipc-types";
+import { bigintReplacer } from "../../shared/json";
 import type { AppSettings } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
 import type { SearchableSection } from "../analysis/orchestrator";
@@ -20,20 +21,6 @@ import { buildHeaders } from "../export/headers";
 import { exportAnalysis } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
 import { isInsideAny } from "../util/safe-path";
-
-/**
- * Custom replacer for JSON.stringify that converts BigInt values to numbers.
- */
-function bigintReplacer(_key: string, value: unknown): unknown {
-	if (typeof value === "bigint") {
-		// If it fits in a safe integer, return number; otherwise string
-		if (value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)) {
-			return Number(value);
-		}
-		return value.toString();
-	}
-	return value;
-}
 
 /**
  * Deep-clone an object, converting all BigInt values to numbers.

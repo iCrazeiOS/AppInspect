@@ -6,6 +6,7 @@
  */
 
 import type { SectionName } from "../../shared/ipc-types";
+import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 
 /** Map of section names to their key in AnalysisResult */
@@ -25,19 +26,6 @@ const SECTION_KEY_MAP: Record<SectionName, keyof AnalysisResult> = {
 	size: "size",
 	electron: "electron"
 };
-
-/**
- * JSON replacer that converts BigInt values to strings.
- */
-function bigintReplacer(_key: string, value: unknown): unknown {
-	if (typeof value === "bigint") {
-		if (value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)) {
-			return Number(value);
-		}
-		return value.toString();
-	}
-	return value;
-}
 
 /**
  * App version for the export wrapper: the bundle's short version string, then
