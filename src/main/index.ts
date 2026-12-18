@@ -94,9 +94,16 @@ const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
 	{ role: "resetZoom" as const }
 ];
 
-/** Menu clicks target the focused window, which may have been recreated since launch. */
+/**
+ * Menu clicks get the focused window, which may have been recreated since launch. With none
+ * focused (macOS: minimised or hidden), fall back to the existing window and bring it back.
+ */
 function sendToWindow(win: Electron.BaseWindow | undefined, channel: string): void {
-	if (win instanceof BrowserWindow) win.webContents.send(channel);
+	const target = win instanceof BrowserWindow ? win : BrowserWindow.getAllWindows()[0];
+	if (!target) return;
+	if (target.isMinimized()) target.restore();
+	target.show();
+	target.webContents.send(channel);
 }
 
 function buildMenuTemplate(): Electron.MenuItemConstructorOptions[] {
