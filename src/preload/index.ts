@@ -1,14 +1,16 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { SearchableSection, SectionName } from "../shared/ipc-types";
 import type { AppSettings } from "../shared/types";
 
 contextBridge.exposeInMainWorld("api", {
 	analyseFile: (filePath: string) => ipcRenderer.invoke("analyse-file", { path: filePath }),
 	analyseBinary: (sessionId: string, binaryIndex: number, cpuType?: number, cpuSubtype?: number) =>
 		ipcRenderer.invoke("analyse-binary", { sessionId, binaryIndex, cpuType, cpuSubtype }),
-	getSectionData: (sessionId: string, section: string) =>
+	getSectionData: (sessionId: string, section: SectionName) =>
 		ipcRenderer.invoke("get-section-data", { sessionId, section }),
 	savePNG: (defaultName: string, data: Uint8Array) => ipcRenderer.invoke("save-png", { defaultName, data }),
-	exportJSON: (sessionId: string, sections?: string[]) => ipcRenderer.invoke("export-json", { sessionId, sections }),
+	exportJSON: (sessionId: string, sections?: SectionName[]) =>
+		ipcRenderer.invoke("export-json", { sessionId, sections }),
 	exportHeaders: (sessionId: string) => ipcRenderer.invoke("export-headers", { sessionId }),
 	exportAsar: (sessionId: string) => ipcRenderer.invoke("export-asar", { sessionId }),
 	openFilePicker: () => ipcRenderer.invoke("open-file-picker", { mode: "file" }),
@@ -21,7 +23,7 @@ contextBridge.exposeInMainWorld("api", {
 	searchAllBinaries: (
 		sessionId: string,
 		query: string,
-		section: string,
+		section: SearchableSection,
 		isRegex?: boolean,
 		caseSensitive?: boolean
 	) =>
