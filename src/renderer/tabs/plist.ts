@@ -5,6 +5,7 @@
 import { EmptyState, JsonTree, SearchBar } from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { makeCopyable } from "../utils/clipboard";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 interface PlistFact {
 	label: string;
@@ -234,20 +235,18 @@ export function renderPlist(container: HTMLElement, data: unknown, sessionId: st
 	tree.mount(treeContainer);
 	tree.setData(plist);
 
-	const totalKeys = Object.keys(plist).length;
-	const searchBar = new SearchBar((term, isRegex, _caseSensitive) => {
-		saveSearchState(sessionId, "plist", term, isRegex);
-		tree.filter(term);
-		// Update count based on visible nodes
-		const visibleCount = treeContainer.querySelectorAll(".jt-node:not(.jt-hidden)").length;
-		searchBar.updateCount(term ? visibleCount : totalKeys, totalKeys);
+	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
+		saveSearchState(sessionId, "plist", term, isRegex, caseSensitive);
+		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
+		const matchCount = tree.filter(matches);
+		searchBar.updateCount(matches ? matchCount : tree.totalNodes, tree.totalNodes);
 	});
 	searchBar.mount(searchWrap);
 	registerSearchBar(sessionId, "plist", searchBar);
 
 	// Restore saved search state
 	const savedState = getSearchState(sessionId, "plist");
-	if (savedState?.term) {
-		searchBar.setValue(savedState.term, savedState.isRegex);
+	if (savedState?.term || savedState?.caseSensitive) {
+		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 }

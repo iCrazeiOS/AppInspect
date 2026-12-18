@@ -16,7 +16,9 @@ export class JsonTree {
 	private container: HTMLElement | null = null;
 	private root: HTMLElement | null = null;
 	private data: unknown = null;
-	private filterTerm = "";
+	private matcher: ((value: string) => boolean) | null = null;
+	private matchCount = 0;
+	private nodeCount = 0;
 	private state: JsonTreeState | null;
 	/** Per-node expansion overrides relative to the default expansion depth. */
 	private overrides: Record<string, boolean> = {};
@@ -48,9 +50,16 @@ export class JsonTree {
 		this.render();
 	}
 
-	filter(term: string): void {
-		this.filterTerm = term.toLowerCase();
+	/** Highlight keys and values that match (null clears); returns the number of matching nodes. */
+	filter(matcher: ((value: string) => boolean) | null): number {
+		this.matcher = matcher;
 		this.render();
+		return this.matchCount;
+	}
+
+	/** Number of nodes in the tree, excluding the root. */
+	get totalNodes(): number {
+		return this.nodeCount;
 	}
 
 	private render(): void {
@@ -60,6 +69,8 @@ export class JsonTree {
 				{})
 			: {};
 		this.root.innerHTML = "";
+		this.matchCount = 0;
+		this.nodeCount = 0;
 		if (this.data === undefined) return;
 		const tree = this.buildNode("root", this.data, 0, "root");
 		if (tree) this.root.appendChild(tree);
@@ -74,6 +85,7 @@ export class JsonTree {
 
 		const line = document.createElement("div");
 		line.className = "jt-line";
+		let matched = false;
 
 		if (isExpandable) {
 			const toggle = document.createElement("span");
@@ -102,8 +114,10 @@ export class JsonTree {
 			const keyEl = document.createElement("span");
 			keyEl.className = "jt-key";
 			keyEl.textContent = key;
-			if (this.filterTerm && key.toLowerCase().includes(this.filterTerm)) {
+			this.nodeCount++;
+			if (this.matcher?.(key)) {
 				keyEl.classList.add("jt-highlight");
+				matched = true;
 			}
 			line.appendChild(keyEl);
 
@@ -117,8 +131,9 @@ export class JsonTree {
 			const valEl = document.createElement("span");
 			valEl.className = this.getValueClass(value);
 			valEl.textContent = this.formatValue(value);
-			if (this.filterTerm && String(value).toLowerCase().includes(this.filterTerm)) {
+			if (this.matcher?.(String(value))) {
 				valEl.classList.add("jt-highlight");
+				matched = true;
 			}
 			line.appendChild(valEl);
 
@@ -135,6 +150,7 @@ export class JsonTree {
 			line.appendChild(summary);
 		}
 
+		if (matched) this.matchCount++;
 		wrapper.appendChild(line);
 
 		// Children
