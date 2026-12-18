@@ -313,6 +313,11 @@ describe("readCString", () => {
 		writeCString(view, 0, "hello world", 16);
 		expect(readCString(view, 0, 5)).toBe("hello");
 	});
+
+	it("decodes UTF-8 and stops at the end of the view without a terminator", () => {
+		const bytes = new TextEncoder().encode("Café");
+		expect(readCString(new DataView(bytes.buffer), 0, 64)).toBe("Café");
+	});
 });
 
 describe("readVersion", () => {
@@ -676,20 +681,21 @@ describe("parseLoadCommands", () => {
 
 describe("LC_LINKER_OPTION", () => {
 	it("reads the autolink strings an object file requests", () => {
-		const strings = "-framework\0UIKit\0";
+		// Multi-byte UTF-8 in the first option must not desync the cursor for the next
+		const strings = new TextEncoder().encode("-lCafé\0-framework\0UIKit\0");
 		const cmdsize = Math.ceil((12 + strings.length) / 8) * 8;
 		const buf = new ArrayBuffer(cmdsize);
 		const view = new DataView(buf);
 		view.setUint32(0, LC_LINKER_OPTION, true);
 		view.setUint32(4, cmdsize, true);
-		view.setUint32(8, 2, true);
-		for (let i = 0; i < strings.length; i++) view.setUint8(12 + i, strings.charCodeAt(i));
+		view.setUint32(8, 3, true);
+		new Uint8Array(buf).set(strings, 12);
 
 		const result = parse([buf]);
 		expect(result.loadCommands[0]).toEqual({
 			cmd: LC_LINKER_OPTION,
 			cmdsize,
-			options: ["-framework", "UIKit"]
+			options: ["-lCafé", "-framework", "UIKit"]
 		});
 	});
 });

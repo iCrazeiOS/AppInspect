@@ -215,18 +215,18 @@ export interface LoadCommandsResult {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
+const UTF8 = new TextDecoder();
+
 /**
- * Read a null-terminated C string from a DataView.
- * Returns at most `maxLen` characters (stops at first null byte).
+ * Read a null-terminated UTF-8 C string from a DataView.
+ * Reads at most `maxLen` bytes (stops at the first null byte or the end of the view).
  */
 export function readCString(dataView: DataView, offset: number, maxLen: number): string {
-	const bytes: number[] = [];
-	for (let i = 0; i < maxLen; i++) {
-		const byte = dataView.getUint8(offset + i);
-		if (byte === 0) break;
-		bytes.push(byte);
-	}
-	return String.fromCharCode(...bytes);
+	const end = Math.min(offset + maxLen, dataView.byteLength);
+	if (offset < 0 || offset >= end) return "";
+	const bytes = new Uint8Array(dataView.buffer, dataView.byteOffset + offset, end - offset);
+	const nul = bytes.indexOf(0);
+	return UTF8.decode(nul === -1 ? bytes : bytes.subarray(0, nul));
 }
 
 /**
@@ -671,9 +671,11 @@ export function parseLoadCommands(
 				let at = cursor + 12;
 				const end = Math.min(cursor + cmdsize, view.byteLength);
 				for (let n = 0; n < count && at < end; n++) {
-					const option = readCString(view, at, end - at);
-					options.push(option);
-					at += option.length + 1;
+					// Advance past the option's NUL by byte length: UTF-8 options aren't 1 byte/char
+					const nul = new Uint8Array(buffer, at, end - at).indexOf(0);
+					const len = nul === -1 ? end - at : nul;
+					options.push(readCString(view, at, len));
+					at += len + 1;
 				}
 				const lo: LinkerOptionCommand = { cmd, cmdsize, options };
 				parsed = lo;
