@@ -12,7 +12,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { DEBControlInfo } from "../../shared/types";
 import { type ArMember, parseArArchive } from "../parser/ar";
@@ -110,12 +109,7 @@ async function extractTar(tarPath: string, destDir: string): Promise<void> {
 
 // ── Binary discovery ───────────────────────────────────────────────
 
-function findBinariesRecursive(
-	dir: string,
-	results: DEBBinaryInfo[],
-	rootDir: string,
-	seenRealPaths: Set<string> = new Set()
-): void {
+function findBinariesRecursive(dir: string, results: DEBBinaryInfo[], rootDir: string): void {
 	let entries: fs.Dirent[];
 	try {
 		entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -126,21 +120,12 @@ function findBinariesRecursive(
 	for (const entry of entries) {
 		const fullPath = path.join(dir, entry.name);
 
-		// Skip symlinks whose targets are within the scan tree (they'll be found at their real location)
-		if (entry.isSymbolicLink()) {
-			try {
-				const realPath = fs.realpathSync(fullPath);
-				if (realPath.startsWith(rootDir + path.sep) || realPath === rootDir) continue;
-			} catch {
-				continue; // broken symlink
-			}
-		}
-
 		if (entry.isDirectory()) {
-			findBinariesRecursive(fullPath, results, rootDir, seenRealPaths);
+			findBinariesRecursive(fullPath, results, rootDir);
 			continue;
 		}
 
+		// Also skips symlinks, which Dirent reports as neither directory nor file
 		if (!entry.isFile()) continue;
 
 		const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
@@ -206,22 +191,21 @@ function discoverDEBBinaries(dataDir: string): DEBBinaryInfo[] {
 
 // ── Main extraction ────────────────────────────────────────────────
 
-export async function extractDEB(debPath: string, destDir?: string): Promise<DEBExtractionResult | DEBExtractionError> {
+export async function extractDEB(debPath: string, destDir: string): Promise<DEBExtractionResult | DEBExtractionError> {
 	try {
 		const buf = fs.readFileSync(debPath);
 		const members = parseARMembers(buf);
 
-		const tempDir = destDir ?? path.join(os.tmpdir(), `appinspect-deb-${process.pid}-${Date.now()}`);
-		fs.mkdirSync(tempDir, { recursive: true });
+		fs.mkdirSync(destDir, { recursive: true });
 
 		// Check if a previous extraction already populated this directory
-		const dataDir = path.join(tempDir, "data");
+		const dataDir = path.join(destDir, "data");
 		const alreadyExtracted = fs.existsSync(dataDir) && fs.readdirSync(dataDir).length > 0;
 
 		if (!alreadyExtracted) {
 			// Write each member to disk
 			for (const member of members) {
-				const outPath = safeJoin(tempDir, member.name);
+				const outPath = safeJoin(destDir, member.name);
 				if (!outPath) {
 					return { success: false, error: `Unsafe path in .deb archive: ${member.name}` };
 				}
@@ -234,7 +218,7 @@ export async function extractDEB(debPath: string, destDir?: string): Promise<DEB
 				return { success: false, error: "No data.tar member found in .deb archive" };
 			}
 
-			const dataTarPath = safeJoin(tempDir, dataMember.name);
+			const dataTarPath = safeJoin(destDir, dataMember.name);
 			if (!dataTarPath) {
 				return { success: false, error: "Unsafe path in .deb archive" };
 			}
@@ -258,7 +242,7 @@ export async function extractDEB(debPath: string, destDir?: string): Promise<DEB
 
 		if (controlMember) {
 			// Write the control tar if it's not on disk yet
-			const controlTarPath = safeJoin(tempDir, controlMember.name);
+			const controlTarPath = safeJoin(destDir, controlMember.name);
 			if (controlTarPath && !fs.existsSync(controlTarPath)) {
 				fs.writeFileSync(
 					controlTarPath,
@@ -268,17 +252,12 @@ export async function extractDEB(debPath: string, destDir?: string): Promise<DEB
 
 			// An unsafe member name means we cannot parse control metadata (non-fatal).
 			if (controlTarPath) {
-				const controlDir = path.join(tempDir, "control-extracted");
+				const controlDir = path.join(destDir, "control-extracted");
 				try {
 					await extractTar(controlTarPath, controlDir);
-					// control file may be at root or in ./ prefix
-					const controlFilePath = fs.existsSync(path.join(controlDir, "control"))
-						? path.join(controlDir, "control")
-						: fs.existsSync(path.join(controlDir, ".", "control"))
-							? path.join(controlDir, ".", "control")
-							: null;
-
-					if (controlFilePath) {
+					// Archives listing it as "control" or "./control" both extract to the same path
+					const controlFilePath = path.join(controlDir, "control");
+					if (fs.existsSync(controlFilePath)) {
 						// Some packages ship the control file with mode 000; tar preserves that
 						fs.chmodSync(controlFilePath, 0o600);
 						control = parseControlFile(fs.readFileSync(controlFilePath, "utf-8"));
@@ -296,7 +275,7 @@ export async function extractDEB(debPath: string, destDir?: string): Promise<DEB
 		// archive would break valid packages that ship absolute or dangling
 		// symlinks, but leaving the links live would let later discovery reads
 		// escape the tree. Removing just the links avoids both.
-		if (removeEscapingSymlinks(tempDir) > 0) {
+		if (removeEscapingSymlinks(destDir) > 0) {
 			console.warn("[DEB] Removed symlinks escaping the extraction directory");
 		}
 
@@ -308,7 +287,7 @@ export async function extractDEB(debPath: string, destDir?: string): Promise<DEB
 			control,
 			binaries,
 			dataDir,
-			extractedDir: tempDir
+			extractedDir: destDir
 		};
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
