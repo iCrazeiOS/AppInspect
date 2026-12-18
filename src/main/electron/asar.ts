@@ -200,7 +200,6 @@ function readAt(filePath: string, offset: number, length: number): Result<Buffer
 
 function buildTree(root: Record<string, unknown>, dataSize: number): Result<AsarTree> {
 	const files = new Map<string, AsarFileRecord>();
-	const seen = new Set<string>();
 	let fileCount = 0;
 	let unpackedCount = 0;
 	let entryCount = 0;
@@ -225,10 +224,6 @@ function buildTree(root: Record<string, unknown>, dataSize: number): Result<Asar
 				return { ok: false, error: `Invalid ASAR entry: ${name}` };
 			}
 			const entryPath = parentPath ? `${parentPath}/${name}` : name;
-			if (seen.has(entryPath)) {
-				return { ok: false, error: `Duplicate ASAR entry: ${entryPath}` };
-			}
-			seen.add(entryPath);
 
 			if (node.files !== undefined) {
 				if (!isRecord(node.files)) {
