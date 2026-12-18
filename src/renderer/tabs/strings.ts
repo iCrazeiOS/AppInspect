@@ -39,8 +39,8 @@ interface StringsData {
 }
 
 const BINARY_COLUMNS: Column[] = [
-	{ key: "value", label: "String Value" },
-	{ key: "source", label: "Source Section", width: "160px" },
+	{ key: "value", label: "String value" },
+	{ key: "source", label: "Source section", width: "160px" },
 	{ key: "offsetHex", label: "Offset", width: "120px" }
 ];
 
@@ -52,7 +52,7 @@ const LOCALISATION_COLUMNS: Column[] = [
 ];
 
 const CROSS_BINARY_COLUMNS: Column[] = [
-	{ key: "value", label: "String Value" },
+	{ key: "value", label: "String value" },
 	{ key: "binary", label: "Binary", width: "280px" }
 ];
 

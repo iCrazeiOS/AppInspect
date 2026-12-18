@@ -697,25 +697,25 @@ function buildLegend(data: LibraryGraphData, onToggle: () => void): LegendResult
 
 	// [dotClass, label, show condition, category keys to toggle]
 	const items: [string, string, () => boolean, string[]][] = [
-		["gr-legend-dot--binary-main", "Main Binary", () => hasType.has("binary:main"), ["binary:main"]],
+		["gr-legend-dot--binary-main", "Main binary", () => hasType.has("binary:main"), ["binary:main"]],
 		[
 			"gr-legend-dot--binary-fw",
 			"Frameworks",
 			() => hasType.has("binary:framework") || hasType.has("binary:extension"),
 			["binary:framework", "binary:extension"]
 		],
-		["gr-legend-dot--binary-fw", "Object Files", () => hasType.has("binary:object"), ["binary:object"]],
+		["gr-legend-dot--binary-fw", "Object files", () => hasType.has("binary:object"), ["binary:object"]],
 		["gr-legend-dot--binary-tweak", "Tweaks", () => hasType.has("binary:tweak"), ["binary:tweak"]],
 		[
 			"gr-legend-dot--framework",
-			"System Frameworks",
+			"System frameworks",
 			() => hasType.has("library:framework"),
 			["library:framework"]
 		],
-		["gr-legend-dot--system", "System Libraries", () => hasType.has("library:system"), ["library:system"]],
-		["gr-legend-dot--swift", "Swift Libraries", () => hasType.has("library:swift"), ["library:swift"]],
-		["gr-legend-dot--embedded", "Embedded Libraries", () => hasType.has("library:embedded"), ["library:embedded"]],
-		["gr-legend-dot--weak", "Weak Links", () => hasWeak, []]
+		["gr-legend-dot--system", "System libraries", () => hasType.has("library:system"), ["library:system"]],
+		["gr-legend-dot--swift", "Swift libraries", () => hasType.has("library:swift"), ["library:swift"]],
+		["gr-legend-dot--embedded", "Embedded libraries", () => hasType.has("library:embedded"), ["library:embedded"]],
+		["gr-legend-dot--weak", "Weak links", () => hasWeak, []]
 	];
 	for (const [cls, label, show, keys] of items) {
 		if (!show()) continue;
@@ -758,12 +758,12 @@ export function mountGraphView(container: HTMLElement, sessionId: string): () =>
 
 	const resetBtn = document.createElement("button");
 	resetBtn.className = "gr-toolbar-btn";
-	resetBtn.textContent = "Reset Layout";
+	resetBtn.textContent = "Reset layout";
 	btnGroup.appendChild(resetBtn);
 
 	const fitBtn = document.createElement("button");
 	fitBtn.className = "gr-toolbar-btn";
-	fitBtn.textContent = "Fit To View";
+	fitBtn.textContent = "Fit to view";
 	btnGroup.appendChild(fitBtn);
 
 	toolbar.appendChild(btnGroup);

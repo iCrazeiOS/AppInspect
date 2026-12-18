@@ -58,7 +58,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 	};
 
 	fact("Bundle ID", plist.CFBundleIdentifier, true);
-	fact("Display Name", plist.CFBundleDisplayName ?? plist.CFBundleName);
+	fact("Display name", plist.CFBundleDisplayName ?? plist.CFBundleName);
 	fact("Version", plist.CFBundleShortVersionString);
 	fact("Build", plist.CFBundleVersion);
 	fact("Executable", plist.CFBundleExecutable, true);
@@ -72,7 +72,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 		const name = DEVICE_FAMILIES[Number(raw)];
 		if (name) families.push(name);
 	}
-	if (families.length > 0) facts.push({ label: "Device Family", value: families.join(", ") });
+	if (families.length > 0) facts.push({ label: "Device family", value: families.join(", ") });
 
 	fact("Category", plist.LSApplicationCategoryType);
 
@@ -81,20 +81,20 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 
 	const platforms = asStringArray(plist.CFBundleSupportedPlatforms);
 	if (platforms.length > 0) {
-		facts.push({ label: "Supported Platforms", value: platforms.join(", ") });
+		facts.push({ label: "Supported platforms", value: platforms.join(", ") });
 	}
 
-	fact("Primary Language", plist.CFBundleDevelopmentRegion, true);
+	fact("Primary language", plist.CFBundleDevelopmentRegion, true);
 
 	const urlSchemes: string[] = [];
 	for (const entry of Array.isArray(plist.CFBundleURLTypes) ? plist.CFBundleURLTypes : []) {
 		urlSchemes.push(...asStringArray((entry as Record<string, unknown>)?.CFBundleURLSchemes));
 	}
-	if (urlSchemes.length > 0) chips.push({ label: "URL Schemes", items: urlSchemes });
+	if (urlSchemes.length > 0) chips.push({ label: "URL schemes", items: urlSchemes });
 
 	const backgroundModes = asStringArray(plist.UIBackgroundModes);
 	if (backgroundModes.length > 0) {
-		chips.push({ label: "Background Modes", items: backgroundModes });
+		chips.push({ label: "Background modes", items: backgroundModes });
 	}
 
 	const privacyItems: string[] = [];
@@ -106,7 +106,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 		}
 	}
 	if (privacyItems.length > 0) {
-		chips.push({ label: "Privacy Strings", items: privacyItems, titles: privacyTitles });
+		chips.push({ label: "Privacy strings", items: privacyItems, titles: privacyTitles });
 	}
 
 	const ats = plist.NSAppTransportSecurity as Record<string, unknown> | undefined;
@@ -140,7 +140,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 		if (typeof name === "string" && name) documentTypes.add(name);
 	}
 	if (documentTypes.size > 0) {
-		chips.push({ label: "Document Types", items: [...documentTypes] });
+		chips.push({ label: "Document types", items: [...documentTypes] });
 	}
 
 	return { facts, chips };

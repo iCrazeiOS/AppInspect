@@ -83,7 +83,7 @@ type SelectedMember =
 	| { kind: "property"; property: ObjCProperty; owner: string }
 	| { kind: "ivar"; ivar: ObjCIvar; owner: string };
 
-/** A single member hit in the cross-class ("All Classes") search. */
+/** A single member hit in the cross-class ("All classes") search. */
 type GlobalMatch = { className: string } & (
 	| { kind: "property"; property: ObjCProperty }
 	| { kind: "ivar"; ivar: ObjCIvar }
@@ -204,7 +204,7 @@ export function renderObjC(
 	const exportBtn = document.createElement("button");
 	exportBtn.type = "button";
 	exportBtn.className = "cls-export-btn";
-	exportBtn.textContent = "Export Headers";
+	exportBtn.textContent = "Export headers";
 	exportBtn.title = "Write .h files for every class, category, and protocol in this binary to a folder";
 	exportBtn.addEventListener("click", async () => {
 		exportBtn.disabled = true;
@@ -888,10 +888,10 @@ export function renderObjC(
 			}
 		};
 
-		addMethodGroup("Required Instance Methods", selectedProtocol.instanceMethods, false);
-		addMethodGroup("Required Class Methods", selectedProtocol.classMethods, true);
-		addMethodGroup("Optional Instance Methods", selectedProtocol.optionalInstanceMethods, false);
-		addMethodGroup("Optional Class Methods", selectedProtocol.optionalClassMethods, true);
+		addMethodGroup("Required instance methods", selectedProtocol.instanceMethods, false);
+		addMethodGroup("Required class methods", selectedProtocol.classMethods, true);
+		addMethodGroup("Optional instance methods", selectedProtocol.optionalInstanceMethods, false);
+		addMethodGroup("Optional class methods", selectedProtocol.optionalClassMethods, true);
 
 		methodListContainer.appendChild(methodList);
 	}
@@ -927,7 +927,7 @@ export function renderObjC(
 
 	const scopeToggle = document.createElement("button");
 	scopeToggle.className = "cls-scope-toggle";
-	scopeToggle.textContent = "All Classes";
+	scopeToggle.textContent = "All classes";
 	scopeToggle.title = "Search across all classes";
 	scopeToggle.addEventListener("click", () => {
 		searchAllClasses = !searchAllClasses;
@@ -1519,7 +1519,7 @@ export function renderObjC(
 		// Copy class name
 		const copyClassBtn = document.createElement("button");
 		copyClassBtn.className = "cls-sb-btn";
-		copyClassBtn.textContent = "Copy Class Name";
+		copyClassBtn.textContent = "Copy class name";
 		copyClassBtn.addEventListener("click", () => copyText(className, "Copied class name"));
 		actions.appendChild(copyClassBtn);
 
@@ -1527,14 +1527,14 @@ export function renderObjC(
 			// Copy selector (e.g. "doA:withB:")
 			const copySelectorBtn = document.createElement("button");
 			copySelectorBtn.className = "cls-sb-btn";
-			copySelectorBtn.textContent = "Copy Selector";
+			copySelectorBtn.textContent = "Copy selector";
 			copySelectorBtn.addEventListener("click", () => copyText(parsed.selector, "Copied selector"));
 			actions.appendChild(copySelectorBtn);
 
 			// Copy full signature
 			const copySigBtn = document.createElement("button");
 			copySigBtn.className = "cls-sb-btn";
-			copySigBtn.textContent = "Copy Signature";
+			copySigBtn.textContent = "Copy signature";
 			copySigBtn.addEventListener("click", () => copyText(sig, "Copied signature"));
 			actions.appendChild(copySigBtn);
 
@@ -1545,7 +1545,7 @@ export function renderObjC(
 
 			const hookLabel = document.createElement("div");
 			hookLabel.className = "cls-sb-section-title";
-			hookLabel.textContent = "Logos Hook";
+			hookLabel.textContent = "Logos hook";
 			hookSection.appendChild(hookLabel);
 
 			const hookCode = generateLogosHook(className, parsed);
@@ -1557,14 +1557,14 @@ export function renderObjC(
 
 			const copyHookBtn = document.createElement("button");
 			copyHookBtn.className = "cls-sb-btn cls-sb-btn--accent";
-			copyHookBtn.textContent = "Copy Logos Hook";
+			copyHookBtn.textContent = "Copy Logos hook";
 			copyHookBtn.addEventListener("click", () => copyText(hookCode, "Copied Logos hook"));
 			hookSection.appendChild(copyHookBtn);
 		} else {
 			// Fallback: just copy the raw signature
 			const copySigBtn = document.createElement("button");
 			copySigBtn.className = "cls-sb-btn";
-			copySigBtn.textContent = "Copy Signature";
+			copySigBtn.textContent = "Copy signature";
 			copySigBtn.addEventListener("click", () => copyText(sig, "Copied signature"));
 			actions.appendChild(copySigBtn);
 		}
@@ -1604,21 +1604,21 @@ export function renderObjC(
 		// Copy protocol name
 		const copyProtoBtn = document.createElement("button");
 		copyProtoBtn.className = "cls-sb-btn";
-		copyProtoBtn.textContent = "Copy Protocol Name";
+		copyProtoBtn.textContent = "Copy protocol name";
 		copyProtoBtn.addEventListener("click", () => copyText(selectedProtocol!.name, "Copied protocol name"));
 		actions.appendChild(copyProtoBtn);
 
 		// Copy selector
 		const copySelectorBtn = document.createElement("button");
 		copySelectorBtn.className = "cls-sb-btn";
-		copySelectorBtn.textContent = "Copy Selector";
+		copySelectorBtn.textContent = "Copy selector";
 		copySelectorBtn.addEventListener("click", () => copyText(m.selector, "Copied selector"));
 		actions.appendChild(copySelectorBtn);
 
 		// Copy full signature
 		const copySigBtn = document.createElement("button");
 		copySigBtn.className = "cls-sb-btn";
-		copySigBtn.textContent = "Copy Signature";
+		copySigBtn.textContent = "Copy signature";
 		copySigBtn.addEventListener("click", () => copyText(sig, "Copied signature"));
 		actions.appendChild(copySigBtn);
 	}
@@ -1686,12 +1686,12 @@ export function renderObjC(
 		};
 
 		if (member.kind === "property") {
-			addCopyBtn("Copy Name", member.property.name, "Copied property name");
-			addCopyBtn("Copy Declaration", declaration, "Copied declaration");
-			addCopyBtn("Copy Attributes", member.property.attributes, "Copied attributes");
+			addCopyBtn("Copy name", member.property.name, "Copied property name");
+			addCopyBtn("Copy declaration", declaration, "Copied declaration");
+			addCopyBtn("Copy attributes", member.property.attributes, "Copied attributes");
 		} else {
-			addCopyBtn("Copy Name", member.ivar.name, "Copied ivar name");
-			addCopyBtn("Copy Declaration", declaration, "Copied declaration");
+			addCopyBtn("Copy name", member.ivar.name, "Copied ivar name");
+			addCopyBtn("Copy declaration", declaration, "Copied declaration");
 		}
 	}
 

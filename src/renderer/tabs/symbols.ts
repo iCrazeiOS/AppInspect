@@ -27,7 +27,7 @@ interface SymbolEntry {
 }
 
 const COLUMNS: Column[] = [
-	{ key: "name", label: "Symbol Name" },
+	{ key: "name", label: "Symbol name" },
 	{ key: "type", label: "Type", width: "120px" },
 	{ key: "addressHex", label: "Address", width: "140px" }
 ];
@@ -35,7 +35,7 @@ const COLUMNS: Column[] = [
 type TypeFilter = "all" | "exported" | "imported" | "local";
 
 const CROSS_BINARY_COLUMNS: Column[] = [
-	{ key: "name", label: "Symbol Name" },
+	{ key: "name", label: "Symbol name" },
 	{ key: "type", label: "Type", width: "120px" },
 	{ key: "binary", label: "Binary", width: "280px" }
 ];
