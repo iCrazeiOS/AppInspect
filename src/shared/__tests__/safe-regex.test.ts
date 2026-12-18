@@ -8,6 +8,18 @@ describe("isPotentiallyUnsafeRegex", () => {
 		expect(isPotentiallyUnsafeRegex("(.*)*")).toBe(true);
 	});
 
+	it("flags nested quantifiers hidden behind extra groups", () => {
+		expect(isPotentiallyUnsafeRegex("((a+))+")).toBe(true);
+		expect(isPotentiallyUnsafeRegex("(?:(a+)b?)*")).toBe(true);
+		expect(isPotentiallyUnsafeRegex("((a)+)+")).toBe(true);
+	});
+
+	it("flags nested bounded quantifiers", () => {
+		expect(isPotentiallyUnsafeRegex("(a{1,})+")).toBe(true);
+		expect(isPotentiallyUnsafeRegex("(a{2,5})*")).toBe(true);
+		expect(isPotentiallyUnsafeRegex("(a+){2,}")).toBe(true);
+	});
+
 	it("flags identical alternation branches", () => {
 		expect(isPotentiallyUnsafeRegex("(a|a)+")).toBe(true);
 	});
@@ -27,6 +39,15 @@ describe("isPotentiallyUnsafeRegex", () => {
 		expect(isPotentiallyUnsafeRegex("(foo|bar)+")).toBe(false);
 		expect(isPotentiallyUnsafeRegex("com\\.example")).toBe(false);
 		expect(isPotentiallyUnsafeRegex("[a-z]+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(ab)+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(a+)b")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(a{1})+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(a+)?")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(a+){1}")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("([+*]x)+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(\\+x)+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("(?:https?://)?[\\w.]+")).toBe(false);
+		expect(isPotentiallyUnsafeRegex("_\\$s\\d+")).toBe(false);
 	});
 });
 
