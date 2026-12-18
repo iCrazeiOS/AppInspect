@@ -42,6 +42,7 @@ import {
 	buildPaginatedResult,
 	DEFAULT_LIMIT,
 	getSectionData,
+	nonNegativeInt,
 	ok,
 	PAGINATED_SECTIONS,
 	parseHexPattern,
@@ -100,8 +101,7 @@ const pathParam = z
 			"Required when multiple files have been analysed in parallel."
 	);
 
-const binaryParam = z
-	.number()
+const binaryParam = nonNegativeInt
 	.optional()
 	.describe(
 		"Index of the binary to target (from overview.ipa.binaries; defaults to the active binary). " +
@@ -232,9 +232,8 @@ server.registerTool(
 						"value (strings), name (symbols/objc/libraries), " +
 						"fullName or method name (swift types)"
 				),
-			offset: z.number().optional().describe("Items to skip (default: 0). Array sections only."),
-			limit: z
-				.number()
+			offset: nonNegativeInt.optional().describe("Items to skip (default: 0). Array sections only."),
+			limit: nonNegativeInt
 				.optional()
 				.describe(`Max items to return (default: ${DEFAULT_LIMIT}). Array sections only.`),
 			binary: binaryParam,
@@ -296,7 +295,7 @@ server.registerTool(
 			"(.mlmodelc/.mlpackage/.mlmodel) are single 'mlmodel' leaves. Children are " +
 			"sorted by size, descending.",
 		inputSchema: {
-			maxDepth: z.number().optional().describe("Levels of children to include below the root (default: 3)"),
+			maxDepth: nonNegativeInt.optional().describe("Levels of children to include below the root (default: 3)"),
 			path: pathParam
 		}
 	},
@@ -323,8 +322,11 @@ server.registerTool(
 			"Empty when the analysed input is not an Electron bundle with a readable archive.",
 		inputSchema: {
 			filter: z.string().optional().describe("Case-insensitive substring filter on the archive path"),
-			offset: z.number().optional().describe("Files to skip (default: 0)"),
-			limit: z.number().optional().describe(`Max files to return (default: ${DEFAULT_LIMIT})`),
+			offset: nonNegativeInt.optional().describe("Files to skip (default: 0)"),
+			limit: nonNegativeInt
+				.max(1000)
+				.optional()
+				.describe(`Max files to return (default: ${DEFAULT_LIMIT}, max 1000)`),
 			path: pathParam
 		}
 	},
@@ -336,14 +338,7 @@ server.registerTool(
 		}));
 		const lower = filter?.toLowerCase();
 		const filtered = lower ? all.filter((file) => file.path.toLowerCase().includes(lower)) : all;
-		const start = Math.max(0, Math.floor(offset));
-		const count = Math.min(1000, Math.max(0, Math.floor(limit)));
-		return ok({
-			total: filtered.length,
-			offset: start,
-			limit: count,
-			files: filtered.slice(start, start + count)
-		});
+		return ok({ total: filtered.length, offset, limit, files: filtered.slice(offset, offset + limit) });
 	}
 );
 
@@ -414,7 +409,7 @@ server.registerTool(
 			"To query one binary without changing the active one, pass the `binary` " +
 			"parameter to get_overview, get_section, or read_hex instead.",
 		inputSchema: {
-			binaryIndex: z.number().describe("Index of the binary (from overview.ipa.binaries)"),
+			binaryIndex: nonNegativeInt.describe("Index of the binary (from overview.ipa.binaries)"),
 			arch: archParam,
 			path: pathParam
 		}
@@ -437,8 +432,8 @@ server.registerTool(
 			"raw binary content at specific offsets (e.g. segment/section data). " +
 			"Max 65536 bytes per request.",
 		inputSchema: {
-			offset: z.number().describe("Byte offset within the binary (e.g. segment fileoff or section offset)"),
-			length: z.number().optional().describe("Number of bytes to read (max 65536, default 256)"),
+			offset: nonNegativeInt.describe("Byte offset within the binary (e.g. segment fileoff or section offset)"),
+			length: nonNegativeInt.max(65536).optional().describe("Number of bytes to read (max 65536, default 256)"),
 			format: z
 				.enum(["raw", "hexdump"])
 				.optional()
@@ -505,8 +500,8 @@ server.registerTool(
 					'Byte pattern as hex (e.g. "de ad be ef" or "deadbeef"; spaces allowed), max 256 ' +
 						'bytes. Use "text:" prefix for an ASCII/UTF-8 string, e.g. "text:Bearer ".'
 				),
-			regionOffset: z.number().optional().describe("Start offset of the region (default 0)"),
-			regionSize: z.number().optional().describe("Region size in bytes (default: whole file)"),
+			regionOffset: nonNegativeInt.optional().describe("Start offset of the region (default 0)"),
+			regionSize: nonNegativeInt.optional().describe("Region size in bytes (default: whole file)"),
 			caseInsensitive: z.boolean().optional().describe("Match ASCII letters case-insensitively (default false)"),
 			binary: binaryParam,
 			path: pathParam
@@ -516,13 +511,7 @@ server.registerTool(
 		const bytes = parseHexPattern(pattern);
 		const session = getSession(path);
 		const index = binary ?? session.getActiveBinaryIndex();
-		const result = await session.searchHexForBinary(
-			index,
-			Math.max(0, Math.floor(regionOffset)),
-			regionSize === undefined ? undefined : Math.max(0, Math.floor(regionSize)),
-			bytes,
-			caseInsensitive
-		);
+		const result = await session.searchHexForBinary(index, regionOffset, regionSize, bytes, caseInsensitive);
 		if (!result) throw new Error("No binary loaded.");
 		return ok(
 			buildHexSearchResult(
