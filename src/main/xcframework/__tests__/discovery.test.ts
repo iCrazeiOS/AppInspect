@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { detectFileType } from "../../analysis/file-type";
+import { AnalysisSession } from "../../analysis/session";
 import { buildFatHeader, buildMachHeader64 } from "../../parser/__tests__/fixtures";
 import { CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB } from "../../parser/macho";
 import { discoverXCFramework, findXCFramework, sliceBinaryName } from "../discovery";
@@ -179,5 +180,20 @@ describe("detectFileType", () => {
 		const xcf = path.join(makeTempDir(), "Kit.xcframework");
 		fs.mkdirSync(xcf);
 		expect(detectFileType(xcf)).toBe("xcframework");
+	});
+});
+
+describe("XCFramework analysis", () => {
+	it("locates bundle findings relative to the xcframework root", async () => {
+		const xcf = buildXCFramework(makeTempDir(), [DEVICE], {
+			"ios-arm64/Kit.framework/Kit": DYLIB,
+			"ios-arm64/Kit.framework/config.json": Buffer.from('{"aws":"AKIAZ7Q2M4X8P1L5K9R3"}')
+		});
+
+		const result = await new AnalysisSession().analyseFile(xcf, () => {});
+		const finding = result.security.findings.find((f) => f.source === "config.json");
+
+		expect(result.overview.ipa.bundlePath).toBe(xcf);
+		expect(finding?.path).toBe("ios-arm64/Kit.framework/config.json");
 	});
 });

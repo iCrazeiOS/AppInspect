@@ -7,6 +7,7 @@
  */
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 
 import type { ArchPreference } from "../../../shared/arch";
 import type { BinaryInfo as ContainerBinary, SecurityFinding } from "../../../shared/types";
@@ -20,11 +21,13 @@ import { extractToCache, getCacheDir } from "../cache";
 /**
  * When the `scanAllBinaries` setting is enabled, run the security scan over
  * every binary past the main one and return their findings tagged with the
- * source binary name. Returns an empty list when disabled or single-binary.
- * Binaries without the requested architecture slice are skipped.
+ * source binary name and its path relative to `bundlePath`. Returns an empty
+ * list when disabled or single-binary. Binaries without the requested
+ * architecture slice are skipped.
  */
 export async function scanAdditionalBinaries(
 	binaries: BinaryInfo[],
+	bundlePath: string,
 	progressCallback: (phase: string, percent: number) => void,
 	progressPercent: number,
 	preferredArch?: ArchPreference
@@ -43,14 +46,20 @@ export async function scanAdditionalBinaries(
 				preferredArch?.cpuType,
 				preferredArch?.cpuSubtype
 			);
+			const binaryPath = bundleRelativePath(bundlePath, binaries[i]!.path);
 			for (const finding of extraResult.security.findings) {
-				findings.push({ ...finding, source: binaries[i]!.name });
+				findings.push({ ...finding, source: binaries[i]!.name, path: binaryPath });
 			}
 		} catch {
 			// Non-critical: skip binaries that fail
 		}
 	}
 	return findings;
+}
+
+/** `file` relative to `bundlePath`, with `/` separators on every platform. */
+export function bundleRelativePath(bundlePath: string, file: string): string {
+	return path.relative(bundlePath, file).split(path.sep).join("/");
 }
 
 /** Assemble the overview binary list, resolving each on-disk size (0 if unreadable). */

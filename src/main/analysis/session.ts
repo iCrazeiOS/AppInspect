@@ -60,6 +60,7 @@ import { extractLocalisationStrings, readBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
 import {
 	assembleBinaryList,
+	bundleRelativePath,
 	extractDebToCache,
 	extractStaticLibraryToCache,
 	scanAdditionalBinaries
@@ -76,6 +77,16 @@ import { buildLibraryGraph } from "./library-graph";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
 import { adjustElectronHardeningFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
+
+/** Record where findings whose `source` is relative to `root` sit relative to the bundle. */
+function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: string): SecurityFinding[] {
+	if (root === bundlePath) return findings;
+	return findings.map((finding) =>
+		finding.source === undefined
+			? finding
+			: { ...finding, path: bundleRelativePath(bundlePath, path.join(root, finding.source)) }
+	);
+}
 
 export class AnalysisSession {
 	// ── State ──────────────────────────────────────────────────────────
@@ -634,7 +645,13 @@ export class AnalysisSession {
 
 		// Step 15: Scan additional binaries if setting enabled
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(
+					binaries,
+					appBundlePath,
+					progressCallback,
+					85,
+					this.preferredArch ?? undefined
+				)
 			: [];
 
 		// Merge all security findings
@@ -881,7 +898,13 @@ export class AnalysisSession {
 
 		// Step 3: Scan additional binaries if setting enabled
 		const debExtraFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(this.binaries, progressCallback, 80, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(
+					this.binaries,
+					extraction.dataDir,
+					progressCallback,
+					80,
+					this.preferredArch ?? undefined
+				)
 			: [];
 
 		const debMergedSecurity = {
@@ -992,7 +1015,13 @@ export class AnalysisSession {
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(this.binaries, progressCallback, 85, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(
+					this.binaries,
+					cacheDir,
+					progressCallback,
+					85,
+					this.preferredArch ?? undefined
+				)
 			: [];
 
 		let files: FileEntry[] = [];
@@ -1081,6 +1110,12 @@ export class AnalysisSession {
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			console.warn(`[electron] Electron scan failed: ${msg}`);
+		} finally {
+			// Electron sources are relative to the directory holding the app code
+			const electronRoot = info?.asarPath ?? info?.appPath;
+			if (electronRoot) {
+				this.electronFindings = locateInBundle(this.electronFindings, path.dirname(electronRoot), appRoot);
+			}
 		}
 		return info;
 	}
@@ -1169,7 +1204,7 @@ export class AnalysisSession {
 			try {
 				const bundleFiles = readBundleFiles(bundleRoot);
 				if (bundleFiles.length > 0) {
-					bundleFindings = scanBundleFileContents(bundleFiles);
+					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), bundleRoot, bundlePath);
 				}
 			} catch {
 				// Non-critical
@@ -1177,7 +1212,7 @@ export class AnalysisSession {
 
 			// Flag leaked development artifacts shipped in the bundle
 			try {
-				bundleArtifactFindings = findBundleDebugArtifacts(bundleRoot);
+				bundleArtifactFindings = locateInBundle(findBundleDebugArtifacts(bundleRoot), bundleRoot, bundlePath);
 			} catch {
 				// Non-critical
 			}
@@ -1200,7 +1235,7 @@ export class AnalysisSession {
 
 		// Scan additional binaries if enabled
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(binaries, bundlePath, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 
 		const binarySecurityFindings = electronInfo
@@ -1371,7 +1406,7 @@ export class AnalysisSession {
 			try {
 				const bundleFiles = readBundleFiles(libraryDir);
 				if (bundleFiles.length > 0) {
-					bundleFindings = scanBundleFileContents(bundleFiles);
+					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), libraryDir, xcframeworkPath);
 				}
 			} catch {
 				// Non-critical
@@ -1396,7 +1431,13 @@ export class AnalysisSession {
 		}
 
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(
+					binaries,
+					xcframeworkPath,
+					progressCallback,
+					85,
+					this.preferredArch ?? undefined
+				)
 			: [];
 
 		const mergedSecurity = {
@@ -1476,7 +1517,7 @@ export class AnalysisSession {
 			? await this.loadElectron(folderPath, false, progressCallback, 80)
 			: null;
 		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, progressCallback, 85, this.preferredArch ?? undefined)
+			? await scanAdditionalBinaries(binaries, folderPath, progressCallback, 85, this.preferredArch ?? undefined)
 			: [];
 		const binarySecurityFindings = electronInfo
 			? adjustElectronHardeningFindings(binaryResult.security.findings)
