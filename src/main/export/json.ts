@@ -9,24 +9,6 @@ import type { SectionName } from "../../shared/ipc-types";
 import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 
-/** Map of section names to their key in AnalysisResult */
-const SECTION_KEY_MAP: Record<SectionName, keyof AnalysisResult> = {
-	overview: "overview",
-	strings: "strings",
-	headers: "headers",
-	libraries: "libraries",
-	symbols: "symbols",
-	objc: "objc",
-	swift: "swift",
-	entitlements: "entitlements",
-	infoPlist: "infoPlist",
-	hooks: "hooks",
-	security: "security",
-	files: "files",
-	size: "size",
-	electron: "electron"
-};
-
 /**
  * App version for the export wrapper: the bundle's short version string, then
  * its build number, then a DEB package version.
@@ -62,10 +44,7 @@ export function exportAnalysis(result: AnalysisResult, sections?: SectionName[])
 		// Export only requested sections
 		data = {};
 		for (const section of sections) {
-			const key = SECTION_KEY_MAP[section];
-			if (key && key in result) {
-				data[key] = result[key];
-			}
+			if (Object.hasOwn(result, section)) data[section] = result[section];
 		}
 	}
 
