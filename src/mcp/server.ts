@@ -25,6 +25,7 @@ import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
 import { SEARCHABLE_SECTIONS } from "../shared/ipc-types";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
+import { readVersion } from "../shared/version";
 import {
 	buildHexSearchResult,
 	buildLibraryGraphResult,
@@ -132,7 +133,7 @@ function flattenAsar(entries: AsarEntry[]): AsarEntry[] {
 
 // ── Server setup ─────────────────────────────────────────────────────
 
-const server = new McpServer({ name: "appinspect", version: "0.1.0" });
+const server = new McpServer({ name: "appinspect", version: readVersion() });
 
 server.registerTool(
 	"analyse_file",
