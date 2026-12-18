@@ -4,7 +4,6 @@ import {
 	ancestorPaths,
 	type BrowserTreeNode,
 	collectMatchedPaths,
-	compilePathMatcher,
 	countMatchedFiles,
 	countTreeFiles,
 	fileIcon,
@@ -27,31 +26,6 @@ const dir = (path: string, children: AsarEntry[]): AsarEntry => ({
 	size: 0,
 	isDirectory: true,
 	children
-});
-
-describe("compilePathMatcher", () => {
-	it("matches case-insensitively by default", () => {
-		const test = compilePathMatcher("MAIN", false, false);
-		expect(test?.("dist/main.js")).toBe(true);
-		expect(test?.("dist/renderer.js")).toBe(false);
-	});
-
-	it("respects case sensitivity in substring mode", () => {
-		const test = compilePathMatcher("MAIN", false, true);
-		expect(test?.("dist/main.js")).toBe(false);
-		expect(test?.("dist/MAIN.js")).toBe(true);
-	});
-
-	it("supports safe regex mode with case-insensitive matching", () => {
-		const test = compilePathMatcher("\\.(js|json)$", true, false);
-		expect(test?.("dist/MAIN.JS")).toBe(true);
-		expect(test?.("dist/main.css")).toBe(false);
-	});
-
-	it("returns null for an invalid or unsafe pattern", () => {
-		expect(compilePathMatcher("(", true, false)).toBeNull();
-		expect(compilePathMatcher("(a+)+$", true, false)).toBeNull();
-	});
 });
 
 describe("ancestorPaths", () => {

@@ -12,7 +12,6 @@ import { el } from "../utils/dom";
 import type { BrowserTreeNode, FileBadge, FileSortKey, SortDirection } from "../utils/file-browser";
 import {
 	collectMatchedPaths,
-	compilePathMatcher,
 	countMatchedFiles,
 	countTreeFiles,
 	fileIcon,
@@ -21,6 +20,7 @@ import {
 } from "../utils/file-browser";
 import { formatRelativeTime, formatSize } from "../utils/format";
 import { initPanelResize } from "../utils/panel-resize";
+import { compileSearchMatcher } from "../utils/search-matcher";
 import { FilePreviewPane } from "./file-preview";
 import { SearchBar } from "./search-bar";
 
@@ -165,11 +165,9 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		const savedExpanded = getTabState<string[]>(sessionId, stateKey, "expanded");
 		this.expandedSet = new Set(Array.isArray(savedExpanded) ? savedExpanded : []);
 		this.selectedPath = getTabState<string>(sessionId, stateKey, "selected") ?? null;
-		const savedCase = getTabState<boolean>(sessionId, stateKey, "searchCase") ?? false;
 
 		const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-			saveSearchState(sessionId, stateKey, term, isRegex);
-			setTabState(sessionId, stateKey, "searchCase", caseSensitive);
+			saveSearchState(sessionId, stateKey, term, isRegex, caseSensitive);
 
 			if (!term) {
 				this.matchSet = null;
@@ -179,7 +177,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 				return;
 			}
 
-			const test = compilePathMatcher(term, isRegex, caseSensitive);
+			const test = compileSearchMatcher(term, isRegex, caseSensitive);
 			// Invalid regex: leave the current tree untouched.
 			if (!test) return;
 			this.activeMatcher = test;
@@ -199,8 +197,8 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		searchBar.updateCount(this.totalFileCount, this.totalFileCount);
 
 		const savedSearch = getSearchState(sessionId, stateKey);
-		if (savedSearch?.term || savedCase) {
-			searchBar.setValue(savedSearch?.term ?? "", savedSearch?.isRegex ?? false, savedCase);
+		if (savedSearch?.term || savedSearch?.caseSensitive) {
+			searchBar.setValue(savedSearch.term, savedSearch.isRegex, savedSearch.caseSensitive);
 		}
 
 		if (this.selectedPath) {
