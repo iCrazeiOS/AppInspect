@@ -7,7 +7,7 @@
 
 import { statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
 import { entitlementsToObject } from "../../shared/entitlements";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
@@ -72,15 +72,22 @@ function inUseCacheDirs(): Set<string> {
 /** First eight bytes of every PNG file. */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-export function registerIPCHandlers(win: BrowserWindow): void {
+/** The window whose renderer sent this IPC call (dialogs are parented to it). */
+function senderWindow(event: IpcMainInvokeEvent): BrowserWindow {
+	const win = BrowserWindow.fromWebContents(event.sender);
+	if (!win) throw new Error("IPC sender has no window");
+	return win;
+}
+
+export function registerIPCHandlers(): void {
 	// ── analyse-ipa ──
-	ipcMain.handle("analyse-ipa", async (_event, args: { path: string }) => {
+	ipcMain.handle("analyse-ipa", async (event, args: { path: string }) => {
 		const sessionId = args.path;
 		try {
 			const session = new AnalysisSession();
 			sessions.set(sessionId, session);
 			const result = await session.analyseIPA(args.path, (phase, percent) => {
-				win.webContents.send("update-progress", {
+				event.sender.send("update-progress", {
 					sessionId,
 					phase,
 					percent,
@@ -89,23 +96,23 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			});
 
 			const sanitized = sanitizeBigInts(result);
-			win.webContents.send("analysis-complete", { sessionId });
+			event.sender.send("analysis-complete", { sessionId });
 			return { sessionId, result: sanitized };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return null;
 		}
 	});
 
 	// ── analyse-file (unified: IPA, Mach-O, or DEB) ──
-	ipcMain.handle("analyse-file", async (_event, args: { path: string }) => {
+	ipcMain.handle("analyse-file", async (event, args: { path: string }) => {
 		const sessionId = args.path;
 		try {
 			const session = new AnalysisSession();
 			sessions.set(sessionId, session);
 			const result = await session.analyseFile(args.path, (phase, percent) => {
-				win.webContents.send("update-progress", {
+				event.sender.send("update-progress", {
 					sessionId,
 					phase,
 					percent,
@@ -114,11 +121,11 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			});
 
 			const sanitized = sanitizeBigInts(result);
-			win.webContents.send("analysis-complete", { sessionId });
+			event.sender.send("analysis-complete", { sessionId });
 			return { sessionId, result: sanitized };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return null;
 		}
 	});
@@ -126,14 +133,14 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	// ── analyse-binary ──
 	ipcMain.handle(
 		"analyse-binary",
-		async (_event, args: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number }) => {
+		async (event, args: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number }) => {
 			const { sessionId } = args;
 			try {
 				const session = getSession(sessionId);
 				const result = await session.analyseBinary(
 					args.binaryIndex,
 					(phase, percent) => {
-						win.webContents.send("update-progress", {
+						event.sender.send("update-progress", {
 							sessionId,
 							phase,
 							percent,
@@ -145,18 +152,18 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				);
 
 				const sanitized = sanitizeBigInts(result);
-				win.webContents.send("analysis-complete", { sessionId });
+				event.sender.send("analysis-complete", { sessionId });
 				return sanitized;
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId, message });
+				event.sender.send("analysis-error", { sessionId, message });
 				return null;
 			}
 		}
 	);
 
 	// ── get-section-data ──
-	ipcMain.handle("get-section-data", async (_event, args: { sessionId: string; section: SectionName }) => {
+	ipcMain.handle("get-section-data", async (event, args: { sessionId: string; section: SectionName }) => {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
@@ -254,7 +261,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			}
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return null;
 		}
 	});
@@ -263,7 +270,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	ipcMain.handle(
 		"search-all-binaries",
 		async (
-			_event,
+			event,
 			args: {
 				sessionId: string;
 				query: string;
@@ -279,7 +286,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 					args.query,
 					args.section,
 					(phase, percent) => {
-						win.webContents.send("update-progress", {
+						event.sender.send("update-progress", {
 							sessionId,
 							phase,
 							percent,
@@ -290,11 +297,11 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 					args.caseSensitive
 				);
 				// Clears the tab's loading state set by the indexing progress events
-				win.webContents.send("analysis-complete", { sessionId });
+				event.sender.send("analysis-complete", { sessionId });
 				return results;
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId, message });
+				event.sender.send("analysis-error", { sessionId, message });
 				return [];
 			}
 		}
@@ -312,13 +319,13 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	});
 
 	// ── read-hex ──
-	ipcMain.handle("read-hex", (_event, args: { sessionId: string; offset: number; length: number }) => {
+	ipcMain.handle("read-hex", (event, args: { sessionId: string; offset: number; length: number }) => {
 		try {
 			const session = getSession(args.sessionId);
 			return session.readHex(args.offset, args.length);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+			event.sender.send("analysis-error", { sessionId: args.sessionId, message });
 			return null;
 		}
 	});
@@ -326,33 +333,33 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	// ── read-asar-file ──
 	ipcMain.handle(
 		"read-asar-file",
-		(_event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
+		(event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
 			try {
 				const session = getSession(args.sessionId);
 				return session.readAsarFile(args.path, args.maxBytes ?? FILE_PREVIEW_BYTES, args.includeImage === true);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
 				return null;
 			}
 		}
 	);
 
 	// ── open-asar-file ──
-	ipcMain.handle("open-asar-file", async (_event, args: { sessionId: string; path: string }) => {
+	ipcMain.handle("open-asar-file", async (event, args: { sessionId: string; path: string }) => {
 		try {
 			const target = getSession(args.sessionId).extractAsarFile(args.path);
 			if (target) await shell.openPath(target);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+			event.sender.send("analysis-error", { sessionId: args.sessionId, message });
 		}
 	});
 
 	// ── read-file-preview ──
 	ipcMain.handle(
 		"read-file-preview",
-		(_event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
+		(event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
 			try {
 				const session = getSession(args.sessionId);
 				return session.readWorkspaceFile(
@@ -362,7 +369,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
 				return null;
 			}
 		}
@@ -372,7 +379,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	ipcMain.handle(
 		"search-hex",
 		(
-			_event,
+			event,
 			args: {
 				sessionId: string;
 				regionOffset: number;
@@ -386,14 +393,14 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				return session.searchHex(args.regionOffset, args.regionSize, args.pattern, args.caseInsensitive);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				win.webContents.send("analysis-error", { sessionId: args.sessionId, message });
+				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
 				return null;
 			}
 		}
 	);
 
 	// ── export-json ──
-	ipcMain.handle("export-json", async (_event, args: { sessionId: string; sections?: SectionName[] }) => {
+	ipcMain.handle("export-json", async (event, args: { sessionId: string; sections?: SectionName[] }) => {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
@@ -415,7 +422,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				? `${inputName}-${binaryName}-export.json`
 				: `${inputName}-export.json`;
 
-			const { canceled, filePath } = await dialog.showSaveDialog(win, {
+			const { canceled, filePath } = await dialog.showSaveDialog(senderWindow(event), {
 				defaultPath,
 				filters: [{ name: "JSON", extensions: ["json"] }]
 			});
@@ -428,13 +435,13 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			return { success: true, path: filePath };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return { success: false };
 		}
 	});
 
 	// ── export-headers ──
-	ipcMain.handle("export-headers", async (_event, args: { sessionId: string }) => {
+	ipcMain.handle("export-headers", async (event, args: { sessionId: string }) => {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
@@ -443,7 +450,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				throw new Error("No analysis result available");
 			}
 
-			const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+			const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
 				title: "Export Headers",
 				message:
 					"Choose a folder for the generated header files. Existing files with the same names are overwritten.",
@@ -468,13 +475,13 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			return { success: true, path: outputDir, files: files.length };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return { success: false };
 		}
 	});
 
 	// ── export-asar ──
-	ipcMain.handle("export-asar", async (_event, args: { sessionId: string }) => {
+	ipcMain.handle("export-asar", async (event, args: { sessionId: string }) => {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
@@ -482,7 +489,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				throw new Error("No readable app.asar archive available");
 			}
 
-			const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+			const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
 				title: "Export app.asar",
 				message: "Choose a folder to extract app.asar into. Files with the same paths are overwritten.",
 				buttonLabel: "Export",
@@ -498,20 +505,20 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			return { success: true, path: outputDir, files, skipped };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			win.webContents.send("analysis-error", { sessionId, message });
+			event.sender.send("analysis-error", { sessionId, message });
 			return { success: false };
 		}
 	});
 
 	// ── save-png ──
-	ipcMain.handle("save-png", async (_event, args: { defaultName: string; data: Uint8Array }) => {
+	ipcMain.handle("save-png", async (event, args: { defaultName: string; data: Uint8Array }) => {
 		const data = Buffer.from(args.data);
 		if (!data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
 			throw new Error("Refusing to save: data is not a PNG");
 		}
 		// The renderer only suggests a name; never let it pick the directory
 		const defaultPath = `${path.basename(args.defaultName).replace(/\.png$/i, "")}.png`;
-		const { canceled, filePath } = await dialog.showSaveDialog(win, {
+		const { canceled, filePath } = await dialog.showSaveDialog(senderWindow(event), {
 			defaultPath,
 			filters: [{ name: "PNG image", extensions: ["png"] }]
 		});
@@ -546,7 +553,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	});
 
 	// ── clear-cache ──
-	ipcMain.handle("clear-cache", async () => {
+	ipcMain.handle("clear-cache", async (event) => {
 		const none = {
 			cleared: false,
 			entryCount: 0,
@@ -565,7 +572,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 			const preview = await clearCache({ ...options, dryRun: true });
 			if (preview.removedEntries === 0) return { ...none, entryCount, keptInUse: preview.keptInUse };
 
-			const { response } = await dialog.showMessageBox(win, {
+			const { response } = await dialog.showMessageBox(senderWindow(event), {
 				type: "warning",
 				title: "Clear cache",
 				message: `Clear ${formatSize(preview.removedBytes)} of cached extractions?`,
@@ -605,10 +612,10 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 	ipcMain.handle("get-platform", () => process.platform);
 
 	// ── open-file-picker ──
-	ipcMain.handle("open-file-picker", async (_event, args?: { mode?: "file" | "folder" }) => {
+	ipcMain.handle("open-file-picker", async (event, args?: { mode?: "file" | "folder" }) => {
 		try {
 			if (args?.mode === "folder") {
-				const result = await dialog.showOpenDialog(win, {
+				const result = await dialog.showOpenDialog(senderWindow(event), {
 					properties: ["openDirectory"]
 				});
 				return result.canceled ? null : (result.filePaths[0] ?? null);
@@ -640,7 +647,7 @@ export function registerIPCHandlers(win: BrowserWindow): void {
 				{ name: "All Files", extensions: ["*"] }
 			];
 
-			const result = await dialog.showOpenDialog(win, {
+			const result = await dialog.showOpenDialog(senderWindow(event), {
 				filters,
 				properties: props
 			});
