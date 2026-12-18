@@ -141,6 +141,14 @@ describe("extractToCache", () => {
 		expect(fs.readdirSync(base)).toEqual(["cache"]);
 		expect(fs.readdirSync(cacheDir)).toEqual(["file"]);
 	});
+
+	it("throws when the extraction cannot be moved into place", async () => {
+		const base = makeTempDir();
+		const cacheDir = path.join(base, "cache");
+		// Reports success without producing the temp directory, so the rename fails
+		await expect(extractToCache(cacheDir, async () => ({ success: true as const }))).rejects.toThrow();
+		expect(fs.readdirSync(base)).toEqual([]);
+	});
 });
 
 describe("pruneCache", () => {
