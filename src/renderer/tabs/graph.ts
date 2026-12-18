@@ -775,12 +775,15 @@ export function mountGraphView(container: HTMLElement, sessionId: string): () =>
 	container.appendChild(wrapper);
 
 	let renderer: GraphRenderer | null = null;
+	let disposed = false;
 
 	let dimmedKeys: Set<string> | null = null;
 
 	window.api
 		.getLibraryGraph(sessionId)
 		.then((data) => {
+			// Cleaned up while loading: don't build a renderer nobody will destroy.
+			if (disposed) return;
 			canvas.textContent = "";
 
 			if (!data.nodes.length) {
@@ -797,7 +800,7 @@ export function mountGraphView(container: HTMLElement, sessionId: string): () =>
 			renderer = new GraphRenderer(canvas, data);
 		})
 		.catch(() => {
-			canvas.textContent = "Failed to load graph data.";
+			if (!disposed) canvas.textContent = "Failed to load graph data.";
 		});
 
 	resetBtn.addEventListener("click", () => {
@@ -806,5 +809,8 @@ export function mountGraphView(container: HTMLElement, sessionId: string): () =>
 	});
 	fitBtn.addEventListener("click", () => renderer?.fitToView());
 
-	return () => renderer?.destroy();
+	return () => {
+		disposed = true;
+		renderer?.destroy();
+	};
 }
