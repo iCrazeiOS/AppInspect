@@ -13,7 +13,6 @@ export interface JsonTreeState {
 }
 
 export class JsonTree {
-	private container: HTMLElement | null = null;
 	private root: HTMLElement | null = null;
 	private data: unknown = null;
 	private matcher: ((value: string) => boolean) | null = null;
@@ -39,7 +38,6 @@ export class JsonTree {
 	}
 
 	mount(container: HTMLElement): void {
-		this.container = container;
 		this.root = document.createElement("div");
 		this.root.className = "jt-root";
 		container.appendChild(this.root);
@@ -72,11 +70,10 @@ export class JsonTree {
 		this.matchCount = 0;
 		this.nodeCount = 0;
 		if (this.data === undefined) return;
-		const tree = this.buildNode("root", this.data, 0, "root");
-		if (tree) this.root.appendChild(tree);
+		this.root.appendChild(this.buildNode("root", this.data, 0, "root"));
 	}
 
-	private buildNode(key: string, value: unknown, depth: number, path: string): HTMLElement | null {
+	private buildNode(key: string, value: unknown, depth: number, path: string): HTMLElement {
 		const isExpandable = value !== null && typeof value === "object";
 
 		const wrapper = document.createElement("div");
@@ -162,14 +159,12 @@ export class JsonTree {
 
 			if (Array.isArray(value)) {
 				for (let i = 0; i < value.length; i++) {
-					const child = this.buildNode(String(i), value[i], depth + 1, `${path}\u0000${i}`);
-					if (child) children.appendChild(child);
+					children.appendChild(this.buildNode(String(i), value[i], depth + 1, `${path}\u0000${i}`));
 				}
 			} else {
 				const obj = value as Record<string, unknown>;
 				for (const k of Object.keys(obj)) {
-					const child = this.buildNode(k, obj[k], depth + 1, `${path}\u0000${k}`);
-					if (child) children.appendChild(child);
+					children.appendChild(this.buildNode(k, obj[k], depth + 1, `${path}\u0000${k}`));
 				}
 			}
 
@@ -198,14 +193,5 @@ export class JsonTree {
 		if (value === undefined) return "undefined";
 		if (typeof value === "string") return `"${value}"`;
 		return String(value);
-	}
-
-	destroy(): void {
-		if (this.root && this.container) {
-			this.container.removeChild(this.root);
-		}
-		this.root = null;
-		this.container = null;
-		this.data = null;
 	}
 }

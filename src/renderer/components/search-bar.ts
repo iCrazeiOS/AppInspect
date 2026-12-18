@@ -7,8 +7,6 @@ import { compileSafeRegex, isPotentiallyUnsafeRegex } from "../../shared/safe-re
 
 export class SearchBar {
 	private onFilter: (term: string, isRegex: boolean, caseSensitive: boolean) => void;
-	private container: HTMLElement | null = null;
-	private root: HTMLElement | null = null;
 	private inputWrap: HTMLElement | null = null;
 	private input: HTMLInputElement | null = null;
 	private regexBtn: HTMLButtonElement | null = null;
@@ -30,11 +28,8 @@ export class SearchBar {
 	}
 
 	mount(container: HTMLElement): void {
-		this.container = container;
-
 		const root = document.createElement("div");
 		root.className = "sb-root";
-		this.root = root;
 
 		// Input wrapper
 		const inputWrap = document.createElement("div");
@@ -207,20 +202,5 @@ export class SearchBar {
 	/** Focus the search input element. */
 	focus(): void {
 		this.input?.focus();
-	}
-
-	destroy(): void {
-		if (this.timerId !== null) clearTimeout(this.timerId);
-		if (this.root && this.container) {
-			this.container.removeChild(this.root);
-		}
-		this.root = null;
-		this.container = null;
-		this.inputWrap = null;
-		this.input = null;
-		this.regexBtn = null;
-		this.caseBtn = null;
-		this.countEl = null;
-		this.errorEl = null;
 	}
 }
