@@ -735,7 +735,9 @@ function collectPemBlock(
 function pemEvidence(pem: PemBlock): string {
 	const preview = pem.body.slice(0, 3).join("\n");
 	const tail =
-		pem.body.length > 0 ? `\n... ${pem.body.length} base64 lines${pem.foundEnd ? "" : " (no footer)"}` : "";
+		pem.body.length > 0
+			? `\n... ${formatCount(pem.body.length, "base64 line")}${pem.foundEnd ? "" : " (no footer)"}`
+			: "";
 	return truncate(`${pem.header}${preview ? `\n${preview}` : ""}${tail}`, 320);
 }
 
