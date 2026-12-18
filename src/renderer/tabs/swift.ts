@@ -1010,7 +1010,7 @@ export function renderSwift(
 					const offset = document.createElement("span");
 					offset.className = "swift-field-offset";
 					offset.textContent = `+${field.offset}`;
-					offset.title = `Offset ${field.offset} bytes`;
+					offset.title = `Offset ${formatCount(field.offset, "byte")}`;
 					row.appendChild(offset);
 				}
 
@@ -1075,7 +1075,7 @@ export function renderSwift(
 		meta.className = "cls-detail-count";
 		meta.textContent =
 			`protocol \u00B7 ${protocol.module || "(no module)"} \u00B7 ` +
-			`${protocol.requirementCount.toLocaleString()} ${plural(protocol.requirementCount, "requirement")}`;
+			formatCount(protocol.requirementCount, "requirement");
 		detailHeader.appendChild(meta);
 
 		if (protocol.descriptorAddress) {
