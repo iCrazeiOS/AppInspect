@@ -17,6 +17,7 @@ import {
 } from "../utils/cross-binary-search";
 import { el } from "../utils/dom";
 import { plural } from "../utils/format";
+import { compileSearchMatcher } from "../utils/search-matcher";
 import { mountGraphView } from "./graph";
 
 // ── View preference & cached graph (persists across re-renders within a session) ──
@@ -158,6 +159,7 @@ export function renderLibraries(
 
 		let searchTerm = "";
 		let searchRegex = false;
+		let searchCase = false;
 
 		const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 			if (xbin.active) {
@@ -174,25 +176,9 @@ export function renderLibraries(
 			}
 			searchTerm = term;
 			searchRegex = isRegex;
-			if (!term) {
-				table.setFilter(null);
-			} else if (isRegex) {
-				try {
-					const re = new RegExp(term, "i");
-					table.setFilter((row) => re.test(String(row.name ?? "")));
-				} catch {
-					// invalid regex — ignore
-				}
-			} else {
-				const lc = term.toLowerCase();
-				table.setFilter((row) =>
-					String(row.name ?? "")
-						.toLowerCase()
-						.includes(lc)
-				);
-			}
-			saveSearchState(sessionId, "libraries", term, isRegex);
-			updateCount();
+			searchCase = caseSensitive;
+			saveSearchState(sessionId, "libraries", term, isRegex, caseSensitive);
+			applyLocalFilter();
 		});
 		searchBar.mount(searchContainer);
 		registerSearchBar(sessionId, "libraries", searchBar);
@@ -259,23 +245,10 @@ export function renderLibraries(
 		}
 
 		function applyLocalFilter(): void {
-			if (!searchTerm) {
-				table.setFilter(null);
-			} else if (searchRegex) {
-				try {
-					const re = new RegExp(searchTerm, "i");
-					table.setFilter((row) => re.test(String(row.name ?? "")));
-				} catch {
-					// invalid regex — ignore
-				}
-			} else {
-				const lc = searchTerm.toLowerCase();
-				table.setFilter((row) =>
-					String(row.name ?? "")
-						.toLowerCase()
-						.includes(lc)
-				);
-			}
+			const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
+			// An invalid pattern keeps the current filter.
+			if (searchTerm && !matches) return;
+			table.setFilter(matches ? (row) => matches(String(row.name ?? "")) : null);
 			updateCount();
 		}
 
@@ -283,8 +256,8 @@ export function renderLibraries(
 
 		// Restore saved search state
 		const savedState = getSearchState(sessionId, "libraries");
-		if (savedState?.term) {
-			searchBar.setValue(savedState.term, savedState.isRegex);
+		if (savedState?.term || savedState?.caseSensitive) {
+			searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 		}
 	}
 

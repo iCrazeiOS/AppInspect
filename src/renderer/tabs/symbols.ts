@@ -17,6 +17,7 @@ import {
 	updateCrossBinaryHint
 } from "../utils/cross-binary-search";
 import { plural } from "../utils/format";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 interface SymbolEntry {
 	name: string;
@@ -76,6 +77,7 @@ export function renderSymbols(
 	// ── Search bar ──
 	let searchTerm = "";
 	let searchRegex = false;
+	let searchCase = false;
 
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		if (xbin.active) {
@@ -84,7 +86,8 @@ export function renderSymbols(
 		}
 		searchTerm = term;
 		searchRegex = isRegex;
-		saveSearchState(sessionId, "symbols", term, isRegex);
+		searchCase = caseSensitive;
+		saveSearchState(sessionId, "symbols", term, isRegex, caseSensitive);
 		applyFilters();
 	});
 	searchBar.mount(wrapper);
@@ -184,24 +187,15 @@ export function renderSymbols(
 	}
 
 	function applyFilters(): void {
+		// No term or an invalid pattern leaves rows unfiltered by search.
+		const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
 		table.setFilter((row) => {
 			// Type filter
 			if (activeType !== "all" && row.type !== activeType) return false;
 
 			// Text/regex filter — match the displayed and raw name
-			if (!searchTerm) return true;
-			const name = String(row.name ?? "");
-			const nameRaw = String(row.nameRaw ?? "");
-			if (searchRegex) {
-				try {
-					const re = new RegExp(searchTerm, "i");
-					return re.test(name) || re.test(nameRaw);
-				} catch {
-					return true;
-				}
-			}
-			const lower = searchTerm.toLowerCase();
-			return name.toLowerCase().includes(lower) || nameRaw.toLowerCase().includes(lower);
+			if (!matches) return true;
+			return matches(String(row.name ?? "")) || matches(String(row.nameRaw ?? ""));
 		});
 		updateCount();
 	}
@@ -212,8 +206,8 @@ export function renderSymbols(
 
 	// Restore saved search state (must happen after table is created)
 	const savedState = getSearchState(sessionId, "symbols");
-	if (savedState?.term) {
-		searchBar.setValue(savedState.term, savedState.isRegex);
+	if (savedState?.term || savedState?.caseSensitive) {
+		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 
 	if (activeType !== "all") applyFilters();

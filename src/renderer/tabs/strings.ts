@@ -18,6 +18,7 @@ import {
 	updateCrossBinaryHint
 } from "../utils/cross-binary-search";
 import { plural } from "../utils/format";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 interface StringEntry {
 	value: string;
@@ -168,6 +169,7 @@ export function renderStrings(
 	// ── Search bar ──
 	let searchTerm = "";
 	let searchRegex = false;
+	let searchCase = false;
 
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		if (xbin.active) {
@@ -176,7 +178,8 @@ export function renderStrings(
 		}
 		searchTerm = term;
 		searchRegex = isRegex;
-		saveSearchState(sessionId, "strings", term, isRegex);
+		searchCase = caseSensitive;
+		saveSearchState(sessionId, "strings", term, isRegex, caseSensitive);
 		applyFilters();
 	});
 	searchBar.mount(wrapper);
@@ -282,19 +285,9 @@ export function renderStrings(
 		);
 	}
 
-	function matchesSearch(text: string): boolean {
-		if (!searchTerm) return true;
-		if (searchRegex) {
-			try {
-				return new RegExp(searchTerm, "i").test(text);
-			} catch {
-				return true;
-			}
-		}
-		return text.toLowerCase().includes(searchTerm.toLowerCase());
-	}
-
 	function applyFilters(): void {
+		// No term or an invalid pattern leaves rows unfiltered by search.
+		const matchesSearch = compileSearchMatcher(searchTerm, searchRegex, searchCase) ?? (() => true);
 		if (mode === "binary") {
 			let activeMask = 0;
 			for (const s of activeSections) {
@@ -350,8 +343,8 @@ export function renderStrings(
 
 	// Restore saved search state (must happen after table is created)
 	const savedState = getSearchState(sessionId, "strings");
-	if (savedState?.term) {
-		searchBar.setValue(savedState.term, savedState.isRegex);
+	if (savedState?.term || savedState?.caseSensitive) {
+		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 
 	if (savedSections !== undefined || savedLanguages !== undefined) {
