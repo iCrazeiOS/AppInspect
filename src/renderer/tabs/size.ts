@@ -80,7 +80,7 @@ function buildModuleDetails(mod: SizeModule): HTMLElement {
 	if (mod.inferredSize > 0) {
 		facts.appendChild(el("span", "", `Inferred ${formatSize(mod.inferredSize)}`));
 	}
-	facts.appendChild(el("span", "", `${mod.symbolCount.toLocaleString()} ${plural(mod.symbolCount, "symbol")}`));
+	facts.appendChild(el("span", "", formatCount(mod.symbolCount, "symbol")));
 	details.appendChild(facts);
 
 	if (mod.topFunctions.length > 0) {

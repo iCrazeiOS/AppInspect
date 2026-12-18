@@ -1309,7 +1309,7 @@ export function renderObjC(
 
 		const countEl = document.createElement("div");
 		countEl.className = "cls-detail-count";
-		countEl.textContent = `${filtered.length.toLocaleString()} ${plural(filtered.length, "result")} across all classes`;
+		countEl.textContent = `${formatCount(filtered.length, "result")} across all classes`;
 		detailHeader.appendChild(countEl);
 		methodSearchBar.updateCount(filtered.length, totalMethods);
 

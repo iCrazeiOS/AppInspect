@@ -1267,7 +1267,8 @@ btnClearCache.addEventListener("click", async () => {
 	try {
 		const result = await window.api.clearCache();
 		if (result.cleared) {
-			const kept = result.keptInUse > 0 ? ` (${result.keptInUse} in use kept)` : "";
+			const kept =
+				result.keptInUse > 0 ? ` (${formatCount(result.keptInUse, "entry", "entries")} in use kept)` : "";
 			showToast(
 				`Cleared ${formatSize(result.removedBytes)} from ${formatCount(result.removedEntries, "entry", "entries")}${kept}`,
 				"success"
