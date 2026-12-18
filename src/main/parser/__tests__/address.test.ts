@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { vmaddrToFileBackedOffset, vmaddrToFileOffset } from "../address";
+import { fileOffsetToVmaddr, vmaddrToFileBackedOffset, vmaddrToFileOffset } from "../address";
 import type { Segment64 } from "../load-commands";
 
 const data: Segment64 = {
@@ -29,5 +29,13 @@ describe("vmaddrToFileBackedOffset", () => {
 
 	it("returns null outside every segment", () => {
 		expect(vmaddrToFileBackedOffset(0x9000n, [data])).toBeNull();
+	});
+});
+
+describe("fileOffsetToVmaddr", () => {
+	it("translates offsets inside the segment's file data and rejects the rest", () => {
+		expect(fileOffsetToVmaddr(0x1010, [data])).toBe(0x4010n);
+		expect(fileOffsetToVmaddr(0x1800, [data])).toBeNull();
+		expect(fileOffsetToVmaddr(0x0fff, [data])).toBeNull();
 	});
 });

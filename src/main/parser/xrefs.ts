@@ -7,7 +7,7 @@
  * function(s) that reference them.
  */
 
-import { vmaddrToFileOffset } from "./address";
+import { fileOffsetToVmaddr, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "./macho";
 import type { SymbolEntry } from "./symbols";
@@ -525,15 +525,8 @@ function createXrefContext(
 	// Convert indirect pointer file offsets → vmaddrs for matching against code targets
 	const indirectVmaddrMap = new Map<bigint, number>();
 	for (const [ptrFileOff, strFileOff] of indirectPtrMap) {
-		for (const seg of segments) {
-			const segFileOff = Number(seg.fileoff);
-			const segFileEnd = segFileOff + Number(seg.filesize);
-			if (ptrFileOff >= segFileOff && ptrFileOff < segFileEnd) {
-				const vmaddr = seg.vmaddr + BigInt(ptrFileOff - segFileOff);
-				indirectVmaddrMap.set(vmaddr, strFileOff);
-				break;
-			}
-		}
+		const vmaddr = fileOffsetToVmaddr(ptrFileOff, segments);
+		if (vmaddr !== null) indirectVmaddrMap.set(vmaddr, strFileOff);
 	}
 
 	return {

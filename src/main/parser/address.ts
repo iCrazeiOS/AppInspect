@@ -18,6 +18,20 @@ export function vmaddrToFileOffset(vmaddr: bigint, segments: Segment64[]): numbe
 }
 
 /**
+ * Convert a file offset to a virtual memory address using the segment list.
+ * Returns null if no segment's file data contains the given offset.
+ */
+export function fileOffsetToVmaddr(fileOffset: number, segments: Segment64[]): bigint | null {
+	for (const seg of segments) {
+		const start = Number(seg.fileoff);
+		if (fileOffset >= start && fileOffset < start + Number(seg.filesize)) {
+			return seg.vmaddr + BigInt(fileOffset - start);
+		}
+	}
+	return null;
+}
+
+/**
  * Like `vmaddrToFileOffset`, but null when the address lies past the segment's file
  * data — zerofill storage such as `__bss` and `__common`, which holds zero on disk.
  */
