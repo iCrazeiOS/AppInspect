@@ -5,6 +5,7 @@
 import { EmptyState, JsonTree } from "../components";
 import { announce, takePendingTarget } from "../navigation";
 import { copyText } from "../utils/clipboard";
+import { compileSearchMatcher } from "../utils/search-matcher";
 import { highlightSource } from "../utils/source-highlight";
 
 /** Entitlements that are flagged as dangerous (red). */
@@ -160,7 +161,7 @@ export function renderEntitlements(container: HTMLElement, data: unknown, sessio
 
 			// Reserved consumer: no producer emits entitlement findings yet.
 			if (target?.kind === "entitlement") {
-				tree.filter(target.key);
+				tree.filter(compileSearchMatcher(target.key, false, false));
 				requestAnimationFrame(() => {
 					const highlight = treeContainer.querySelector<HTMLElement>(".jt-highlight");
 					highlight?.scrollIntoView({ block: "center" });
