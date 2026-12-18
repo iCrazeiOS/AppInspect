@@ -316,4 +316,39 @@ describe("parseCodeSignature", () => {
 		expect(result.data.entitlements).not.toBeNull();
 		expect(result.data.entitlements!["test-key"]).toBe(true);
 	});
+
+	it("should return an error when the BlobIndex count exceeds the signature region", () => {
+		const buf = new ArrayBuffer(64);
+		const view = new DataView(buf);
+		writeU32BE(view, 0, CS_MAGIC_SUPERBLOB);
+		writeU32BE(view, 4, 64);
+		writeU32BE(view, 8, 0x10000000);
+
+		const result = parseCodeSignature(buf, 0, 64);
+		expect(result.ok).toBe(false);
+	});
+
+	it("should bound blobs whose declared length overruns the signature region", () => {
+		const entBlob = buildEntitlementsBlob(buildEntitlementsXml({ "test-key": true }));
+		new DataView(entBlob.buffer).setUint32(4, 0x7fffffff, false);
+		const entBuffer = buildSuperBlob([{ type: CS_SLOT_ENTITLEMENTS, data: entBlob }]);
+		const entResult = parseCodeSignature(entBuffer, 0, entBuffer.byteLength);
+		if (!entResult.ok) throw new Error(`Expected successful parse, got: ${entResult.error}`);
+		expect(entResult.data.entitlements!["test-key"]).toBe(true);
+
+		const cdBlob = buildCodeDirectoryBlob({ version: 0x20400 }).slice(0, 40);
+		const cdBuffer = buildSuperBlob([{ type: CS_SLOT_CODEDIRECTORY, data: cdBlob }]);
+		const cdResult = parseCodeSignature(cdBuffer, 0, cdBuffer.byteLength);
+		if (!cdResult.ok) throw new Error(`Expected successful parse, got: ${cdResult.error}`);
+		expect(cdResult.data.codeDirectory).toBeNull();
+	});
+
+	it("should decode entitlements XML as UTF-8", () => {
+		const entBlob = buildEntitlementsBlob(buildEntitlementsXml({ "com.example.name": "Caf\u00e9 \u2603" }));
+		const buffer = buildSuperBlob([{ type: CS_SLOT_ENTITLEMENTS, data: entBlob }]);
+
+		const result = parseCodeSignature(buffer, 0, buffer.byteLength);
+		if (!result.ok) throw new Error(`Expected successful parse, got: ${result.error}`);
+		expect(result.data.entitlements!["com.example.name"]).toBe("Caf\u00e9 \u2603");
+	});
 });
