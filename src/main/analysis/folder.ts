@@ -10,14 +10,14 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { extractDEB } from "../deb/extractor";
+import type { DEBExtractionResult } from "../deb/extractor";
 import type { BinaryInfo } from "../ipa/extractor";
 import { discoverAppBundle, discoverBinaries, extractIPA } from "../ipa/extractor";
 import { isMachOFile } from "../parser/macho";
 import { isStaticLibraryFile, listStaticLibraryMembers } from "../static-library/extractor";
 import { yieldToEventLoop } from "./binary-pipeline";
 import { extractToCache, getCacheDir } from "./cache";
-import { extractStaticLibraryToCache } from "./containers/shared";
+import { extractDebToCache, extractStaticLibraryToCache } from "./containers/shared";
 
 /** Directories that never contain useful Mach-O binaries. */
 const SKIPPED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", "_CodeSignature", "__MACOSX"]);
@@ -64,13 +64,12 @@ function addBinary(
 
 /** Extract a DEB and return its binaries named relative to the package. */
 async function discoverDebBinaries(debPath: string, root: string): Promise<BinaryInfo[]> {
-	const cacheDir = getCacheDir(debPath);
-	const extraction = await extractToCache(cacheDir, (dest) => extractDEB(debPath, dest));
-	if (!extraction.cached && !extraction.result.success) return [];
-
-	// Re-read from the stable cache directory (also supplies dataDir on a hit).
-	const result = await extractDEB(debPath, cacheDir);
-	if (!result.success) return [];
+	let result: DEBExtractionResult;
+	try {
+		result = await extractDebToCache(debPath);
+	} catch {
+		return [];
+	}
 
 	const debName = relativeName(root, debPath);
 	return result.binaries.map((b) => ({
