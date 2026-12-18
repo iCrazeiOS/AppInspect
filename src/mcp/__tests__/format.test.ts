@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult, LibraryGraphData } from "../../shared/types";
 import {
-	bigintReplacer,
 	buildHexSearchResult,
 	buildLibraryGraphResult,
 	buildPaginatedResult,
