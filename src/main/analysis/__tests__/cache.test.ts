@@ -125,7 +125,7 @@ describe("extractToCache", () => {
 		const cacheDir = path.join(base, "cache");
 		const result = await extractToCache(cacheDir, async () => ({ success: false as const }));
 		expect(result.cached).toBe(false);
-		// A leftover `cache-tmp-<pid>` directory would show up as a cache entry.
+		// A leftover `cache-tmp-<id>` directory would show up as a cache entry.
 		expect(fs.readdirSync(base)).toEqual([]);
 	});
 
@@ -138,6 +138,22 @@ describe("extractToCache", () => {
 			return { success: true as const };
 		});
 		expect(result.cached).toBe(false);
+		expect(fs.readdirSync(base)).toEqual(["cache"]);
+		expect(fs.readdirSync(cacheDir)).toEqual(["file"]);
+	});
+
+	it("lets concurrent extractions of the same file both succeed", async () => {
+		const base = makeTempDir();
+		const cacheDir = path.join(base, "cache");
+		const extract = () =>
+			extractToCache(cacheDir, async (dest) => {
+				fs.mkdirSync(dest, { recursive: true });
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				fs.writeFileSync(path.join(dest, "file"), "x");
+				return { success: true as const };
+			});
+		const results = await Promise.all([extract(), extract()]);
+		expect(results.map((r) => r.cached)).toEqual([false, false]);
 		expect(fs.readdirSync(base)).toEqual(["cache"]);
 		expect(fs.readdirSync(cacheDir)).toEqual(["file"]);
 	});
