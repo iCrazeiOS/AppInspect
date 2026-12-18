@@ -410,8 +410,9 @@ export function buildFixupMap(
 			// Skip pages with no fixups
 			if (pageStart === DYLD_CHAINED_PTR_START_NONE) continue;
 
-			// Calculate file offset of the first fixup in this page
-			const segFileOffset = Number(startsInSeg.segment_offset);
+			// segment_offset is a VM offset from the image base; seg_info_offset[] is indexed in
+			// segment load-command order, so take that segment's file offset when we have it
+			const segFileOffset = Number(segments[segIdx]?.fileoff ?? startsInSeg.segment_offset);
 			const firstFixupOffset = segFileOffset + pageIdx * startsInSeg.page_size + pageStart;
 
 			if (fmt === DYLD_CHAINED_PTR_ARM64E) {
