@@ -109,7 +109,7 @@ function runBindStream(
 	const record = (): void => {
 		const seg = segments[segIndex];
 		if (!seg || !symbolName) return;
-		const fileOffset = Number((BigInt(seg.fileoff) + segOffset) & MASK64);
+		const fileOffset = Number((seg.fileoff + segOffset) & MASK64);
 		out.set(fileOffset, { ordinal, symbolName, addend });
 	};
 
@@ -188,8 +188,11 @@ function runBindStream(
 				i = countR.next;
 				const skipR = readULEB(view, i, end);
 				i = skipR.next;
-				const count = Number(countR.value);
-				for (let n = 0; n < count; n++) {
+				// A malformed count could spin up to 2^64 times: like dyld, stop at the segment's end,
+				// and cap at the file size in case the skip wraps the cursor back.
+				const seg = segments[segIndex];
+				const count = Math.min(Number(countR.value), view.byteLength);
+				for (let n = 0; n < count && seg && segOffset < seg.vmsize; n++) {
 					record();
 					segOffset = (segOffset + ptr + skipR.value) & MASK64;
 				}
