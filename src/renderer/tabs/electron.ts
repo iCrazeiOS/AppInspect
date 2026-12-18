@@ -15,7 +15,7 @@ import type {
 import { EmptyState, FileBrowser } from "../components";
 import { showToast } from "../components/toast";
 import { announce, takePendingTarget } from "../navigation";
-import { saveSearchState } from "../search-state";
+import { getSearchState, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
 import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
@@ -379,7 +379,7 @@ export function renderElectron(
 		setTabState(sessionId, "electron", "expanded", [...expanded]);
 		setTabState(sessionId, "electron", "selected", path);
 		// Drop any filter so the jump target is visible in the recreated tree.
-		saveSearchState(sessionId, "electron", "", false);
+		saveSearchState(sessionId, "electron", "", false, getSearchState(sessionId, "electron")?.caseSensitive);
 		show("files");
 	}
 
@@ -429,7 +429,7 @@ export function renderElectron(
 			for (const ancestor of ancestorPaths(target.path)) expanded.add(ancestor);
 			setTabState(sessionId, "electron", "expanded", [...expanded]);
 			setTabState(sessionId, "electron", "selected", target.path);
-			saveSearchState(sessionId, "electron", "", false);
+			saveSearchState(sessionId, "electron", "", false, getSearchState(sessionId, "electron")?.caseSensitive);
 			view = "files";
 		} else {
 			view = "package";
