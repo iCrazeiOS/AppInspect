@@ -3,10 +3,15 @@
  *
  * Pure file-backed reads and pattern scans over a binary slice, plus the
  * classic hexdump formatter. All functions take an explicit path and fat-slice
- * offset so they hold no session state.
+ * bounds so they hold no session state.
  */
 
 import * as fs from "node:fs";
+
+/** Bytes in a slice starting at `fatSliceOffset`, clamped to the file; undefined size runs to EOF. */
+function sliceLength(fileSize: number, fatSliceOffset: number, fatSliceSize: number | undefined): number {
+	return Math.max(0, Math.min(fatSliceSize ?? Number.POSITIVE_INFINITY, fileSize - fatSliceOffset));
+}
 
 export interface HexReadResult {
 	offset: number;
@@ -19,6 +24,7 @@ export interface HexReadResult {
 export function readHexAt(
 	binaryPath: string | null,
 	fatSliceOffset: number,
+	fatSliceSize: number | undefined,
 	offset: number,
 	length: number
 ): HexReadResult | null {
@@ -29,19 +35,13 @@ export function readHexAt(
 
 	const fd = fs.openSync(binaryPath, "r");
 	try {
-		const stat = fs.fstatSync(fd);
-		const fileSize = stat.size;
-		const absOffset = fatSliceOffset + offset;
-
-		// Compute the logical binary slice size
-		const sliceSize = fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
-
-		if (absOffset >= fileSize) {
+		const sliceSize = sliceLength(fs.fstatSync(fd).size, fatSliceOffset, fatSliceSize);
+		if (offset >= sliceSize) {
 			return { offset, length: 0, data: [], fileSize: sliceSize };
 		}
-		const readLen = Math.min(safeLength, fileSize - absOffset);
+		const readLen = Math.min(safeLength, sliceSize - offset);
 		const buf = Buffer.alloc(readLen);
-		fs.readSync(fd, buf, 0, readLen, absOffset);
+		fs.readSync(fd, buf, 0, readLen, fatSliceOffset + offset);
 
 		return { offset, length: readLen, data: Array.from(buf), fileSize: sliceSize };
 	} finally {
@@ -55,6 +55,7 @@ export const MAX_HEX_MATCHES = 10000;
 export function searchHexInFile(
 	binaryPath: string | null,
 	fatSliceOffset: number,
+	fatSliceSize: number | undefined,
 	regionOffset: number,
 	regionSize: number,
 	pattern: number[],
@@ -62,19 +63,16 @@ export function searchHexInFile(
 ): { matches: number[] } | null {
 	if (!binaryPath || pattern.length === 0) return null;
 
-	const MAX_MATCHES = MAX_HEX_MATCHES;
 	const CHUNK_SIZE = 65536;
 	const matches: number[] = [];
 
 	const fd = fs.openSync(binaryPath, "r");
 	try {
-		const stat = fs.fstatSync(fd);
-		const fileSize = stat.size;
 		const absStart = fatSliceOffset + regionOffset;
-		const sliceSize = fatSliceOffset > 0 ? Math.min(fileSize - fatSliceOffset, fileSize) : fileSize;
+		const sliceSize = sliceLength(fs.fstatSync(fd).size, fatSliceOffset, fatSliceSize);
 		const safeRegionSize = Math.min(regionSize, sliceSize - regionOffset);
 
-		if (absStart >= fileSize || safeRegionSize <= 0) {
+		if (safeRegionSize <= 0) {
 			return { matches: [] };
 		}
 
@@ -83,7 +81,7 @@ export function searchHexInFile(
 		let pos = 0;
 		let carryover = Buffer.alloc(0);
 
-		while (pos < safeRegionSize && matches.length < MAX_MATCHES) {
+		while (pos < safeRegionSize && matches.length < MAX_HEX_MATCHES) {
 			const readStart = absStart + pos;
 			const readLen = Math.min(CHUNK_SIZE, safeRegionSize - pos);
 			const buf = Buffer.alloc(readLen);
@@ -95,10 +93,9 @@ export function searchHexInFile(
 				carryover.length > 0
 					? Buffer.concat([carryover, buf.subarray(0, bytesRead)])
 					: buf.subarray(0, bytesRead);
-			const searchStart = carryover.length > 0 ? 0 : 0;
 			const baseOffset = pos - carryover.length;
 
-			for (let i = searchStart; i <= searchBuf.length - pattern.length; i++) {
+			for (let i = 0; i <= searchBuf.length - pattern.length; i++) {
 				let found = true;
 				for (let j = 0; j < pattern.length; j++) {
 					let a = searchBuf[i + j]!;
@@ -114,7 +111,7 @@ export function searchHexInFile(
 				}
 				if (found) {
 					matches.push(regionOffset + baseOffset + i);
-					if (matches.length >= MAX_MATCHES) break;
+					if (matches.length >= MAX_HEX_MATCHES) break;
 				}
 			}
 

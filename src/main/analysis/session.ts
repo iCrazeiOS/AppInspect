@@ -88,6 +88,7 @@ export class AnalysisSession {
 	private filePath: string = "";
 	private activeBinaryName: string = "";
 	private fatSliceOffset: number = 0;
+	private fatSliceSize: number | undefined;
 	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
 	private searchIndex: Promise<Map<number, BinarySearchIndex>> | null = null;
 	private asarArchive: AsarArchive | null = null;
@@ -99,7 +100,10 @@ export class AnalysisSession {
 	/** Static libraries extracted for this session: cache directory → library path. */
 	private staticLibraries = new Map<string, string>();
 	/** Lazily-computed results for non-active binaries, keyed by binary index. */
-	private binaryCache = new Map<number, { result: AnalysisResult; fatSliceOffset: number }>();
+	private binaryCache = new Map<
+		number,
+		{ result: AnalysisResult; fatSliceOffset: number; fatSliceSize: number | undefined }
+	>();
 
 	// ── Getters ────────────────────────────────────────────────────────
 
@@ -229,13 +233,13 @@ export class AnalysisSession {
 
 	/** Read raw bytes from the active binary for hex display. */
 	readHex(offset: number, length: number): HexReadResult | null {
-		return readHexAt(this.getActiveBinaryPath(), this.fatSliceOffset, offset, length);
+		return readHexAt(this.getActiveBinaryPath(), this.fatSliceOffset, this.fatSliceSize, offset, length);
 	}
 
 	/** Read raw bytes from a specific binary without changing the active one. */
 	async readHexForBinary(binaryIndex: number, offset: number, length: number): Promise<HexReadResult | null> {
-		const { path, fatSliceOffset } = await this.resolveBinary(binaryIndex);
-		return readHexAt(path, fatSliceOffset, offset, length);
+		const { path, fatSliceOffset, fatSliceSize } = await this.resolveBinary(binaryIndex);
+		return readHexAt(path, fatSliceOffset, fatSliceSize, offset, length);
 	}
 
 	/** Search for a byte pattern within a region of the active binary. */
@@ -248,6 +252,7 @@ export class AnalysisSession {
 		return searchHexInFile(
 			this.getActiveBinaryPath(),
 			this.fatSliceOffset,
+			this.fatSliceSize,
 			regionOffset,
 			regionSize,
 			pattern,
@@ -279,10 +284,10 @@ export class AnalysisSession {
 		regionOffset: number;
 		regionSize: number;
 	} | null> {
-		const { path, fatSliceOffset } = await this.resolveBinary(binaryIndex);
-		const sliceSize = readHexAt(path, fatSliceOffset, 0, 0)?.fileSize ?? 0;
+		const { path, fatSliceOffset, fatSliceSize } = await this.resolveBinary(binaryIndex);
+		const sliceSize = readHexAt(path, fatSliceOffset, fatSliceSize, 0, 0)?.fileSize ?? 0;
 		const size = Math.max(0, Math.min(regionSize ?? sliceSize, sliceSize - regionOffset));
-		const found = searchHexInFile(path, fatSliceOffset, regionOffset, size, pattern, caseInsensitive);
+		const found = searchHexInFile(path, fatSliceOffset, fatSliceSize, regionOffset, size, pattern, caseInsensitive);
 		if (!found) return null;
 		return {
 			matches: found.matches,
@@ -584,6 +589,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 25);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// If code-signature entitlements were empty, try mobileprovision
 		let finalEntitlements = binaryResult.entitlements;
@@ -720,6 +726,7 @@ export class AnalysisSession {
 			this.scanOptions()
 		);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const result = this.composeBinaryResult(binaryResult);
 		this.result = result;
@@ -732,7 +739,7 @@ export class AnalysisSession {
 	 */
 	async resolveBinary(
 		binaryIndex: number
-	): Promise<{ result: AnalysisResult; fatSliceOffset: number; path: string }> {
+	): Promise<{ result: AnalysisResult; fatSliceOffset: number; fatSliceSize: number | undefined; path: string }> {
 		if (!this.result) {
 			throw new Error("No previous analysis. Run analyseFile first.");
 		}
@@ -742,7 +749,12 @@ export class AnalysisSession {
 
 		const binary = this.binaries[binaryIndex]!;
 		if (binary.name === this.activeBinaryName) {
-			return { result: this.result, fatSliceOffset: this.fatSliceOffset, path: binary.path };
+			return {
+				result: this.result,
+				fatSliceOffset: this.fatSliceOffset,
+				fatSliceSize: this.fatSliceSize,
+				path: binary.path
+			};
 		}
 
 		let entry = this.binaryCache.get(binaryIndex);
@@ -750,7 +762,8 @@ export class AnalysisSession {
 			const binaryResult = await this.analyseSlice(binary.path, () => {}, 0);
 			entry = {
 				result: this.composeBinaryResult(binaryResult),
-				fatSliceOffset: binaryResult.fatSliceOffset
+				fatSliceOffset: binaryResult.fatSliceOffset,
+				fatSliceSize: binaryResult.fatSliceSize
 			};
 			this.binaryCache.set(binaryIndex, entry);
 		}
@@ -818,6 +831,7 @@ export class AnalysisSession {
 		progressCallback("Analysing binary...", 10);
 		const binaryResult = await this.analyseSlice(filePath, progressCallback, 10);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const result = buildAnalysisResult(binaryResult, {
 			sourceType: "macho",
@@ -888,6 +902,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 20);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// Step 3: Scan additional binaries if setting enabled
 		const debExtraFindings = this.needsSection("security")
@@ -999,6 +1014,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const extraBinaryFindings = this.needsSection("security")
 			? await scanAdditionalBinaries(this.binaries, progressCallback, 85, this.preferredArch ?? undefined)
@@ -1159,6 +1175,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// Entitlements from code signature
 		const finalEntitlements = binaryResult.entitlements;
@@ -1368,6 +1385,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
@@ -1477,6 +1495,7 @@ export class AnalysisSession {
 		this.activeBinaryName = mainBinary.name;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
+		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const electronInfo = this.needsSection("electron", "security")
 			? await this.loadElectron(folderPath, false, progressCallback, 80)
