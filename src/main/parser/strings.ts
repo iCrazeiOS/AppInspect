@@ -51,6 +51,8 @@ const CFSTRING_DATA_OFFSET_64 = 16;
 const CFSTRING_DATA_OFFSET_32 = 8;
 const CFSTRING_LENGTH_OFFSET_64 = 24;
 const CFSTRING_LENGTH_OFFSET_32 = 12;
+/** __kCFIsUnicode: the data is UTF-16 (in __ustring) and length counts code units, not bytes. */
+const CFSTRING_FLAG_UNICODE = 0x10;
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -168,7 +170,8 @@ function parseUTF16Strings(
  *   32-bit: isa (4) + flags (4) + data_ptr (4) + length (4) = 16 bytes
  *
  * data_ptr may be a chained fixup pointer — check rebaseMap for its file offset.
- * If the resolved vmaddr is found, convert to file offset and read `length` bytes.
+ * If the resolved vmaddr is found, convert to file offset and read `length` bytes,
+ * or `length` UTF-16 code units when the flags mark the string as Unicode.
  */
 function parseCFStrings(
 	buffer: ArrayBuffer,
@@ -184,6 +187,7 @@ function parseCFStrings(
 	const view = new DataView(buffer);
 	const bytes = new Uint8Array(buffer);
 	const decoder = new TextDecoder("utf-8", { fatal: false });
+	const utf16Decoder = new TextDecoder(littleEndian ? "utf-16le" : "utf-16be");
 	const le = littleEndian;
 
 	const sectionEnd = baseOffset + Number(section.size);
@@ -204,6 +208,13 @@ function parseCFStrings(
 
 		if (length < minLen || length > 0x100000) continue; // sanity cap at 1MB
 
+		// flags follows isa
+		const flags = is64Bit
+			? Number(view.getBigUint64(structOff + ptrSize, le) & 0xffffffffn)
+			: view.getUint32(structOff + ptrSize, le);
+		const unicode = (flags & CFSTRING_FLAG_UNICODE) !== 0;
+		const byteLength = unicode ? length * 2 : length;
+
 		// Try to resolve data_ptr via rebaseMap first
 		let fileOffset: number | null = null;
 
@@ -223,10 +234,10 @@ function parseCFStrings(
 		}
 
 		if (fileOffset === null) continue;
-		if (fileOffset < 0 || fileOffset + length > buffer.byteLength) continue;
+		if (fileOffset < 0 || fileOffset + byteLength > buffer.byteLength) continue;
 
-		const slice = bytes.subarray(fileOffset, fileOffset + length);
-		const value = decoder.decode(slice);
+		const slice = bytes.subarray(fileOffset, fileOffset + byteLength);
+		const value = (unicode ? utf16Decoder : decoder).decode(slice);
 
 		if (value.length >= minLen) {
 			results.push({ value, offset: structOff });
