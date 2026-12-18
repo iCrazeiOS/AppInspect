@@ -186,7 +186,6 @@ const POINTER_SIZE_32 = 4;
  * segment vmaddrs. This function detects and caches the slide base.
  */
 let cachedSlideBase: bigint | null = null;
-let slideBaseComputed = false;
 
 function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 	// For arm64e shared cache extracted binaries, pointers have PAC/auth bits
@@ -202,7 +201,7 @@ function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 		if (target === 0n) continue;
 
 		// Use cached base if already found
-		if (slideBaseComputed && cachedSlideBase !== null) {
+		if (cachedSlideBase !== null) {
 			const candidate = target + cachedSlideBase;
 			if (vmaddrToFileOffset(candidate, segments) !== null) {
 				return candidate;
@@ -214,7 +213,6 @@ function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 			const c = target + base;
 			if (vmaddrToFileOffset(c, segments) !== null) {
 				cachedSlideBase = base;
-				slideBaseComputed = true;
 				return c;
 			}
 		}
@@ -1294,6 +1292,23 @@ function parsePropertyList(
 	return properties;
 }
 
+/** Resolve a list pointer field to the list's vmaddr and file offset, or null when unset or unmapped. */
+function resolveListField(
+	view: DataView,
+	fieldFileOffset: number,
+	segments: Segment64[],
+	rebaseMap: Map<number, bigint>,
+	le: boolean,
+	is64Bit: boolean
+): { vmaddr: bigint; fileOffset: number } | null {
+	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
+	if (fieldFileOffset + ptrSize > view.byteLength) return null;
+	const vmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
+	if (vmaddr === 0n) return null;
+	const fileOffset = vmaddrToFileOffset(vmaddr, segments);
+	return fileOffset === null ? null : { vmaddr, fileOffset };
+}
+
 /** Resolve a method-list pointer field to its parsed methods, or []. */
 function parseMethodListField(
 	view: DataView,
@@ -1304,13 +1319,10 @@ function parseMethodListField(
 	is64Bit: boolean,
 	isInstance: boolean
 ): ObjCMethod[] {
-	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
-	if (fieldFileOffset + ptrSize > view.byteLength) return [];
-	const listVmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
-	if (listVmaddr === 0n) return [];
-	const listFileOffset = vmaddrToFileOffset(listVmaddr, segments);
-	if (listFileOffset === null) return [];
-	return parseMethodList(view, listFileOffset, segments, rebaseMap, le, listVmaddr, isInstance, is64Bit);
+	const list = resolveListField(view, fieldFileOffset, segments, rebaseMap, le, is64Bit);
+	return list
+		? parseMethodList(view, list.fileOffset, segments, rebaseMap, le, list.vmaddr, isInstance, is64Bit)
+		: [];
 }
 
 /** Resolve an ivar-list pointer field to its parsed ivars, or []. */
@@ -1322,13 +1334,8 @@ function parseIvarListField(
 	le: boolean,
 	is64Bit: boolean
 ): ObjCIvar[] {
-	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
-	if (fieldFileOffset + ptrSize > view.byteLength) return [];
-	const listVmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
-	if (listVmaddr === 0n) return [];
-	const listFileOffset = vmaddrToFileOffset(listVmaddr, segments);
-	if (listFileOffset === null) return [];
-	return parseIvarList(view, listFileOffset, segments, rebaseMap, le, is64Bit);
+	const list = resolveListField(view, fieldFileOffset, segments, rebaseMap, le, is64Bit);
+	return list ? parseIvarList(view, list.fileOffset, segments, rebaseMap, le, is64Bit) : [];
 }
 
 /** Resolve a property-list pointer field to its parsed properties, or []. */
@@ -1340,13 +1347,8 @@ function parsePropertyListField(
 	le: boolean,
 	is64Bit: boolean
 ): ObjCProperty[] {
-	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
-	if (fieldFileOffset + ptrSize > view.byteLength) return [];
-	const listVmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
-	if (listVmaddr === 0n) return [];
-	const listFileOffset = vmaddrToFileOffset(listVmaddr, segments);
-	if (listFileOffset === null) return [];
-	return parsePropertyList(view, listFileOffset, segments, rebaseMap, le, is64Bit);
+	const list = resolveListField(view, fieldFileOffset, segments, rebaseMap, le, is64Bit);
+	return list ? parsePropertyList(view, list.fileOffset, segments, rebaseMap, le, is64Bit) : [];
 }
 
 /**
@@ -1886,7 +1888,6 @@ export function extractObjCMetadata(
 
 	// Reset shared cache slide base detection for each new binary
 	cachedSlideBase = null;
-	slideBaseComputed = false;
 
 	const result: ObjCMetadata = {
 		classes: [],
