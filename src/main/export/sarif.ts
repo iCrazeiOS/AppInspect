@@ -5,7 +5,7 @@
  * tooling. Pure and deterministic — no filesystem access.
  */
 
-import { basename, dirname } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { AnalysisResult, SecurityFinding } from "../../shared/types";
@@ -18,6 +18,8 @@ const TOOL_INFO_URI = "https://github.com/iCrazeiOS/AppInspect";
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_SNIPPET_LENGTH = 120;
 const OFFSET_RE = /offset=0x([0-9a-f]+)/i;
+/** Electron finding sources, relative to the Resources directory holding the app code. */
+const ELECTRON_SOURCE_RE = /^app(?:\.asar(?:\.unpacked)?)?(?:\/|$)/;
 
 const CATEGORY_LABELS: Record<string, string> = {
 	"credential-leak": "Hardcoded credential or secret",
@@ -97,15 +99,35 @@ function truncate(value: string, max: number): string {
 	return value.length > max ? `${value.slice(0, max - 3)}...` : value;
 }
 
-function buildLocation(finding: SecurityFinding, filePath: string): SarifLocation {
+/** Absolute path of the file a finding was found in, and whether its offsets point into it. */
+function artifactPath(
+	finding: SecurityFinding,
+	result: AnalysisResult,
+	binaryPath: string
+): { path: string; binary: boolean } {
+	const { source } = finding;
+	if (source === undefined) return { path: binaryPath, binary: true };
+	// Additional-binary findings are attributed to the binary by name
+	const binary = result.overview.ipa.binaries.find((entry) => entry.name === source);
+	if (binary) return { path: binary.path, binary: true };
+	const electronRoot = result.electron?.asarPath ?? result.electron?.appPath;
+	if (electronRoot && ELECTRON_SOURCE_RE.test(source)) {
+		return { path: join(dirname(electronRoot), source), binary: false };
+	}
+	return { path: join(result.overview.ipa.bundlePath, source), binary: false };
+}
+
+function buildLocation(finding: SecurityFinding, result: AnalysisResult, binaryPath: string): SarifLocation {
+	const artifact = artifactPath(finding, result, binaryPath);
+	const uri = relative(result.overview.ipa.bundlePath, artifact.path)
+		.split(/[\\/]/)
+		.map(encodeURIComponent)
+		.join("/");
 	const physicalLocation: SarifLocation["physicalLocation"] = {
-		artifactLocation: {
-			uri: finding.source ?? basename(filePath),
-			uriBaseId: "SRCROOT"
-		}
+		artifactLocation: { uri, uriBaseId: "SRCROOT" }
 	};
 
-	const match = finding.location?.match(OFFSET_RE);
+	const match = artifact.binary ? finding.location?.match(OFFSET_RE) : null;
 	if (match) {
 		const region: SarifRegion = { byteOffset: Number.parseInt(match[1]!, 16) };
 		if (finding.evidence && finding.evidence.length <= MAX_SNIPPET_LENGTH) {
@@ -136,11 +158,14 @@ export function findingsAtOrAbove(findings: SecurityFinding[], level: "critical"
  * Serialise the security findings of an analysis as a SARIF 2.1.0 log.
  *
  * @param result - The full analysis result
+ * @param binaryPath - The analysed binary that unattributed findings' offsets point into
  * @returns SARIF JSON string (pretty-printed)
  */
-export function exportSarif(result: AnalysisResult): string {
+export function exportSarif(
+	result: AnalysisResult,
+	binaryPath = result.overview.ipa.binaries.find((binary) => binary.type === "main")?.path ?? result.overview.filePath
+): string {
 	const findings = result.security?.findings ?? [];
-	const filePath = result.overview.filePath;
 
 	const categories = [...new Set(findings.map((f) => f.category))].sort();
 	const rules: SarifRule[] = categories.map((category) => {
@@ -161,7 +186,7 @@ export function exportSarif(result: AnalysisResult): string {
 
 	const results: SarifResult[] = findings.map((finding) => ({
 		ruleId: ruleId(finding.category),
-		ruleIndex: ruleIndex.get(finding.category) ?? 0,
+		ruleIndex: ruleIndex.get(finding.category)!,
 		level: LEVELS[finding.severity],
 		message: {
 			text: truncate(
@@ -169,7 +194,7 @@ export function exportSarif(result: AnalysisResult): string {
 				MAX_MESSAGE_LENGTH
 			)
 		},
-		locations: [buildLocation(finding, filePath)],
+		locations: [buildLocation(finding, result, binaryPath)],
 		properties: {
 			category: finding.category,
 			evidence: finding.evidence,
@@ -177,7 +202,7 @@ export function exportSarif(result: AnalysisResult): string {
 		}
 	}));
 
-	const baseUri = pathToFileURL(dirname(filePath)).href;
+	const baseUri = pathToFileURL(result.overview.ipa.bundlePath).href;
 	const log = {
 		$schema: SARIF_SCHEMA,
 		version: SARIF_VERSION,
