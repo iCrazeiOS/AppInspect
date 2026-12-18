@@ -54,13 +54,7 @@ import {
 } from "../ipa/extractor";
 import { parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
-import {
-	discoverXCFramework,
-	findXCFramework,
-	isXCFrameworkPath,
-	sliceBinaryName,
-	type XCFrameworkSlice
-} from "../xcframework/discovery";
+import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
 import { analyseBinaryFile, binaryOverviewFields, buildAnalysisResult, yieldToEventLoop } from "./binary-pipeline";
 import { extractLocalisationStrings, readBundleFiles } from "./bundle-files";
@@ -1554,18 +1548,6 @@ export class AnalysisSession {
 		filePath: string,
 		progressCallback: (phase: string, percent: number) => void
 	): Promise<AnalysisResult> {
-		try {
-			if (fs.statSync(filePath).isDirectory()) {
-				if (filePath.endsWith(".app")) return this.analyseApp(filePath, progressCallback);
-				if (isXCFrameworkPath(filePath)) {
-					return this.analyseXCFramework(filePath, progressCallback);
-				}
-				return this.analyseFolder(filePath, progressCallback);
-			}
-		} catch {
-			// Not a directory — continue with file-based detection
-		}
-
 		const fileType = detectFileType(filePath);
 
 		switch (fileType) {

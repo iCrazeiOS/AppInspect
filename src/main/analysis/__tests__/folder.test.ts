@@ -149,6 +149,12 @@ describe("detectFileType", () => {
 	it("reports a plain directory as a folder", () => {
 		expect(detectFileType(makeTempDir())).toBe("folder");
 	});
+
+	it("reports an .app directory as an app bundle", () => {
+		const app = path.join(makeTempDir(), "Example.app");
+		fs.mkdirSync(app);
+		expect(detectFileType(app)).toBe("app");
+	});
 });
 
 // ── Minimal ustar helper (uncompressed data.tar) ───────────────────────
