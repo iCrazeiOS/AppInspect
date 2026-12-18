@@ -41,12 +41,12 @@ import {
 	buildLibraryGraphResult,
 	buildPaginatedResult,
 	DEFAULT_LIMIT,
+	DETAIL_SECTION_NAMES,
 	getSectionData,
 	nonNegativeInt,
 	ok,
 	PAGINATED_SECTIONS,
-	parseHexPattern,
-	SECTION_NAMES
+	parseHexPattern
 } from "./format";
 
 // Keep stdout clean for MCP protocol — redirect console to stderr
@@ -223,7 +223,7 @@ server.registerTool(
 			"segment/section and per module — Swift module, C++ namespace, ObjC " +
 			"class prefix, C library — attributed from symbols and function starts).",
 		inputSchema: {
-			section: z.enum(SECTION_NAMES).describe("Section to retrieve"),
+			section: z.enum(DETAIL_SECTION_NAMES).describe("Section to retrieve"),
 			filter: z
 				.string()
 				.optional()
