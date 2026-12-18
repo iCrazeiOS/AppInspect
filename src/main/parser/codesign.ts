@@ -61,28 +61,26 @@ export interface CodeSignatureResult {
 /**
  * Parse the entitlements blob (magic 0xFADE7171).
  * Returns the parsed plist object and raw XML string, or null if parsing fails.
+ * `maxLen` bounds the blob to the end of the code signature region.
  */
 function parseEntitlementsBlob(
 	view: DataView,
-	blobStart: number
+	blobStart: number,
+	maxLen: number
 ): { entitlements: Record<string, unknown>; raw: string } | null {
 	const magic = view.getUint32(blobStart, false);
 	if (magic !== CS_MAGIC_ENTITLEMENTS) {
 		return null;
 	}
 
-	const length = view.getUint32(blobStart + 4, false);
+	const length = Math.min(view.getUint32(blobStart + 4, false), maxLen);
 	// XML plist starts after the 8-byte blob header (magic + length)
 	const xmlLength = length - 8;
 	if (xmlLength <= 0) {
 		return null;
 	}
 
-	const xmlBytes: number[] = [];
-	for (let i = 0; i < xmlLength; i++) {
-		xmlBytes.push(view.getUint8(blobStart + 8 + i));
-	}
-	const xmlString = String.fromCharCode(...xmlBytes);
+	const xmlString = new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + blobStart + 8, xmlLength));
 
 	try {
 		const parsed = silenceXmldom(() => plist.parse(xmlString));
@@ -98,14 +96,20 @@ function parseEntitlementsBlob(
 /**
  * Parse the code directory blob (magic 0xFADE0C02).
  * Extracts version, flags, hash info, and optionally teamID.
+ * `maxLen` bounds the blob to the end of the code signature region.
  */
-function parseCodeDirectoryBlob(view: DataView, blobStart: number): CodeDirectory | null {
+function parseCodeDirectoryBlob(view: DataView, blobStart: number, maxLen: number): CodeDirectory | null {
+	// Fixed header fields run through spare2 at byte 44
+	if (maxLen < 44) {
+		return null;
+	}
+
 	const magic = view.getUint32(blobStart, false);
 	if (magic !== CS_MAGIC_CODEDIRECTORY) {
 		return null;
 	}
 
-	const length = view.getUint32(blobStart + 4, false);
+	const length = Math.min(view.getUint32(blobStart + 4, false), maxLen);
 
 	// Code directory header fields (all uint32 BE after magic+length)
 	const version = view.getUint32(blobStart + 8, false);
@@ -158,7 +162,7 @@ function parseCodeDirectoryBlob(view: DataView, blobStart: number): CodeDirector
  * @returns Parsed code signature info, or an error if offset/size/magic is invalid
  */
 export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize: number): Result<CodeSignatureResult> {
-	if (csOffset == null || csSize == null || csOffset < 0 || csSize < 12) {
+	if (csOffset < 0 || csSize < 12) {
 		return {
 			ok: false,
 			error: `Invalid code signature region (offset ${csOffset}, size ${csSize})`
@@ -184,6 +188,12 @@ export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize
 	}
 
 	const count = view.getUint32(csOffset + 8, false);
+	if (12 + count * 8 > csSize) {
+		return {
+			ok: false,
+			error: `SuperBlob index count ${count} exceeds code signature size ${csSize}`
+		};
+	}
 
 	// Read BlobIndex entries
 	const blobs: BlobIndex[] = [];
@@ -210,7 +220,7 @@ export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize
 
 		switch (blob.type) {
 			case CS_SLOT_ENTITLEMENTS: {
-				const ent = parseEntitlementsBlob(view, blobAbsOffset);
+				const ent = parseEntitlementsBlob(view, blobAbsOffset, blobMaxLen);
 				if (ent) {
 					result.entitlements = ent.entitlements;
 					result.entitlementsRaw = ent.raw;
@@ -219,7 +229,7 @@ export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize
 			}
 
 			case CS_SLOT_CODEDIRECTORY: {
-				const cd = parseCodeDirectoryBlob(view, blobAbsOffset);
+				const cd = parseCodeDirectoryBlob(view, blobAbsOffset, blobMaxLen);
 				if (cd) {
 					result.codeDirectory = cd;
 				}
