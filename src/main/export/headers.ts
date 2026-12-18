@@ -25,18 +25,11 @@ export interface HeaderFile {
 function methodDeclaration(method: ObjCMethod): string | null {
 	// A method whose selector was never recovered (shared-cache selector pool absent)
 	// can't be written as a valid declaration — its signature is only a decoded prototype.
-	if (!method.selector?.trim()) return null;
-	const signature = (method.signature || method.selector || "").trim();
-	if (!signature) return null;
-
-	let declaration = signature;
-	if (!declaration.startsWith("-") && !declaration.startsWith("+")) {
-		const selector = method.selector?.trim();
-		if (!selector) return null;
-		declaration = `-(id)${selector}`;
-	}
-	declaration = declaration.replace(/;\s*$/, "").trim();
-	return declaration ? `${declaration};` : null;
+	const selector = method.selector?.trim();
+	if (!selector) return null;
+	const signature = (method.signature || selector).trim();
+	const declaration = /^[-+]/.test(signature) ? signature : `-(id)${selector}`;
+	return `${declaration.replace(/;\s*$/, "").trim()};`;
 }
 
 /** Join a type and a name with a space unless the type ends in a pointer star. */
@@ -319,17 +312,17 @@ export function buildHeaders({
 	binaryName
 }: HeaderExportInput): HeaderFile[] {
 	const classMap = new Map<string, ObjCClass>();
-	for (const cls of classes ?? []) {
+	for (const cls of classes) {
 		if (!cls.name || classMap.has(cls.name)) continue;
 		classMap.set(cls.name, cls);
 	}
 
 	const protocolMap = new Map<string, ObjCProtocol>();
-	for (const protocol of protocolDetails ?? []) {
+	for (const protocol of protocolDetails) {
 		if (!protocol.name || protocolMap.has(protocol.name)) continue;
 		protocolMap.set(protocol.name, protocol);
 	}
-	const protocolNames = new Set<string>([...(protocols ?? []).filter(Boolean), ...protocolMap.keys()]);
+	const protocolNames = new Set<string>([...protocols.filter(Boolean), ...protocolMap.keys()]);
 
 	const allocate = allocator();
 	const protocolFiles = new Map<string, string>();
