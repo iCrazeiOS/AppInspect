@@ -46,8 +46,10 @@ function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Text between the parentheses at `open`, ignoring parens inside strings. */
-function balancedSlice(content: string, open: number, max: number): string | null {
+/** Text between the `(` or `{` at `open` and its match, ignoring brackets inside strings and comments. */
+function balancedSlice(content: string, open: number, max = 1_000_000): string | null {
+	const opener = content[open];
+	const closer = opener === "{" ? "}" : ")";
 	let depth = 0;
 	let quote = "";
 	const end = Math.min(content.length, open + max);
@@ -65,8 +67,8 @@ function balancedSlice(content: string, open: number, max: number): string | nul
 			while (i < end && !(content[i] === "*" && content[i + 1] === "/")) i++;
 			i++;
 		} else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-		else if (ch === "(") depth++;
-		else if (ch === ")" && --depth === 0) return content.slice(open + 1, i);
+		else if (ch === opener) depth++;
+		else if (ch === closer && --depth === 0) return content.slice(open + 1, i);
 	}
 	return null;
 }
@@ -86,27 +88,7 @@ function callSites(content: string, callee: string): CallSite[] {
 
 /** Split call arguments at top-level commas. */
 function splitArguments(args: string): string[] {
-	const parts: string[] = [];
-	let depth = 0;
-	let quote = "";
-	let start = 0;
-	for (let i = 0; i < args.length; i++) {
-		const ch = args[i]!;
-		if (quote) {
-			if (ch === "\\") i++;
-			else if (ch === quote) quote = "";
-			continue;
-		}
-		if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-		else if (ch === "(" || ch === "[" || ch === "{") depth++;
-		else if (ch === ")" || ch === "]" || ch === "}") depth--;
-		else if (ch === "," && depth === 0) {
-			parts.push(args.slice(start, i).trim());
-			start = i + 1;
-		}
-	}
-	parts.push(args.slice(start).trim());
-	return parts;
+	return splitTopLevel(args).map((part) => part.text.trim());
 }
 
 function evidence(text: string): string {
@@ -120,31 +102,6 @@ interface FunctionScope {
 	headerStart: number;
 	bodyStart: number;
 	bodyEnd: number;
-}
-
-/** Text between the braces at `open`, ignoring braces inside strings. */
-function balancedBraces(content: string, open: number, max = 1_000_000): string | null {
-	let depth = 0;
-	let quote = "";
-	const end = Math.min(content.length, open + max);
-	for (let i = open; i < end; i++) {
-		const ch = content[i]!;
-		if (quote) {
-			if (ch === "\\") i++;
-			else if (ch === quote) quote = "";
-			continue;
-		}
-		if (ch === "/" && content[i + 1] === "/") {
-			while (i < end && content[i] !== "\n") i++;
-		} else if (ch === "/" && content[i + 1] === "*") {
-			i += 2;
-			while (i < end && !(content[i] === "*" && content[i + 1] === "/")) i++;
-			i++;
-		} else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-		else if (ch === "{") depth++;
-		else if (ch === "}" && --depth === 0) return content.slice(open + 1, i);
-	}
-	return null;
 }
 
 /** End of a concise arrow body, stopping at a top-level semicolon or newline. */
@@ -184,7 +141,7 @@ function functionScopes(content: string): FunctionScope[] {
 		let brace = open + params.length + 2;
 		while (brace < content.length && /\s/.test(content[brace]!)) brace++;
 		if (content[brace] !== "{") continue;
-		const body = balancedBraces(content, brace);
+		const body = balancedSlice(content, brace);
 		if (body === null) continue;
 		scopes.push({
 			name: match[1]!,
@@ -207,7 +164,7 @@ function functionScopes(content: string): FunctionScope[] {
 		arrow += 2;
 		while (arrow < content.length && /\s/.test(content[arrow]!)) arrow++;
 		if (content[arrow] === "{") {
-			const body = balancedBraces(content, arrow);
+			const body = balancedSlice(content, arrow);
 			if (body === null) continue;
 			scopes.push({
 				name: match[1]!,
@@ -958,8 +915,8 @@ interface WrapperIndex {
 	bindings: Binding[];
 }
 
-/** True when a channel expression is provably a fixed string. */
 interface StaticValues {
+	/** True when a channel expression is provably a fixed string. */
 	isStatic(expression: string): boolean;
 	/** Per-name call-site index, built once because bundle names repeat. */
 	wrapperIndex(name: string): WrapperIndex;
@@ -1156,7 +1113,7 @@ function parseStaticInitializer(content: string, start: number): StaticInitializ
 		return keys === null ? null : { kind: "object", keys };
 	}
 	if (content[start] === "{") {
-		const literal = balancedBraces(content, start, MAX_STATIC_OBJECT);
+		const literal = balancedSlice(content, start, MAX_STATIC_OBJECT);
 		if (literal === null) return null;
 		const keys = staticObject(`{${literal}}`);
 		return keys === null ? null : { kind: "object", keys };
@@ -1407,18 +1364,17 @@ function forwardedChannelHits(content: string): RuntimeHit[] {
 // ── Orchestration ──────────────────────────────────────────────────────
 
 interface RuntimeCheck {
-	id: string;
 	scope: "all" | "preload";
 	run: (content: string) => RuntimeHit[];
 }
 
 const RUNTIME_CHECKS: RuntimeCheck[] = [
-	{ id: "certificate-trust", scope: "all", run: certificateTrustHits },
-	{ id: "permission-handlers", scope: "all", run: permissionHits },
-	{ id: "ipc-exposure", scope: "preload", run: ipcExposureHits },
-	{ id: "ipc-forwarding", scope: "preload", run: forwardedChannelHits },
-	{ id: "window-open", scope: "all", run: windowOpenHits },
-	{ id: "external-open", scope: "all", run: openExternalHits }
+	{ scope: "all", run: certificateTrustHits },
+	{ scope: "all", run: permissionHits },
+	{ scope: "preload", run: ipcExposureHits },
+	{ scope: "preload", run: forwardedChannelHits },
+	{ scope: "all", run: windowOpenHits },
+	{ scope: "all", run: openExternalHits }
 ];
 
 /** Runtime API findings for first-party archive text, ordered by impact. */
