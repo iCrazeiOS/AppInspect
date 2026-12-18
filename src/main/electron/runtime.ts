@@ -662,7 +662,7 @@ function certificateErrorHits(content: string): RuntimeHit[] {
 		// Without preventDefault the default verification still rejects, so this is
 		// intent, not an exploitable trust decision.
 		if (!/preventDefault\s*\(\s*\)/.test(args)) continue;
-		if (!/\b(?:callback|cb|done)\s*\(\s*true\s*\)/.test(args)) continue;
+		if (!/\b(?:callback|cb|done)\s*\(\s*(?:true|!0)\s*\)/.test(args)) continue;
 		if (GUARD_RE.test(args)) continue;
 
 		hits.push({
@@ -677,9 +677,9 @@ function certificateErrorHits(content: string): RuntimeHit[] {
 function certificateVerifyProcHits(content: string): RuntimeHit[] {
 	const hits: RuntimeHit[] = [];
 	for (const site of callSites(content, "setCertificateVerifyProc")) {
-		// 0 accepts; `true` is the legacy boolean form. -2 rejects, -3 defers to
-		// Chromium, so neither is a trust decision.
-		if (!/\b(?:callback|cb|done|verify)\s*\(\s*(?:0|true)\s*\)/.test(site.args)) continue;
+		// 0 accepts; `true` (`!0` minified) is the legacy boolean form. -2 rejects,
+		// -3 defers to Chromium, so neither is a trust decision.
+		if (!/\b(?:callback|cb|done|verify)\s*\(\s*(?:0|true|!0)\s*\)/.test(site.args)) continue;
 		if (GUARD_RE.test(site.args) || /-\s*[23]\b/.test(site.args)) continue;
 
 		hits.push({
@@ -700,7 +700,7 @@ function certificateTrustHits(content: string): RuntimeHit[] {
 function permissionRequestHits(content: string): RuntimeHit[] {
 	const hits: RuntimeHit[] = [];
 	for (const site of callSites(content, "setPermissionRequestHandler")) {
-		if (!/\bcallback\s*\(\s*true\s*\)/.test(site.args)) continue;
+		if (!/\bcallback\s*\(\s*(?:true|!0)\s*\)/.test(site.args)) continue;
 		if (GUARD_RE.test(site.args)) continue;
 		hits.push({
 			severity: "warning",
@@ -711,7 +711,8 @@ function permissionRequestHits(content: string): RuntimeHit[] {
 	return hits;
 }
 
-const ALWAYS_TRUE_RE = /=>\s*(?:\{\s*)?(?:return\s+)?true\b/;
+/** `=> true`, `=> { return true }` and minified `=>!0` / `{return!0}`. */
+const ALWAYS_TRUE_RE = /=>\s*(?:\{\s*)?(?:return\b\s*)?(?:true|!0)(?![\w$])/;
 
 function permissionCheckHits(content: string): RuntimeHit[] {
 	const hits: RuntimeHit[] = [];
