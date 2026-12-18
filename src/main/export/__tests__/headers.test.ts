@@ -227,6 +227,29 @@ describe("buildHeaders", () => {
 		expect(header).toContain("@end");
 	});
 
+	it("imports exported class and protocol headers into a category header", () => {
+		const category: ObjCCategory = {
+			name: "Extras",
+			className: "Widget",
+			methods: [],
+			properties: [],
+			protocols: ["Shiny", "Unknown"]
+		};
+
+		const files = buildHeaders({
+			classes: [cls("Widget", "NSObject")],
+			categories: [category],
+			protocols: ["Shiny"],
+			protocolDetails: []
+		});
+
+		const header = find(files, "Widget+Extras.h");
+		expect(header).toContain('#import "Widget.h"');
+		expect(header).toContain('#import "Shiny.h"');
+		expect(header).toContain("@protocol Unknown;");
+		expect(header).not.toContain("@class Widget;");
+	});
+
 	it("emits empty protocol headers when only the name is known", () => {
 		const files = buildHeaders({
 			classes: [],
