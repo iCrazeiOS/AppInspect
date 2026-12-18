@@ -206,7 +206,10 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 
-	let output = options.format === "sarif" ? exportSarif(result) : exportAnalysis(result, options.sections);
+	let output =
+		options.format === "sarif"
+			? exportSarif(result, session.getActiveBinaryPath() ?? undefined)
+			: exportAnalysis(result, options.sections);
 	if (!options.pretty) {
 		output = JSON.stringify(JSON.parse(output));
 	}
