@@ -680,6 +680,8 @@ function setBinarySwitching(tab: FileTabState, switching: boolean): void {
  * since left drops its parked DOM instead, so its next visit renders afresh.
  */
 async function applyBinaryResult(tab: FileTabState, result: AnalysisResult): Promise<void> {
+	// The tab was closed mid-switch (a reopened file gets a new tab with the same session id)
+	if (getFileTab(tab.sessionId) !== tab) return;
 	tab.analysisResult = result;
 	checkEncryptionBanner(tab, result);
 	if (activeFileTabId !== tab.sessionId) {
@@ -725,7 +727,7 @@ async function handleBinaryChange(): Promise<void> {
 				? newArchs.findIndex((a) => a.cputype === prevArch.cputype && a.cpusubtype === prevArch.cpusubtype)
 				: -1;
 		const arch = newArchs?.[matchedIdx];
-		if (arch && matchedIdx !== analysedIdx) {
+		if (arch && matchedIdx !== analysedIdx && getFileTab(tab.sessionId) === tab) {
 			const archResult = await window.api.analyseBinary(
 				tab.sessionId,
 				selectedIndex,
@@ -738,6 +740,7 @@ async function handleBinaryChange(): Promise<void> {
 		}
 	} catch (err) {
 		if (!switched) tab.currentBinaryIndex = prevIndex;
+		if (getFileTab(tab.sessionId) !== tab) return;
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Binary switch failed: ${message}`, "error");
 		console.error("[AppInspect] Binary switch failed:", err);
@@ -828,6 +831,7 @@ async function handleArchChange(): Promise<void> {
 		await applyBinaryResult(tab, result);
 	} catch (err) {
 		tab.currentArchIndex = prevIdx;
+		if (getFileTab(tab.sessionId) !== tab) return;
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Architecture switch failed: ${message}`, "error");
 	} finally {
