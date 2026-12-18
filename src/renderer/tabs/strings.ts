@@ -230,15 +230,7 @@ export function renderStrings(
 		const shown = table.filteredCount;
 		const total = table.totalCount;
 		searchBar.updateCount(shown, total, plural(total, "string"));
-		updateCrossBinaryHint(
-			sessionId,
-			xbinHint,
-			xbin,
-			searchBar.getValue(),
-			"strings",
-			"strings",
-			applyCrossBinaryResults
-		);
+		updateCrossBinaryHint(sessionId, xbinHint, xbin, searchBar.getValue(), "strings", applyCrossBinaryResults);
 	}
 
 	function buildChips(): void {

@@ -254,7 +254,6 @@ export function renderLibraries(
 				xbin,
 				searchBar.getValue(),
 				"libraries",
-				"libraries",
 				applyCrossBinaryResults
 			);
 		}
