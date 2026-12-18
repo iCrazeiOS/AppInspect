@@ -6,7 +6,7 @@ import { killActiveSystemTools } from "./util/system-exec";
 
 const APP_ROOT = path.join(app.getAppPath());
 
-function createWindow(): BrowserWindow {
+function createWindow(): void {
 	const win = new BrowserWindow({
 		title: "AppInspect",
 		width: 1200,
@@ -59,9 +59,6 @@ function createWindow(): BrowserWindow {
 			win.webContents.executeJavaScript('document.body.classList.add("platform-darwin")');
 		});
 	}
-
-	registerIPCHandlers(win);
-	return win;
 }
 
 const isDev = !app.isPackaged;
@@ -97,7 +94,12 @@ const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
 	{ role: "resetZoom" as const }
 ];
 
-function buildMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOptions[] {
+/** Menu clicks target the focused window, which may have been recreated since launch. */
+function sendToWindow(win: Electron.BaseWindow | undefined, channel: string): void {
+	if (win instanceof BrowserWindow) win.webContents.send(channel);
+}
+
+function buildMenuTemplate(): Electron.MenuItemConstructorOptions[] {
 	return [
 		{
 			label: "File",
@@ -105,17 +107,17 @@ function buildMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOpti
 				{
 					label: "Open File",
 					accelerator: "CmdOrCtrl+O",
-					click: () => win.webContents.send("open-file-menu")
+					click: (_item, win) => sendToWindow(win, "open-file-menu")
 				},
 				{
 					label: "Open Folder",
 					accelerator: "CmdOrCtrl+Shift+O",
-					click: () => win.webContents.send("open-folder-menu")
+					click: (_item, win) => sendToWindow(win, "open-folder-menu")
 				},
 				{
 					label: "Close Tab",
 					accelerator: "CmdOrCtrl+W",
-					click: () => win.webContents.send("close-active-tab")
+					click: (_item, win) => sendToWindow(win, "close-active-tab")
 				}
 			]
 		},
@@ -140,9 +142,10 @@ function buildMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOpti
 
 app.whenReady().then(() => {
 	pruneCache();
-	const win = createWindow();
+	registerIPCHandlers();
+	createWindow();
 
-	const menuTemplate = buildMenuTemplate(win);
+	const menuTemplate = buildMenuTemplate();
 	if (process.platform === "darwin") {
 		menuTemplate.unshift({
 			label: app.getName(),
