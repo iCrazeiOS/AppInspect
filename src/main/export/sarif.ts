@@ -8,12 +8,12 @@
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { version as TOOL_VERSION } from "../../../package.json";
 import type { AnalysisResult, SecurityFinding } from "../../shared/types";
 
 const SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION = "2.1.0";
 const TOOL_NAME = "AppInspect";
-const TOOL_VERSION = "0.1.0";
 const TOOL_INFO_URI = "https://github.com/iCrazeiOS/AppInspect";
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_SNIPPET_LENGTH = 120;
