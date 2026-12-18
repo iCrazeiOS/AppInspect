@@ -11,6 +11,7 @@ import { fileOffsetToVmaddr, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "./macho";
 import type { SymbolEntry } from "./symbols";
+import { readULEB128 } from "./symbols";
 
 // ── Function starts parsing ──────────────────────────────────────────
 
@@ -24,26 +25,17 @@ export function parseFunctionStarts(
 	datasize: number,
 	textSegmentVmaddr: bigint
 ): bigint[] {
-	const bytes = new Uint8Array(buffer);
+	const view = new DataView(buffer);
 	const end = dataoff + datasize;
 	const addrs: bigint[] = [];
 	let addr = textSegmentVmaddr;
 
 	let pos = dataoff;
 	while (pos < end) {
-		// Read ULEB128 delta
-		let delta = 0n;
-		let shift = 0n;
-		let byte: number;
-		do {
-			if (pos >= end) break;
-			byte = bytes[pos++]!;
-			delta |= BigInt(byte & 0x7f) << shift;
-			shift += 7n;
-		} while (byte & 0x80);
-
-		if (delta === 0n) break; // terminator
-		addr += delta;
+		const delta = readULEB128(view, pos);
+		pos += delta.bytesRead;
+		if (delta.value === 0) break; // terminator (also past the end of the buffer)
+		addr += BigInt(delta.value);
 		addrs.push(addr);
 	}
 
