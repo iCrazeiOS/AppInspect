@@ -212,6 +212,73 @@ describe("sarif export", () => {
 	});
 });
 
+describe("sarif artifact locations", () => {
+	function locations(result: AnalysisResult) {
+		const log = JSON.parse(exportSarif(result));
+		return log.runs[0].results.map(
+			(r: { locations: Array<{ physicalLocation: { artifactLocation: { uri: string }; region?: unknown } }> }) =>
+				r.locations[0]!.physicalLocation
+		);
+	}
+
+	it("points binary offsets at the binary inside an IPA, not the container", () => {
+		const result = makeResult([
+			{ ...FINDINGS[2]! },
+			{ ...FINDINGS[2]!, source: "Widget" },
+			{ ...FINDINGS[2]!, source: "Assets/config.json" }
+		]);
+		result.overview.sourceType = "ipa";
+		result.overview.filePath = "/tmp/Example.ipa";
+		result.overview.ipa = {
+			bundlePath: "/cache/Payload/Example.app",
+			appName: "Example",
+			binaries: [
+				{ name: "Example", path: "/cache/Payload/Example.app/Example", type: "main", size: 0 },
+				{
+					name: "Widget",
+					path: "/cache/Payload/Example.app/PlugIns/Widget.appex/Widget",
+					type: "extension",
+					size: 0
+				}
+			]
+		};
+
+		const [main, widget, asset] = locations(result);
+		expect(main.artifactLocation.uri).toBe("Example");
+		expect(main.region.byteOffset).toBe(0x1234);
+		expect(widget.artifactLocation.uri).toBe("PlugIns/Widget.appex/Widget");
+		expect(widget.region.byteOffset).toBe(0x1234);
+		expect(asset.artifactLocation.uri).toBe("Assets/config.json");
+		expect(asset.region).toBeUndefined();
+		const log = JSON.parse(exportSarif(result));
+		expect(log.runs[0].originalUriBaseIds.SRCROOT.uri).toBe("file:///cache/Payload/Example.app/");
+	});
+
+	it("resolves Electron sources under Resources and percent-encodes URIs", () => {
+		const finding: SecurityFinding = {
+			severity: "warning",
+			category: "electron-renderer",
+			message: "Renderer runs with Node.js integration",
+			evidence: "nodeIntegration: true",
+			source: "app.asar/out/main #1.js"
+		};
+		const result = makeResult([finding, { ...finding, source: "Contents/Resources/notes 100%.txt" }]);
+		result.overview.ipa.bundlePath = "/Apps/Foo.app";
+		result.electron = {
+			asarPath: "/Apps/Foo.app/Contents/Resources/app.asar",
+			fileCount: 0,
+			unpackedCount: 0,
+			fuses: [],
+			sourceMaps: [],
+			nativeAddons: []
+		};
+
+		const [electron, bundle] = locations(result);
+		expect(electron.artifactLocation.uri).toBe("Contents/Resources/app.asar/out/main%20%231.js");
+		expect(bundle.artifactLocation.uri).toBe("Contents/Resources/notes%20100%25.txt");
+	});
+});
+
 describe("findingsAtOrAbove", () => {
 	it("counts findings at or above a severity threshold", () => {
 		expect(findingsAtOrAbove(FINDINGS, "critical")).toBe(1);
