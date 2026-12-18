@@ -8,7 +8,7 @@
  */
 
 /** largest pattern we will compile; far beyond any realistic query */
-export const MAX_REGEX_LENGTH = 512;
+const MAX_REGEX_LENGTH = 512;
 
 // {n,} or {n,m} at the start of the string
 const BRACE_QUANTIFIER = /^\{(\d+)(,(\d*))?\}/;
