@@ -12,7 +12,6 @@ import type {
 
 export interface AppInspectAPI {
 	analyseFile(filePath: string): Promise<{ sessionId: string; result: AnalysisResult } | null>;
-	analyseIPA(filePath: string): Promise<{ sessionId: string; result: AnalysisResult } | null>;
 	analyseBinary(
 		sessionId: string,
 		binaryIndex: number,
@@ -26,7 +25,6 @@ export interface AppInspectAPI {
 	savePNG(defaultName: string, data: Uint8Array): Promise<{ success: boolean; path?: string }>;
 	openFilePicker(): Promise<string | null>;
 	openFolderPicker(): Promise<string | null>;
-	isDirectory(filePath: string): Promise<boolean>;
 	isSupportedFile(filePath: string): Promise<boolean>;
 	getSettings(): Promise<AppSettings>;
 	setSettings(settings: AppSettings): Promise<void>;

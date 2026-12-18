@@ -5,7 +5,7 @@
  * Bridges renderer requests to the analysis orchestrator.
  */
 
-import { statSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
 import { entitlementsToObject } from "../../shared/entitlements";
@@ -67,31 +67,6 @@ function senderWindow(event: IpcMainInvokeEvent): BrowserWindow {
 }
 
 export function registerIPCHandlers(): void {
-	// ── analyse-ipa ──
-	ipcMain.handle("analyse-ipa", async (event, args: { path: string }) => {
-		const sessionId = args.path;
-		try {
-			const session = new AnalysisSession();
-			sessions.set(sessionId, session);
-			const result = await session.analyseIPA(args.path, (phase, percent) => {
-				event.sender.send("update-progress", {
-					sessionId,
-					phase,
-					percent,
-					message: phase
-				});
-			});
-
-			const sanitized = sanitizeBigInts(result);
-			event.sender.send("analysis-complete", { sessionId });
-			return { sessionId, result: sanitized };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
-			return null;
-		}
-	});
-
 	// ── analyse-file (unified: IPA, Mach-O, or DEB) ──
 	ipcMain.handle("analyse-file", async (event, args: { path: string }) => {
 		const sessionId = args.path;
@@ -646,15 +621,6 @@ export function registerIPCHandlers(): void {
 			return result.filePaths[0] ?? null;
 		} catch {
 			return null;
-		}
-	});
-
-	// ── is-directory ──
-	ipcMain.handle("is-directory", (_event, args: { path: string }) => {
-		try {
-			return statSync(args.path).isDirectory();
-		} catch {
-			return false;
 		}
 	});
 
