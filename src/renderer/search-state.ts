@@ -10,6 +10,7 @@
 interface TabSearchState {
 	term: string;
 	isRegex: boolean;
+	caseSensitive: boolean;
 }
 
 const tabSearchStates = new Map<string, TabSearchState>();
@@ -19,8 +20,14 @@ function key(sessionId: string, tabId: string): string {
 }
 
 /** Save search state for a tab. Called by tab renderers on input change. */
-export function saveSearchState(sessionId: string, tabId: string, term: string, isRegex: boolean): void {
-	tabSearchStates.set(key(sessionId, tabId), { term, isRegex });
+export function saveSearchState(
+	sessionId: string,
+	tabId: string,
+	term: string,
+	isRegex: boolean,
+	caseSensitive = false
+): void {
+	tabSearchStates.set(key(sessionId, tabId), { term, isRegex, caseSensitive });
 }
 
 /** Get saved search state for a tab. */

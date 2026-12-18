@@ -1,10 +1,9 @@
 /**
- * Shared helpers for the file browser: tree types, path matching, counting and
+ * Shared helpers for the file browser: tree types, counting and
  * file icons. Pure and DOM-free so the behaviour stays unit-testable.
  */
 
 import { imageMimeType } from "../../shared/file-preview";
-import { compileSafeRegex } from "../../shared/safe-regex";
 
 /** Minimal shape shared by `FileEntry` and `AsarEntry`. */
 export interface BrowserTreeNode {
@@ -54,22 +53,6 @@ export interface FileBadge {
 	/** CSS suffix, e.g. "unpacked", "link", "exec", "binary", "plist". */
 	tone: string;
 	title?: string;
-}
-
-/** Build a path matcher for the tree filter, or null for an invalid pattern. */
-export function compilePathMatcher(
-	term: string,
-	isRegex: boolean,
-	caseSensitive: boolean
-): ((value: string) => boolean) | null {
-	if (!term) return null;
-	if (isRegex) {
-		const re = compileSafeRegex(term, caseSensitive ? "" : "i");
-		return re ? (value) => re.test(value) : null;
-	}
-	if (caseSensitive) return (value) => value.includes(term);
-	const lower = term.toLowerCase();
-	return (value) => value.toLowerCase().includes(lower);
 }
 
 /** Ancestor paths of a file, e.g. "a/b/c.js" -> ["a", "a/b"]. */
