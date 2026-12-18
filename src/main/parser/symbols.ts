@@ -206,7 +206,6 @@ export function parseExportTrie(buffer: ArrayBuffer, exportOffset: number, expor
 			const flags = readULEB128(view, cursor);
 			cursor += flags.bytesRead;
 			const addr = readULEB128(view, cursor);
-			cursor += addr.bytesRead;
 
 			const isReexport = (flags.value & EXPORT_SYMBOL_FLAGS_REEXPORT) !== 0;
 			const isAbsolute = (flags.value & EXPORT_SYMBOL_FLAGS_KIND_MASK) === EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE;

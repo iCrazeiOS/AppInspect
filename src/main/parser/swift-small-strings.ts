@@ -25,7 +25,6 @@ export const SMALL_STRING_CODE_SOURCE = "__swift_small_code";
 const SIZE = 16;
 const TAG_MASK = 0xb0;
 const TAG_VALUE = 0xa0;
-const MAX_COUNT = 15;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 export interface SmallStringHit {
@@ -43,7 +42,7 @@ export function decodeSmallString64(bytes: Uint8Array, offset: number): string |
 	const tag = bytes[offset + 15]!;
 	if ((tag & TAG_MASK) !== TAG_VALUE) return null;
 	const count = tag & 0x0f;
-	if (count < 1 || count > MAX_COUNT) return null;
+	if (count < 1) return null;
 	for (let i = count; i < SIZE - 1; i++) {
 		if (bytes[offset + i] !== 0) return null;
 	}
@@ -53,7 +52,7 @@ export function decodeSmallString64(bytes: Uint8Array, offset: number): string |
 	} catch {
 		return null;
 	}
-	if (value.length === 0 || value.includes("\0")) return null;
+	if (value.includes("\0")) return null;
 	return value;
 }
 
