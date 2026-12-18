@@ -532,7 +532,7 @@ export class AnalysisSession {
 		if (ext.cached) {
 			progressCallback("Using cached extraction...", 5);
 		} else if (!ext.result.success) {
-			throw new Error((ext.result as { success: false; error: string }).error);
+			throw new Error(ext.result.error);
 		}
 
 		this.extractedDir = cacheDir;
