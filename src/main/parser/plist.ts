@@ -184,11 +184,10 @@ export function parseMobileprovision(appBundlePath: string): Result<Mobileprovis
 
 	try {
 		const buf = fs.readFileSync(provisionPath);
-		const raw = buf.toString("latin1");
 
-		// Find the XML plist boundaries within the DER envelope
-		const xmlStart = raw.indexOf("<?xml");
-		const xmlEnd = raw.indexOf("</plist>");
+		// Find the XML plist byte boundaries within the DER envelope
+		const xmlStart = buf.indexOf("<?xml");
+		const xmlEnd = buf.indexOf("</plist>");
 
 		if (xmlStart === -1 || xmlEnd === -1) {
 			return {
@@ -197,7 +196,7 @@ export function parseMobileprovision(appBundlePath: string): Result<Mobileprovis
 			};
 		}
 
-		const xmlString = raw.substring(xmlStart, xmlEnd + "</plist>".length);
+		const xmlString = buf.toString("utf8", xmlStart, xmlEnd + "</plist>".length);
 		const parsed = silenceXmldom(() => plist.parse(xmlString)) as Record<string, unknown>;
 
 		const data: MobileprovisionData = {
