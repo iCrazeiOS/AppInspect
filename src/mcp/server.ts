@@ -18,6 +18,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
 import { isInside } from "../main/util/safe-path";
@@ -25,7 +26,6 @@ import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
 import { SEARCHABLE_SECTIONS } from "../shared/ipc-types";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
-import { readVersion } from "../shared/version";
 import {
 	buildHexSearchResult,
 	buildLibraryGraphResult,
@@ -133,7 +133,7 @@ function flattenAsar(entries: AsarEntry[]): AsarEntry[] {
 
 // ── Server setup ─────────────────────────────────────────────────────
 
-const server = new McpServer({ name: "appinspect", version: readVersion() });
+const server = new McpServer({ name: "appinspect", version });
 
 server.registerTool(
 	"analyse_file",

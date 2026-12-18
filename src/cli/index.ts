@@ -8,6 +8,7 @@
  */
 
 import * as fs from "node:fs";
+import { version } from "../../package.json";
 import { AnalysisSession } from "../main/analysis/orchestrator";
 import { exportAnalysis } from "../main/export/json";
 import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
@@ -15,7 +16,6 @@ import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import type { AnalysisResult } from "../shared/types";
-import { readVersion } from "../shared/version";
 
 const FAIL_ON_LEVELS = ["critical", "warning", "info", "none"] as const;
 
@@ -170,7 +170,7 @@ async function main(argv: string[]): Promise<number> {
 		return 0;
 	}
 	if (options.version) {
-		process.stdout.write(`${readVersion()}\n`);
+		process.stdout.write(`${version}\n`);
 		return 0;
 	}
 
