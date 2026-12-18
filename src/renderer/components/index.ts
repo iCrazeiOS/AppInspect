@@ -11,5 +11,4 @@ export { FileBrowser } from "./file-browser";
 export type { HexViewerOptions } from "./hex-viewer";
 export { HexViewer } from "./hex-viewer";
 export { JsonTree } from "./json-tree";
-export { Loading } from "./loading";
 export { SearchBar } from "./search-bar";

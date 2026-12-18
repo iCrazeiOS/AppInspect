@@ -11,19 +11,14 @@ export interface EmptyStateOptions {
 
 export class EmptyState {
 	private options: EmptyStateOptions;
-	private container: HTMLElement | null = null;
-	private root: HTMLElement | null = null;
 
 	constructor(options: EmptyStateOptions) {
 		this.options = options;
 	}
 
 	mount(container: HTMLElement): void {
-		this.container = container;
-
 		const root = document.createElement("div");
 		root.className = "es-root";
-		this.root = root;
 
 		// Icon
 		if (this.options.icon) {
@@ -51,13 +46,5 @@ export class EmptyState {
 		}
 
 		container.appendChild(root);
-	}
-
-	destroy(): void {
-		if (this.root && this.container) {
-			this.container.removeChild(this.root);
-		}
-		this.root = null;
-		this.container = null;
 	}
 }
