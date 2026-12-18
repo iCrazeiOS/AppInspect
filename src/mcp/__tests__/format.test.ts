@@ -5,6 +5,7 @@ import {
 	buildLibraryGraphResult,
 	buildPaginatedResult,
 	getSectionData,
+	nonNegativeInt,
 	ok,
 	parseHexPattern
 } from "../format";
@@ -13,6 +14,15 @@ describe("ok", () => {
 	it("serialises safe BigInts as numbers and unsafe ones as strings", () => {
 		const text = ok({ a: 5n, b: 2n ** 70n }).content[0]!.text;
 		expect(JSON.parse(text)).toEqual({ a: 5, b: (2n ** 70n).toString() });
+	});
+});
+
+describe("nonNegativeInt", () => {
+	it("rejects negative and fractional offsets", () => {
+		expect(nonNegativeInt.safeParse(-10).success).toBe(false);
+		expect(nonNegativeInt.safeParse(1.5).success).toBe(false);
+		expect(nonNegativeInt.safeParse(Number.POSITIVE_INFINITY).success).toBe(false);
+		expect(nonNegativeInt.safeParse(0).success).toBe(true);
 	});
 });
 
