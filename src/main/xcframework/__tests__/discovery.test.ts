@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { detectFileType } from "../../analysis/file-type";
 import { buildFatHeader, buildMachHeader64 } from "../../parser/__tests__/fixtures";
 import { CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB } from "../../parser/macho";
-import { discoverXCFramework, findXCFramework } from "../discovery";
+import { discoverXCFramework, findXCFramework, sliceBinaryName } from "../discovery";
 
 const tempDirs: string[] = [];
 
@@ -94,10 +94,13 @@ describe("discoverXCFramework", () => {
 			"ios-arm64_x86_64-simulator/Kit.framework/Kit": DYLIB,
 			"ios-arm64/Kit.framework/Kit": DYLIB
 		});
-		const { slices, binaries } = discoverXCFramework(xcf);
+		const { slices, analysableSlices } = discoverXCFramework(xcf);
 
-		expect(binaries.map((b) => b.name)).toEqual(["Kit (ios-arm64)", "Kit (ios-arm64_x86_64-simulator)"]);
-		expect(binaries[0]!.path).toBe(path.join(xcf, "ios-arm64", "Kit.framework", "Kit"));
+		expect(analysableSlices.map((s) => sliceBinaryName(s))).toEqual([
+			"Kit (ios-arm64)",
+			"Kit (ios-arm64_x86_64-simulator)"
+		]);
+		expect(analysableSlices[0]!.absoluteBinaryPath).toBe(path.join(xcf, "ios-arm64", "Kit.framework", "Kit"));
 		expect(slices.find((s) => s.identifier === SIM.LibraryIdentifier)).toMatchObject({
 			platform: "ios",
 			platformVariant: "simulator",
@@ -111,7 +114,9 @@ describe("discoverXCFramework", () => {
 		const xcf = buildXCFramework(makeTempDir(), [noBinaryPath], {
 			"ios-arm64/Kit.framework/Kit": DYLIB
 		});
-		expect(discoverXCFramework(xcf).binaries).toHaveLength(1);
+		expect(discoverXCFramework(xcf).analysableSlices.map((s) => s.absoluteBinaryPath)).toEqual([
+			path.join(xcf, "ios-arm64", "Kit.framework", "Kit")
+		]);
 	});
 
 	it("flags static libraries (thin and universal) for member extraction", () => {
@@ -126,12 +131,10 @@ describe("discoverXCFramework", () => {
 				"ios-arm64_x86_64-simulator/libKit.a": fatStaticLib()
 			}
 		);
-		const { slices, analysableSlices, binaries } = discoverXCFramework(xcf);
+		const { slices, analysableSlices } = discoverXCFramework(xcf);
 		expect(slices).toHaveLength(2);
 		expect(slices.every((s) => s.analysable && s.isStatic)).toBe(true);
 		expect(analysableSlices.map((s) => s.identifier)).toEqual(["ios-arm64", "ios-arm64_x86_64-simulator"]);
-		// Static slices are expanded into their object files by the session
-		expect(binaries).toEqual([]);
 	});
 
 	it("skips slices whose paths escape the xcframework", () => {
@@ -145,9 +148,7 @@ describe("discoverXCFramework", () => {
 			],
 			{}
 		);
-		const { slices, binaries } = discoverXCFramework(xcf);
-		expect(slices).toEqual([]);
-		expect(binaries).toEqual([]);
+		expect(discoverXCFramework(xcf).slices).toEqual([]);
 	});
 
 	it("throws when Info.plist is missing", () => {

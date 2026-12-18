@@ -472,12 +472,3 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 
 	return binaries;
 }
-
-/**
- * Remove the temporary extraction directory recursively.
- */
-export function cleanupExtracted(destDir: string): void {
-	if (fs.existsSync(destDir)) {
-		fs.rmSync(destDir, { recursive: true, force: true });
-	}
-}
