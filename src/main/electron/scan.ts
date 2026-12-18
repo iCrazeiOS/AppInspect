@@ -109,7 +109,7 @@ const FUSE_RULES: FuseRule[] = [
 			},
 			removed: {
 				severity: "info",
-				message: "OnlyLoadAppFromAsar is removed — this build cannot restrict app loading " + "to app.asar"
+				message: "OnlyLoadAppFromAsar is removed — this build cannot restrict app loading to app.asar"
 			}
 		}
 	},
@@ -394,7 +394,7 @@ function switchPattern(name: string, includeAdditionalArguments = true): RegExp 
 		`\\bappendSwitch\\s*\\(\\s*["']${name}["'](?:\\s*,\\s*["'][^"']*["'])?\\s*\\)` +
 		`|\\bappendArgument\\s*\\(\\s*["']--${name}(?:=[^"']*)?["']\\s*\\)`;
 	if (!includeAdditionalArguments) return new RegExp(call);
-	return new RegExp(`${call}|\\badditionalArguments\\s*:\\s*\\[[^\\]]{0,500}?` + `["']--${name}(?:=[^"']*)?["']`);
+	return new RegExp(`${call}|\\badditionalArguments\\s*:\\s*\\[[^\\]]{0,500}?["']--${name}(?:=[^"']*)?["']`);
 }
 
 const DANGEROUS_SWITCHES: Array<{
@@ -953,13 +953,13 @@ function collectIntegrityFindings(info: ElectronInfo, push: FindingPush): void {
 	const enforced = fuseStates.get(INTEGRITY_FUSE) === "enabled";
 	const issue = info.integrityIssue;
 
-	let detail = "the ElectronAsarIntegrity entry for app.asar is unusable";
+	let detail: string;
 	switch (issue.kind) {
 		case "missing":
 			detail = "no ElectronAsarIntegrity entry exists for app.asar";
 			break;
 		case "unsupported-algorithm":
-			detail = `the ElectronAsarIntegrity algorithm ${issue.algorithm || "unknown"} ` + "is not SHA-256";
+			detail = `the ElectronAsarIntegrity algorithm ${issue.algorithm || "unknown"} is not SHA-256`;
 			break;
 		case "malformed":
 			detail = "the ElectronAsarIntegrity entry for app.asar is malformed";
