@@ -28,6 +28,7 @@ import {
 } from "../utils/cross-binary-search";
 import { formatCount, formatSize, plural } from "../utils/format";
 import { initPanelResize } from "../utils/panel-resize";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 const ROW_HEIGHT = 28;
 const CROSS_ROW_HEIGHT = 44; // taller rows for cross-binary results
@@ -251,7 +252,7 @@ export function renderSwift(
 		filterTerm = term;
 		filterRegex = isRegex;
 		filterCase = caseSensitive;
-		saveSearchState(sessionId, "swift", term, isRegex);
+		saveSearchState(sessionId, "swift", term, isRegex, caseSensitive);
 		applyFilters();
 	});
 	searchBar.mount(leftPanel);
@@ -366,21 +367,6 @@ export function renderSwift(
 	let filterTerm = "";
 	let filterRegex = false;
 	let filterCase = false;
-
-	function buildMatcher(): ((value: string) => boolean) | null {
-		if (!filterTerm) return null;
-		try {
-			if (filterRegex) {
-				const re = new RegExp(filterTerm, filterCase ? "" : "i");
-				return (value) => re.test(value);
-			}
-			if (filterCase) return (value) => value.includes(filterTerm);
-			const lower = filterTerm.toLowerCase();
-			return (value) => value.toLowerCase().includes(lower);
-		} catch {
-			return null;
-		}
-	}
 
 	function listTypeName(fullName: string): string {
 		if (!hideModulePrefix || !moduleFilter) return fullName;
@@ -703,7 +689,7 @@ export function renderSwift(
 	}
 
 	function applyFilters(): void {
-		const matcher = buildMatcher();
+		const matcher = compileSearchMatcher(filterTerm, filterRegex, filterCase);
 		filteredTypes = allTypes.filter((type) => {
 			if (kindFilter !== "all" && type.kind !== kindFilter) return false;
 			if (moduleFilter && type.module !== moduleFilter) return false;
@@ -1350,7 +1336,7 @@ export function renderSwift(
 	// Restore saved search state
 	const saved = getSearchState(sessionId, "swift");
 	if (saved?.term) {
-		searchBar.setValue(saved.term, saved.isRegex);
+		searchBar.setValue(saved.term, saved.isRegex, saved.caseSensitive);
 	} else {
 		searchBar.updateCount(allTypes.length, allTypes.length);
 	}

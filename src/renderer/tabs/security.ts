@@ -8,6 +8,7 @@ import { type NavigationTarget, navigateTo } from "../navigation";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
 import { copyText, makeCopyable } from "../utils/clipboard";
+import { compileSearchMatcher } from "../utils/search-matcher";
 import {
 	resolveFindingTargets,
 	resolveHardeningTarget,
@@ -141,6 +142,7 @@ export function renderSecurity(
 	const activeFilters = new Set<string>(savedFilters ?? ["critical", "warning", "info"]);
 	let searchTerm = "";
 	let searchRegex = false;
+	let searchCase = false;
 
 	// ── Root wrapper ──
 	const root = document.createElement("div");
@@ -228,10 +230,11 @@ export function renderSecurity(
 	// ── Search bar ──
 	const searchWrap = document.createElement("div");
 	searchWrap.className = "sec-search";
-	const searchBar = new SearchBar((term, isRegex, _caseSensitive) => {
+	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		searchTerm = term;
 		searchRegex = isRegex;
-		saveSearchState(sessionId, "security", term, isRegex);
+		searchCase = caseSensitive;
+		saveSearchState(sessionId, "security", term, isRegex, caseSensitive);
 		renderFindings();
 	});
 	root.appendChild(searchWrap);
@@ -249,42 +252,26 @@ export function renderSecurity(
 
 	// Restore saved search state
 	const savedState = getSearchState(sessionId, "security");
-	if (savedState?.term) {
-		searchBar.setValue(savedState.term, savedState.isRegex);
+	if (savedState?.term || savedState?.caseSensitive) {
+		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 
 	// ── Filtering + rendering logic ──
 	function getFilteredFindings(): SecurityFinding[] {
 		let filtered = findings.filter((f) => activeFilters.has(f.severity));
 
-		if (searchTerm) {
-			if (searchRegex) {
-				try {
-					const re = new RegExp(searchTerm, "i");
-					filtered = filtered.filter(
-						(f) =>
-							re.test(f.message) ||
-							re.test(f.category) ||
-							re.test(f.evidence) ||
-							(f.location && re.test(f.location)) ||
-							(f.functionName && re.test(f.functionName)) ||
-							(f.source && re.test(f.source))
-					);
-				} catch {
-					// Invalid regex, skip filtering
-				}
-			} else {
-				const lower = searchTerm.toLowerCase();
-				filtered = filtered.filter(
-					(f) =>
-						f.message.toLowerCase().includes(lower) ||
-						f.category.toLowerCase().includes(lower) ||
-						f.evidence.toLowerCase().includes(lower) ||
-						f.location?.toLowerCase().includes(lower) ||
-						f.functionName?.toLowerCase().includes(lower) ||
-						f.source?.toLowerCase().includes(lower)
-				);
-			}
+		// No term or an invalid pattern skips search filtering.
+		const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
+		if (matches) {
+			filtered = filtered.filter(
+				(f) =>
+					matches(f.message) ||
+					matches(f.category) ||
+					matches(f.evidence) ||
+					(f.location && matches(f.location)) ||
+					(f.functionName && matches(f.functionName)) ||
+					(f.source && matches(f.source))
+			);
 		}
 
 		// Sort: critical first, then warning, then info

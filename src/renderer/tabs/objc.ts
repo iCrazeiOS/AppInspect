@@ -22,6 +22,7 @@ import { highlightLogos, highlightObjCMethod } from "../utils/highlight";
 import { loadWidths } from "../utils/layout-store";
 import { generateLogosHook, parseMethodSignature } from "../utils/logos-hook";
 import { initPanelResize } from "../utils/panel-resize";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 interface ObjCMethod {
 	selector: string;
@@ -337,26 +338,12 @@ export function renderObjC(
 			return;
 		}
 
+		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
+		// An invalid pattern keeps the current list.
+		if (term && !matches) return;
 		selectedClassIndex = -1;
-		if (!term) {
-			filteredClasses = allClasses;
-		} else {
-			try {
-				const flags = caseSensitive ? "" : "i";
-				const re = isRegex ? new RegExp(term, flags) : null;
-				if (caseSensitive) {
-					filteredClasses = allClasses.filter((c) => (re ? re.test(c.name) : c.name.includes(term)));
-				} else {
-					const lower = term.toLowerCase();
-					filteredClasses = allClasses.filter((c) =>
-						re ? re.test(c.name) : c.name.toLowerCase().includes(lower)
-					);
-				}
-			} catch {
-				return;
-			}
-		}
-		saveSearchState(sessionId, "objc", term, isRegex);
+		filteredClasses = matches ? allClasses.filter((c) => matches(c.name)) : allClasses;
+		saveSearchState(sessionId, "objc", term, isRegex, caseSensitive);
 		searchBar.updateCount(filteredClasses.length, allClasses.length);
 		renderList();
 	});
@@ -680,7 +667,7 @@ export function renderObjC(
 	// Restore saved search state (must happen after spacer/rowContainer are created)
 	const savedState = getSearchState(sessionId, "objc");
 	if (savedState?.term) {
-		searchBar.setValue(savedState.term, savedState.isRegex);
+		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 
 	// Protocols collapsible section
@@ -1028,21 +1015,10 @@ export function renderObjC(
 	/** Build a matcher for the current method search term, or null (no filter). */
 	function buildSearchMatcher(): ((s: string) => boolean) | null | false {
 		if (!methodSearchTerm) return null;
-		try {
-			if (methodSearchRegex) {
-				const flags = methodSearchCaseSensitive ? "" : "i";
-				const re = new RegExp(methodSearchTerm, flags);
-				return (s) => re.test(s);
-			}
-			if (methodSearchCaseSensitive) return (s) => s.includes(methodSearchTerm);
-			const lower = methodSearchTerm.toLowerCase();
-			return (s) => s.toLowerCase().includes(lower);
-		} catch {
-			return false; // invalid regex — match nothing
-		}
+		// An invalid pattern matches nothing.
+		return compileSearchMatcher(methodSearchTerm, methodSearchRegex, methodSearchCaseSensitive) ?? false;
 	}
 
-	/** Collect every method across all classes that matches the search term. */
 	/** Every member (property, ivar, method) across all classes that matches the term. */
 	function getGlobalMatches(matcher: ((s: string) => boolean) | null): GlobalMatch[] {
 		const results: GlobalMatch[] = [];
