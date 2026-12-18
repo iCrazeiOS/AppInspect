@@ -588,6 +588,33 @@ describe("chained-fixups", () => {
 			expect(result.bindMap.get(segOffset + 8)!.symbolName).toBe("_malloc");
 		});
 
+		it("skips malformed starts entries without dropping valid segments", () => {
+			const segOffset = 4096;
+			const entry = encodeRebase(0xddddn, 0n, 0);
+			const buf = buildFixupFixture({
+				dataOffset: 256,
+				segmentFixups: [
+					{ segmentOffset: segOffset, pageSize: 4096, pages: [{ startOffset: 0, entries: [entry] }] }
+				],
+				totalSegCount: 2,
+				segSlots: [0]
+			});
+			const view = new DataView(buf);
+			const startsInImage = 256 + 28;
+
+			// Slot 1 points at a starts_in_segment whose page_starts[] run off the end of the buffer
+			const bogusStarts = buf.byteLength - 22;
+			view.setUint32(startsInImage + 8, bogusStarts - startsInImage, true);
+			view.setUint16(bogusStarts + 20, 0xffff, true); // page_count
+
+			const segments = [dummySegment("__DATA", BigInt(segOffset)), dummySegment("__DATA_CONST", 0x8000n)];
+			expect(buildFixupMap(buf, 256, 512, segments, true).rebaseMap.get(segOffset)).toBe(0xddddn);
+
+			// A seg_count far larger than the blob holds is clamped rather than read past the buffer
+			view.setUint32(startsInImage, 0xffffffff, true);
+			expect(buildFixupMap(buf, 256, 512, segments, true).rebaseMap.get(segOffset)).toBe(0xddddn);
+		});
+
 		it("returns empty maps gracefully for malformed data (bad version)", () => {
 			const buf = new ArrayBuffer(512);
 			const view = new DataView(buf);

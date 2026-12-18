@@ -342,6 +342,7 @@ export function buildFixupMap(
 	const view = new DataView(buffer);
 	const le = littleEndian;
 	const headerOffset = chainedFixupsOffset;
+	const fixupsEnd = chainedFixupsOffset + chainedFixupsSize;
 
 	// 1. Parse the fixups header
 	const header = parseFixupsHeader(view, headerOffset, le);
@@ -364,7 +365,12 @@ export function buildFixupMap(
 
 	// 3. Parse starts_in_image
 	const startsInImageOffset = headerOffset + header.starts_offset;
-	const segCount = view.getUint32(startsInImageOffset, le);
+	if (startsInImageOffset + 4 > fixupsEnd) return emptyResult;
+	// Clamp seg_count to the seg_info_offset[] entries that fit in the blob
+	const segCount = Math.min(
+		view.getUint32(startsInImageOffset, le),
+		Math.floor((fixupsEnd - startsInImageOffset - 4) / 4)
+	);
 
 	// Read seg_info_offset array
 	const segInfoOffsets: number[] = [];
@@ -391,8 +397,9 @@ export function buildFixupMap(
 
 		const startsInSegOffset = startsInImageOffset + segInfoOff;
 
-		// Bounds check
-		if (startsInSegOffset + 22 > buffer.byteLength) continue;
+		// Bounds check: fixed fields and page_starts[] must lie within the blob
+		if (startsInSegOffset + 22 > fixupsEnd) continue;
+		if (startsInSegOffset + 22 + view.getUint16(startsInSegOffset + 20, le) * 2 > fixupsEnd) continue;
 
 		const startsInSeg = parseStartsInSegment(view, startsInSegOffset, le);
 
