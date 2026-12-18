@@ -30,11 +30,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
-import type { SearchableSection } from "../main/analysis/orchestrator";
 import { AnalysisSession, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
 import { isInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
+import { SEARCHABLE_SECTIONS } from "../shared/ipc-types";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
 import {
 	buildHexSearchResult,
@@ -261,9 +261,7 @@ server.registerTool(
 			"binary name and index.",
 		inputSchema: {
 			query: z.string().describe("Search query"),
-			section: z
-				.enum(["objc", "strings", "symbols", "libraries", "swift"])
-				.describe("Section to search (objc matches ObjC class names)"),
+			section: z.enum(SEARCHABLE_SECTIONS).describe("Section to search (objc matches ObjC class names)"),
 			isRegex: z.boolean().optional().describe("Treat query as regex (default: false)"),
 			caseSensitive: z.boolean().optional().describe("Case-sensitive match (default: false)"),
 			path: pathParam
@@ -271,13 +269,7 @@ server.registerTool(
 	},
 	async ({ query, section, isRegex, caseSensitive, path }) => {
 		const session = getSession(path);
-		const results = await session.searchAllBinaries(
-			query,
-			section as SearchableSection,
-			noop,
-			isRegex,
-			caseSensitive
-		);
+		const results = await session.searchAllBinaries(query, section, noop, isRegex, caseSensitive);
 		return ok(results);
 	}
 );
