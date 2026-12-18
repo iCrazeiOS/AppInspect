@@ -643,9 +643,19 @@ function clearAllTabContent(): void {
 	});
 }
 
-function setBinarySwitchLoading(show: boolean): void {
+/** Reflect the active file tab's in-flight binary/architecture switch in the shared selectors. */
+function updateBinarySwitchLoading(): void {
+	const tab = getActiveFileTab();
+	const switching = tab?.switchingBinary === true;
+	binaryDropdown.disabled = switching;
+	archDropdown.disabled = switching;
+	if (tab) {
+		binaryDropdown.value = String(tab.currentBinaryIndex);
+		archDropdown.value = String(tab.currentArchIndex);
+	}
+
 	let overlay = document.getElementById("binary-loading-overlay");
-	if (show) {
+	if (switching) {
 		if (!overlay) {
 			overlay = document.createElement("div");
 			overlay.id = "binary-loading-overlay";
@@ -660,6 +670,31 @@ function setBinarySwitchLoading(show: boolean): void {
 	}
 }
 
+function setBinarySwitching(tab: FileTabState, switching: boolean): void {
+	tab.switchingBinary = switching;
+	updateBinarySwitchLoading();
+}
+
+/**
+ * Show a re-analysed binary or architecture for a file tab. A tab the user has
+ * since left drops its parked DOM instead, so its next visit renders afresh.
+ */
+async function applyBinaryResult(tab: FileTabState, result: AnalysisResult): Promise<void> {
+	tab.analysisResult = result;
+	checkEncryptionBanner(tab, result);
+	if (activeFileTabId !== tab.sessionId) {
+		tab.loadedSectionTabs.clear();
+		parkedPanels.delete(tab.sessionId);
+		return;
+	}
+
+	clearAllTabContent();
+	const fatArchs = result.overview?.fatArchs as FatArchInfo[] | undefined;
+	if (fatArchs) populateArchSelector(fatArchs);
+	else archSelector.classList.add("hidden");
+	await loadTabData(tab.currentSectionTab);
+}
+
 async function handleBinaryChange(): Promise<void> {
 	const tab = getActiveFileTab();
 	if (!tab) return;
@@ -667,41 +702,30 @@ async function handleBinaryChange(): Promise<void> {
 	const selectedIndex = parseInt(binaryDropdown.value, 10);
 	if (Number.isNaN(selectedIndex) || selectedIndex === tab.currentBinaryIndex) return;
 
+	const prevIndex = tab.currentBinaryIndex;
+	const prevArchs = tab.analysisResult?.overview?.fatArchs as FatArchInfo[] | undefined;
+	const prevArch = prevArchs?.[tab.currentArchIndex];
 	tab.currentBinaryIndex = selectedIndex;
-	binaryDropdown.disabled = true;
-	setBinarySwitchLoading(true);
+	setBinarySwitching(tab, true);
 
+	// The session only moves to the new binary once its analysis succeeds.
+	let switched = false;
 	try {
-		const prevArchs = tab.analysisResult?.overview?.fatArchs as FatArchInfo[] | undefined;
-		const prevArch = prevArchs?.[tab.currentArchIndex];
-
 		const result = await window.api.analyseBinary(tab.sessionId, selectedIndex);
 		if (!result) throw new Error("Binary analysis returned no result");
-		tab.analysisResult = result;
-
-		clearAllTabContent();
-		await loadTabData(tab.currentSectionTab);
+		switched = true;
+		const analysedIdx = analysedArchIndex(result);
+		tab.currentArchIndex = analysedIdx;
+		await applyBinaryResult(tab, result);
 
 		// Stay on the previously selected architecture when the new binary has it
 		const newArchs = result.overview?.fatArchs as FatArchInfo[] | undefined;
-		const analysedIdx = analysedArchIndex(result);
-		let matchedIdx = analysedIdx;
-		if (prevArch && newArchs) {
-			const found = newArchs.findIndex(
-				(a) => a.cputype === prevArch.cputype && a.cpusubtype === prevArch.cpusubtype
-			);
-			if (found >= 0) matchedIdx = found;
-		}
-		tab.currentArchIndex = matchedIdx;
-
-		if (newArchs) {
-			populateArchSelector(newArchs);
-		} else {
-			archSelector.classList.add("hidden");
-		}
-
-		if (matchedIdx !== analysedIdx && newArchs?.[matchedIdx]) {
-			const arch = newArchs[matchedIdx]!;
+		const matchedIdx =
+			prevArch && newArchs
+				? newArchs.findIndex((a) => a.cputype === prevArch.cputype && a.cpusubtype === prevArch.cpusubtype)
+				: -1;
+		const arch = newArchs?.[matchedIdx];
+		if (arch && matchedIdx !== analysedIdx) {
 			const archResult = await window.api.analyseBinary(
 				tab.sessionId,
 				selectedIndex,
@@ -709,19 +733,16 @@ async function handleBinaryChange(): Promise<void> {
 				arch.cpusubtype
 			);
 			if (!archResult) throw new Error("Architecture analysis returned no result");
-			tab.analysisResult = archResult;
-			clearAllTabContent();
-			await loadTabData(tab.currentSectionTab);
+			tab.currentArchIndex = matchedIdx;
+			await applyBinaryResult(tab, archResult);
 		}
-
-		checkEncryptionBanner(tab, result);
 	} catch (err) {
+		if (!switched) tab.currentBinaryIndex = prevIndex;
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Binary switch failed: ${message}`, "error");
 		console.error("[AppInspect] Binary switch failed:", err);
 	} finally {
-		binaryDropdown.disabled = false;
-		setBinarySwitchLoading(false);
+		setBinarySwitching(tab, false);
 	}
 }
 
@@ -789,33 +810,28 @@ async function handleArchChange(): Promise<void> {
 
 	const idx = parseInt(archDropdown.value, 10);
 	if (Number.isNaN(idx) || idx === tab.currentArchIndex) return;
-	const fatArchs = tab.analysisResult?.overview?.fatArchs as FatArchInfo[] | undefined;
-	if (!fatArchs?.[idx]) return;
+	const arch = (tab.analysisResult?.overview?.fatArchs as FatArchInfo[] | undefined)?.[idx];
+	if (!arch) return;
 
 	const prevIdx = tab.currentArchIndex;
 	tab.currentArchIndex = idx;
-	const cpuType = fatArchs[idx].cputype;
-	const cpuSubtype = fatArchs[idx].cpusubtype;
-	archDropdown.disabled = true;
-	binaryDropdown.disabled = true;
-	setBinarySwitchLoading(true);
+	setBinarySwitching(tab, true);
 
 	try {
-		const result = await window.api.analyseBinary(tab.sessionId, tab.currentBinaryIndex, cpuType, cpuSubtype);
+		const result = await window.api.analyseBinary(
+			tab.sessionId,
+			tab.currentBinaryIndex,
+			arch.cputype,
+			arch.cpusubtype
+		);
 		if (!result) throw new Error("Architecture analysis returned no result");
-		tab.analysisResult = result;
-		clearAllTabContent();
-		await loadTabData(tab.currentSectionTab);
-		checkEncryptionBanner(tab, result);
+		await applyBinaryResult(tab, result);
 	} catch (err) {
 		tab.currentArchIndex = prevIdx;
-		archDropdown.value = String(prevIdx);
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Architecture switch failed: ${message}`, "error");
 	} finally {
-		archDropdown.disabled = false;
-		binaryDropdown.disabled = false;
-		setBinarySwitchLoading(false);
+		setBinarySwitching(tab, false);
 	}
 }
 
@@ -915,8 +931,9 @@ function switchFileTab(sessionId: string): void {
 		updateExportVisibility(false);
 	}
 
-	// Drop any spinner left over from a section load in the outgoing tab.
+	// Drop any spinner left over from a section load or binary switch in the outgoing tab.
 	updateSectionTabLoading();
+	updateBinarySwitchLoading();
 }
 
 function closeFileTab(sessionId: string): void {
@@ -948,6 +965,7 @@ function closeFileTab(sessionId: string): void {
 			updateExportVisibility(false);
 			setGlobalState("empty");
 			updateEncryptionBanner();
+			updateBinarySwitchLoading();
 		}
 	}
 }

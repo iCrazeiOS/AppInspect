@@ -22,6 +22,8 @@ export interface FileTabState {
 	isEncrypted: boolean;
 	encryptionBannerDismissed: boolean;
 	appState: FileAppState;
+	/** True while a binary or architecture switch is being analysed for this tab. */
+	switchingBinary: boolean;
 	/** True while this tab's rendered section DOM is parked off-screen behind another tab. */
 	parked: boolean;
 }
@@ -51,6 +53,7 @@ export function createFileTab(sessionId: string, displayName: string): FileTabSt
 		isEncrypted: false,
 		encryptionBannerDismissed: false,
 		appState: "loading",
+		switchingBinary: false,
 		parked: false
 	};
 	fileTabs.set(sessionId, state);
