@@ -46,7 +46,7 @@ import type {
 	SwiftWitnessEntry,
 	SwiftWitnessTable
 } from "../../shared/types";
-import { vmaddrToFileOffset } from "./address";
+import { fileOffsetToVmaddr, vmaddrToFileBackedOffset, vmaddrToFileOffset } from "./address";
 import type { ChainedFixupsResult } from "./chained-fixups";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
@@ -288,17 +288,6 @@ class SwiftMetadataReader {
 			: BigInt(this.view.getUint32(fileOffset, this.le));
 	}
 
-	private fileOffsetToVmaddr(fileOffset: number): bigint | null {
-		for (const seg of this.segments) {
-			const start = Number(seg.fileoff);
-			const end = start + Number(seg.filesize);
-			if (fileOffset >= start && fileOffset < end) {
-				return seg.vmaddr + BigInt(fileOffset - start);
-			}
-		}
-		return null;
-	}
-
 	private pointerSize(): number {
 		return this.is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
 	}
@@ -309,7 +298,7 @@ class SwiftMetadataReader {
 	 */
 	private resolveRelativeVmaddr(fieldOffset: number, indirectable = false): bigint | null {
 		if (fieldOffset < 0 || fieldOffset + 4 > this.view.byteLength) return null;
-		const fieldVm = this.fileOffsetToVmaddr(fieldOffset);
+		const fieldVm = fileOffsetToVmaddr(fieldOffset, this.segments);
 		if (fieldVm === null) return null;
 
 		const relative = this.int32(fieldOffset);
@@ -362,7 +351,7 @@ class SwiftMetadataReader {
 	}
 
 	private vmaddrForOffset(offset: number): string | undefined {
-		const vmaddr = this.fileOffsetToVmaddr(offset);
+		const vmaddr = fileOffsetToVmaddr(offset, this.segments);
 		return vmaddr === null ? undefined : hexAddress(vmaddr);
 	}
 
@@ -404,7 +393,7 @@ class SwiftMetadataReader {
 
 			const implRelative = this.int32(fileOffset + 4);
 			if (implRelative === 0) continue;
-			const fieldVm = this.fileOffsetToVmaddr(fileOffset + 4);
+			const fieldVm = fileOffsetToVmaddr(fileOffset + 4, this.segments);
 			if (fieldVm !== null) this.methodNameByImpl.set(fieldVm + BigInt(implRelative), name);
 		}
 	}
@@ -617,12 +606,12 @@ class SwiftMetadataReader {
 			if (!kind) continue;
 
 			const implRelative = this.int32(descriptor + 4);
-			const fieldVm = this.fileOffsetToVmaddr(descriptor + 4);
+			const fieldVm = fileOffsetToVmaddr(descriptor + 4, this.segments);
 			if (implRelative === 0 || fieldVm === null) continue;
 			const implVm = fieldVm + BigInt(implRelative);
 			if (vmaddrToFileOffset(implVm, this.segments) === null) continue;
 
-			const descriptorVm = this.fileOffsetToVmaddr(descriptor);
+			const descriptorVm = fileOffsetToVmaddr(descriptor, this.segments);
 			const name =
 				(descriptorVm === null ? undefined : this.methodNameByDescriptor.get(descriptorVm)) ??
 				this.methodNameByImpl.get(implVm) ??
@@ -719,7 +708,7 @@ class SwiftMetadataReader {
 			}
 
 			const defaultRelative = this.int32(requirementOffset + 4);
-			const fieldVm = this.fileOffsetToVmaddr(requirementOffset + 4);
+			const fieldVm = fileOffsetToVmaddr(requirementOffset + 4, this.segments);
 			if (defaultRelative !== 0 && fieldVm !== null) {
 				const implVm = fieldVm + BigInt(defaultRelative);
 				if (vmaddrToFileOffset(implVm, this.segments) !== null) {
@@ -1100,16 +1089,8 @@ class SwiftMetadataReader {
 	}
 
 	private fileOffsetForVmaddr(vmaddr: bigint): number | null {
-		for (const seg of this.segments) {
-			const filesize = Number(seg.filesize);
-			if (filesize === 0) continue;
-			if (vmaddr < seg.vmaddr || vmaddr >= seg.vmaddr + seg.vmsize) continue;
-			const delta = Number(vmaddr - seg.vmaddr);
-			if (delta >= filesize) return null;
-			const offset = Number(seg.fileoff) + delta;
-			return offset >= 0 && offset < this.view.byteLength ? offset : null;
-		}
-		return null;
+		const offset = vmaddrToFileBackedOffset(vmaddr, this.segments);
+		return offset !== null && offset < this.view.byteLength ? offset : null;
 	}
 
 	private typeAtPointer(pointerOffset: number): string | null {
@@ -1191,7 +1172,7 @@ class SwiftMetadataReader {
 		if (kind <= 0x17) {
 			const offsetField = kindOffset + 1;
 			if (offsetField + 4 > this.view.byteLength) return null;
-			const base = this.fileOffsetToVmaddr(offsetField);
+			const base = fileOffsetToVmaddr(offsetField, this.segments);
 			if (base === null) return null;
 			return this.fileOffsetForVmaddr(base + BigInt(this.int32(offsetField)));
 		}
@@ -1576,7 +1557,7 @@ class SwiftMetadataReader {
 	private resolveConformanceProtocol(
 		descriptorOffset: number
 	): { name: string; descriptorOffset: number | null } | null {
-		const fieldVm = this.fileOffsetToVmaddr(descriptorOffset);
+		const fieldVm = fileOffsetToVmaddr(descriptorOffset, this.segments);
 		if (fieldVm === null) return null;
 
 		const relative = this.int32(descriptorOffset);
