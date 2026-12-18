@@ -69,7 +69,7 @@ export function getSectionData(cached: AnalysisResult, section: DetailSectionNam
 }
 
 /** Extract the filterable array from a section's data */
-export function getArray(data: unknown, section: DetailSectionName): unknown[] {
+function getArray(data: unknown, section: DetailSectionName): unknown[] {
 	if (section === "strings") return (data as { binary: unknown[] }).binary;
 	if (section === "objc") return (data as { classes: unknown[] }).classes;
 	return data as unknown[];
@@ -154,7 +154,7 @@ export function buildPaginatedResult(
 
 // ── Library graph ────────────────────────────────────────────────────
 
-export type LibraryCategory = NonNullable<LibraryGraphNode["category"]>;
+type LibraryCategory = NonNullable<LibraryGraphNode["category"]>;
 
 /**
  * Narrow a graph to library nodes of one category. Edges are kept when they touch
@@ -177,7 +177,7 @@ export function buildLibraryGraphResult(graph: LibraryGraphData, category?: Libr
 
 // ── Hex search ───────────────────────────────────────────────────────
 
-export const MAX_HEX_PATTERN_BYTES = 256;
+const MAX_HEX_PATTERN_BYTES = 256;
 
 /** Parse a hex string ("de ad be ef") or a "text:" prefixed string into bytes. */
 export function parseHexPattern(pattern: string): number[] {

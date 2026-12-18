@@ -3,7 +3,7 @@
  */
 
 // Complete LC_* mapping from Apple XNU mach-o/loader.h
-export const LC_NAMES: Record<number, string> = {
+const LC_NAMES: Record<number, string> = {
 	1: "LC_SEGMENT",
 	2: "LC_SYMTAB",
 	3: "LC_SYMSEG",
