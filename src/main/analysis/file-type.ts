@@ -65,7 +65,7 @@ export function isSupportedFile(filePath: string): boolean {
 
 export function detectFileType(filePath: string): SourceType {
 	if (fs.statSync(filePath).isDirectory()) {
-		if (filePath.endsWith(".app")) return "ipa";
+		if (filePath.endsWith(".app")) return "app";
 		if (isXCFrameworkPath(filePath)) return "xcframework";
 		return "folder";
 	}
