@@ -34,6 +34,7 @@ import type {
 	SymbolEntry
 } from "../../shared/types";
 import { buildFixupMap } from "../parser/chained-fixups";
+import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
@@ -400,7 +401,7 @@ export async function analyseBinaryFile(
 		progressCallback("Building fixup map...", basePercent + 20);
 	}
 	let rebaseMap = new Map<number, bigint>();
-	let bindMap = new Map<number, { ordinal: number; symbolName: string; addend: bigint }>();
+	let bindMap = new Map<number, BindEntry>();
 	// Segments the parsers walk. A relocatable object keeps every section in one
 	// unnamed segment, so it is regrouped (and its relocations applied) first.
 	let segments = lcResult.segments;

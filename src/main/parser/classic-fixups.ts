@@ -14,16 +14,7 @@
  * `objc.ts` already pick up.
  */
 
-import type { Segment64 } from "./load-commands";
-
-export interface ClassicBindInfo {
-	bindOff: number;
-	bindSize: number;
-	weakBindOff: number;
-	weakBindSize: number;
-	lazyBindOff: number;
-	lazyBindSize: number;
-}
+import type { ClassicBindInfo, Segment64 } from "./load-commands";
 
 export interface BindEntry {
 	ordinal: number;

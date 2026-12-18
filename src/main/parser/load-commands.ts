@@ -189,6 +189,16 @@ export type LoadCommand =
 	| DyldInfoCommand
 	| GenericLoadCommand;
 
+/** Classic bind opcode stream locations from LC_DYLD_INFO(_ONLY). */
+export interface ClassicBindInfo {
+	bindOff: number;
+	bindSize: number;
+	weakBindOff: number;
+	weakBindSize: number;
+	lazyBindOff: number;
+	lazyBindSize: number;
+}
+
 export interface LoadCommandsResult {
 	segments: Segment64[];
 	loadCommands: LoadCommand[];
@@ -203,14 +213,7 @@ export interface LoadCommandsResult {
 	/** Export trie from LC_DYLD_EXPORTS_TRIE or LC_DYLD_INFO(_ONLY) */
 	exportTrieInfo: { offset: number; size: number } | null;
 	/** Classic bind opcode streams from LC_DYLD_INFO(_ONLY), when present. */
-	bindInfo: {
-		bindOff: number;
-		bindSize: number;
-		weakBindOff: number;
-		weakBindSize: number;
-		lazyBindOff: number;
-		lazyBindSize: number;
-	} | null;
+	bindInfo: ClassicBindInfo | null;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
