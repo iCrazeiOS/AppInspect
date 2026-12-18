@@ -13,17 +13,6 @@
  *   read and parse any local path the connecting client names. Only run it on
  *   inputs and with agents you trust. To confine reads to a directory tree,
  *   set the APPINSPECT_ALLOW_ROOT environment variable (see below).
- *
- * Tools:
- *   analyse_file   — Load and analyse a file or folder (IPA, Mach-O, DEB, .app, .xcframework, .a)
- *   get_overview    — Analysis summary (header, hardening, hooks, etc.)
- *   get_section     — Detailed data for a specific section with filtering
- *   search          — Cross-binary search (objc, strings, symbols, libraries, swift)
- *   get_size_tree   — Bundle files as a size tree, active binary split into modules
- *   switch_binary   — Switch to a different binary in the container
- *   read_hex        — Read raw bytes from the active binary
- *   get_library_graph — Dependency graph across all binaries in the container
- *   search_hex      — Search a binary for a byte pattern
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -56,9 +45,6 @@ console.warn = console.error;
 
 // ── Optional path confinement ────────────────────────────────────────
 
-// Optional confinement: when APPINSPECT_ALLOW_ROOT is set, analyse_file only
-// accepts paths inside that directory. Unset (the default) preserves the
-// original "read any local path" behaviour.
 const allowRoot = process.env.APPINSPECT_ALLOW_ROOT;
 
 function assertAllowed(filePath: string): void {
@@ -205,7 +191,7 @@ server.registerTool(
 	{
 		description:
 			"Get detailed data for a specific analysis section. Use filter, offset, " +
-			"and limit for large sections (strings, symbols, objc, libraries). " +
+			"and limit for large sections (strings, symbols, objc, swift, libraries). " +
 			"Sections: strings (embedded binary strings + localisation), " +
 			"headers (Mach-O header + load commands), libraries (linked dylibs/" +
 			"frameworks), symbols (exported/imported/local), objc (ObjC classes " +
@@ -230,7 +216,7 @@ server.registerTool(
 				.describe(
 					"Case-insensitive substring filter on primary field: " +
 						"value (strings), name or demangled name (symbols), name (objc/libraries), " +
-						"fullName or method name (swift types)"
+						"fullName, method name or method symbol (swift types)"
 				),
 			offset: nonNegativeInt.optional().describe("Items to skip (default: 0). Array sections only."),
 			limit: nonNegativeInt
@@ -399,7 +385,7 @@ server.registerTool(
 			"to see available binaries and their indices in overview.ipa.binaries. " +
 			"Pass `arch` to switch the architecture slice at the same time. " +
 			"To query one binary without changing the active one, pass the `binary` " +
-			"parameter to get_overview, get_section, or read_hex instead.",
+			"parameter to get_overview, get_section, read_hex, or search_hex instead.",
 		inputSchema: {
 			binaryIndex: nonNegativeInt.describe("Index of the binary (from overview.ipa.binaries)"),
 			arch: archParam,
@@ -419,7 +405,7 @@ server.registerTool(
 	"read_hex",
 	{
 		description:
-			"Read raw hex bytes from the active binary at a given offset. " +
+			"Read raw hex bytes from a binary (the active one unless `binary` is set) at a given offset. " +
 			"Returns formatted hex dump or raw byte array. Use for inspecting " +
 			"raw binary content at specific offsets (e.g. segment/section data). " +
 			"Max 65536 bytes per request.",
