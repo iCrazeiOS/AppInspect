@@ -3,7 +3,6 @@ import type { AppSettings } from "../shared/types";
 
 contextBridge.exposeInMainWorld("api", {
 	analyseFile: (filePath: string) => ipcRenderer.invoke("analyse-file", { path: filePath }),
-	analyseIPA: (filePath: string) => ipcRenderer.invoke("analyse-ipa", { path: filePath }),
 	analyseBinary: (sessionId: string, binaryIndex: number, cpuType?: number, cpuSubtype?: number) =>
 		ipcRenderer.invoke("analyse-binary", { sessionId, binaryIndex, cpuType, cpuSubtype }),
 	getSectionData: (sessionId: string, section: string) =>
@@ -14,7 +13,6 @@ contextBridge.exposeInMainWorld("api", {
 	exportAsar: (sessionId: string) => ipcRenderer.invoke("export-asar", { sessionId }),
 	openFilePicker: () => ipcRenderer.invoke("open-file-picker", { mode: "file" }),
 	openFolderPicker: () => ipcRenderer.invoke("open-file-picker", { mode: "folder" }),
-	isDirectory: (filePath: string) => ipcRenderer.invoke("is-directory", { path: filePath }),
 	isSupportedFile: (filePath: string) => ipcRenderer.invoke("is-supported-file", { path: filePath }),
 	getSettings: () => ipcRenderer.invoke("get-settings"),
 	setSettings: (settings: AppSettings) => ipcRenderer.invoke("set-settings", settings),

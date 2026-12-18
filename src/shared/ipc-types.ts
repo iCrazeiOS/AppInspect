@@ -147,10 +147,6 @@ export type InvokeChannelMap = {
 		params: { path: string };
 		result: { sessionId: string; result: AnalysisResult };
 	};
-	"analyse-ipa": {
-		params: { path: string };
-		result: { sessionId: string; result: AnalysisResult };
-	};
 	"get-section-data": {
 		params: { sessionId: string; section: SectionName };
 		result: SectionData;
@@ -174,10 +170,6 @@ export type InvokeChannelMap = {
 	"open-file-picker": {
 		params: { mode?: "file" | "folder" } | undefined;
 		result: string | null;
-	};
-	"is-directory": {
-		params: { path: string };
-		result: boolean;
 	};
 	"is-supported-file": {
 		params: { path: string };
