@@ -75,8 +75,7 @@ export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPrefe
 			lcOffset,
 			machO.header.ncmds,
 			machO.header.sizeofcmds,
-			machO.littleEndian,
-			machO.is64Bit
+			machO.littleEndian
 		);
 
 		return lcResult.libraries.map((lib) => ({

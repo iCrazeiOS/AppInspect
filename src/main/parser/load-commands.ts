@@ -345,17 +345,15 @@ function parseSection32(view: DataView, offset: number, le: boolean): Section64 
  * @param ncmds       Number of load commands (from mach_header.ncmds)
  * @param sizeofcmds  Total byte size of all load commands
  * @param littleEndian Endianness detected from magic
- * @param _is64Bit    Unused. Segment vs. section layout is selected per command by
- *                    the LC_SEGMENT / LC_SEGMENT_64 opcode, not by this flag. Kept
- *                    to preserve the existing call signature.
+ *
+ * Segment vs. section layout is selected per command by the LC_SEGMENT / LC_SEGMENT_64 opcode.
  */
 export function parseLoadCommands(
 	buffer: ArrayBuffer,
 	offset: number,
 	ncmds: number,
 	sizeofcmds: number,
-	littleEndian: boolean,
-	_is64Bit: boolean = true
+	littleEndian: boolean
 ): LoadCommandsResult {
 	const view = new DataView(buffer);
 	const le = littleEndian;

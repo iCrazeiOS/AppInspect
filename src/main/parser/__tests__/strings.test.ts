@@ -88,7 +88,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__cstring", sectionOffset, sectionSize);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 
 			const values = result.map((e) => e.value);
 			expect(values).toContain("Hello, World!");
@@ -113,7 +113,7 @@ describe("strings", () => {
 			};
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 			expect(result.map((e) => e.value)).toContain("cachedString");
 		});
 	});
@@ -135,7 +135,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__cstring", sectionOffset, sectionSize);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 			expect(result).toHaveLength(1);
 			expect(result[0]!.value).toBe("abcd");
 		});
@@ -177,7 +177,7 @@ describe("strings", () => {
 			const rebaseMap = new Map<number, bigint>();
 			rebaseMap.set(272, stringVmaddr); // data_ptr field offset -> resolved vmaddr
 
-			const result = extractStrings(buf, [cfstringSection], [textSeg, dataSeg], rebaseMap, true);
+			const result = extractStrings(buf, [textSeg, dataSeg], rebaseMap, true);
 
 			expect(result).toHaveLength(1);
 			expect(result[0]!.value).toBe("CFStringTest");
@@ -200,7 +200,7 @@ describe("strings", () => {
 			view.setBigUint64(256 + 16, 0x100000000n + 100n, true); // data_ptr
 			view.setBigUint64(256 + 24, BigInt(strValue.length), true); // length in UTF-16 units
 
-			const result = extractStrings(buf, [cfstringSection], [textSeg, dataSeg], new Map(), true);
+			const result = extractStrings(buf, [textSeg, dataSeg], new Map(), true);
 			expect(result.map((e) => e.value)).toEqual([strValue]);
 		});
 	});
@@ -220,7 +220,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__ustring", sectionOffset, sectionSize);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 
 			expect(result).toHaveLength(1);
 			expect(result[0]!.value).toBe("Unicode\u00AE");
@@ -241,7 +241,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__ustring", sectionOffset, sectionSize);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 
 			expect(result).toHaveLength(1);
 			expect(result[0]!.value).toBe("longstring");
@@ -255,7 +255,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__cstring", 0, 0);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 			expect(result).toEqual([]);
 		});
 	});
@@ -293,7 +293,7 @@ describe("strings", () => {
 			const rebaseMap = new Map<number, bigint>();
 			rebaseMap.set(528, 0x100000000n + BigInt(cstringOffset));
 
-			const result = extractStrings(buf, [cstringSect, cfstringSect], [textSeg, dataSeg], rebaseMap, true);
+			const result = extractStrings(buf, [textSeg, dataSeg], rebaseMap, true);
 
 			// Should have only one entry for "SharedString"
 			const matches = result.filter((e) => e.value === "SharedString");
@@ -318,7 +318,7 @@ describe("strings", () => {
 			const sect = makeSection("__TEXT", "__objc_methname", sectionOffset, sectionSize);
 			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(bufSize), 0n, BigInt(bufSize), [sect]);
 
-			const result = extractStrings(buf, [sect], [seg], new Map(), true);
+			const result = extractStrings(buf, [seg], new Map(), true);
 
 			const values = result.map((e) => e.value);
 			expect(values).toContain("viewDidLoad");

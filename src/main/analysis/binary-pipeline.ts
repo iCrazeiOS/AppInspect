@@ -321,14 +321,7 @@ export async function analyseBinaryFile(
 	try {
 		const headerSize = machoFile.is64Bit ? 32 : 28;
 		const lcOffset = machoFile.offset + headerSize;
-		lcResult = parseLoadCommands(
-			buffer,
-			lcOffset,
-			header.ncmds,
-			header.sizeofcmds,
-			machoFile.littleEndian,
-			machoFile.is64Bit
-		);
+		lcResult = parseLoadCommands(buffer, lcOffset, header.ncmds, header.sizeofcmds, machoFile.littleEndian);
 		sharedLoadCommands = convertLoadCommands(lcResult);
 		libraries = convertLibraries(lcResult);
 
@@ -447,15 +440,10 @@ export async function analyseBinaryFile(
 		await yieldToEventLoop();
 		try {
 			const encrypted = encryptionInfo !== null && encryptionInfo.cryptid !== 0;
-			const rawStrings = extractStrings(
-				buffer,
-				allSections,
-				segments,
-				rebaseMap,
-				machoFile.littleEndian,
-				machoFile.is64Bit,
-				{ cputype: machoFile.header.cputype, skipSmallStrings: encrypted }
-			);
+			const rawStrings = extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, {
+				cputype: machoFile.header.cputype,
+				skipSmallStrings: encrypted
+			});
 			strings = convertStrings(rawStrings);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

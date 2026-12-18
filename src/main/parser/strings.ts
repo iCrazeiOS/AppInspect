@@ -260,9 +260,7 @@ export interface ExtractStringsOptions {
  * Extract strings from well-known Mach-O sections.
  *
  * @param buffer       The full Mach-O file buffer
- * @param _sections    Unused; sections are read from segments[].sections[].
- *                     Kept to preserve the existing call signature.
- * @param segments     Parsed LC_SEGMENT_64 entries
+ * @param segments     Parsed LC_SEGMENT_64 entries (sections are read from segments[].sections[])
  * @param rebaseMap    Chained fixups rebase map (file offset -> resolved vmaddr)
  * @param littleEndian Byte order
  * @param is64Bit      Whether this is a 64-bit binary (affects CFString struct size)
@@ -271,7 +269,6 @@ export interface ExtractStringsOptions {
  */
 export function extractStrings(
 	buffer: ArrayBuffer,
-	_sections: Section64[],
 	segments: Segment64[],
 	rebaseMap: Map<number, bigint>,
 	littleEndian: boolean,
