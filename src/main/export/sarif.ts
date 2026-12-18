@@ -5,7 +5,7 @@
  * tooling. Pure and deterministic — no filesystem access.
  */
 
-import { dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { version as TOOL_VERSION } from "../../../package.json";
@@ -18,8 +18,6 @@ const TOOL_INFO_URI = "https://github.com/iCrazeiOS/AppInspect";
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_SNIPPET_LENGTH = 120;
 const OFFSET_RE = /offset=0x([0-9a-f]+)/i;
-/** Electron finding sources, relative to the Resources directory holding the app code. */
-const ELECTRON_SOURCE_RE = /^app(?:\.asar(?:\.unpacked)?)?(?:\/|$)/;
 
 const CATEGORY_LABELS: Record<string, string> = {
 	"credential-leak": "Hardcoded credential or secret",
@@ -105,16 +103,11 @@ function artifactPath(
 	result: AnalysisResult,
 	binaryPath: string
 ): { path: string; binary: boolean } {
-	const { source } = finding;
-	if (source === undefined) return { path: binaryPath, binary: true };
-	// Additional-binary findings are attributed to the binary by name
-	const binary = result.overview.ipa.binaries.find((entry) => entry.name === source);
-	if (binary) return { path: binary.path, binary: true };
-	const electronRoot = result.electron?.asarPath ?? result.electron?.appPath;
-	if (electronRoot && ELECTRON_SOURCE_RE.test(source)) {
-		return { path: join(dirname(electronRoot), source), binary: false };
-	}
-	return { path: join(result.overview.ipa.bundlePath, source), binary: false };
+	const { bundlePath, binaries } = result.overview.ipa;
+	const file = finding.path ?? finding.source;
+	if (file === undefined) return { path: binaryPath, binary: true };
+	const path = join(bundlePath, file);
+	return { path, binary: binaries.some((entry) => entry.path === path) };
 }
 
 function buildLocation(finding: SecurityFinding, result: AnalysisResult, binaryPath: string): SarifLocation {

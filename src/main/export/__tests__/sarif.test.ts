@@ -224,7 +224,7 @@ describe("sarif artifact locations", () => {
 	it("points binary offsets at the binary inside an IPA, not the container", () => {
 		const result = makeResult([
 			{ ...FINDINGS[2]! },
-			{ ...FINDINGS[2]!, source: "Widget" },
+			{ ...FINDINGS[2]!, source: "Widget", path: "PlugIns/Widget.appex/Widget" },
 			{ ...FINDINGS[2]!, source: "Assets/config.json" }
 		]);
 		result.overview.sourceType = "ipa";
@@ -254,28 +254,41 @@ describe("sarif artifact locations", () => {
 		expect(log.runs[0].originalUriBaseIds.SRCROOT.uri).toBe("file:///cache/Payload/Example.app/");
 	});
 
-	it("resolves Electron sources under Resources and percent-encodes URIs", () => {
+	it("resolves macOS bundle and Electron findings by path and percent-encodes URIs", () => {
 		const finding: SecurityFinding = {
 			severity: "warning",
 			category: "electron-renderer",
 			message: "Renderer runs with Node.js integration",
 			evidence: "nodeIntegration: true",
-			source: "app.asar/out/main #1.js"
+			source: "app.asar/out/main #1.js",
+			path: "Contents/Resources/app.asar/out/main #1.js"
 		};
-		const result = makeResult([finding, { ...finding, source: "Contents/Resources/notes 100%.txt" }]);
+		const result = makeResult([
+			finding,
+			{ ...finding, source: "Resources/notes 100%.txt", path: "Contents/Resources/notes 100%.txt" }
+		]);
+		result.overview.sourceType = "app";
 		result.overview.ipa.bundlePath = "/Apps/Foo.app";
-		result.electron = {
-			asarPath: "/Apps/Foo.app/Contents/Resources/app.asar",
-			fileCount: 0,
-			unpackedCount: 0,
-			fuses: [],
-			sourceMaps: [],
-			nativeAddons: []
-		};
 
 		const [electron, bundle] = locations(result);
 		expect(electron.artifactLocation.uri).toBe("Contents/Resources/app.asar/out/main%20%231.js");
 		expect(bundle.artifactLocation.uri).toBe("Contents/Resources/notes%20100%25.txt");
+	});
+
+	it("attributes findings to the right binary when names collide", () => {
+		const result = makeResult([{ ...FINDINGS[2]!, source: "Ex", path: "PlugIns/Ex.appex/Ex" }]);
+		result.overview.ipa = {
+			bundlePath: "/cache/Payload/Ex.app",
+			appName: "Ex",
+			binaries: [
+				{ name: "Ex", path: "/cache/Payload/Ex.app/Ex", type: "main", size: 0 },
+				{ name: "Ex", path: "/cache/Payload/Ex.app/PlugIns/Ex.appex/Ex", type: "extension", size: 0 }
+			]
+		};
+
+		const [extension] = locations(result);
+		expect(extension.artifactLocation.uri).toBe("PlugIns/Ex.appex/Ex");
+		expect(extension.region.byteOffset).toBe(0x1234);
 	});
 });
 
