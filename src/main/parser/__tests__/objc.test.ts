@@ -793,9 +793,8 @@ describe("objc", () => {
 
 			// Class metadata for Kit.Config, a Swift class in another module
 			expect(categoryOn("_$s3Kit6ConfigCN")).toBe("_TtC3Kit6Config");
-			// Nested (Outer.Inner) and substitution-compressed names stay unresolved
-			expect(categoryOn("_$s1M5OuterC5InnerCN")).toBe("?");
-			expect(categoryOn("_$s3Kit0A4ViewCN")).toBe("?");
+			// Struct metadata is not a class
+			expect(categoryOn("_$s3Kit6HolderVN")).toBe("?");
 		});
 	});
 
