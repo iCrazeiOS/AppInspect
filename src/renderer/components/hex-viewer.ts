@@ -110,6 +110,8 @@ export class HexViewer {
 	private matchPositions = new Set<number>(); // byte positions within region to highlight
 	private patternLength = 0;
 	private searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Incremented per search so a slow response can't overwrite a newer one. */
+	private searchSeq = 0;
 
 	// Track rendered range to avoid unnecessary re-renders
 	private renderedStart = -1;
@@ -259,7 +261,8 @@ export class HexViewer {
 
 		if (best === this.bytesPerRow) return;
 
-		const oldBytesPerRow = this.bytesPerRow;
+		// Top byte in view, read before the row count (and any scroll scaling) changes
+		const topByte = this.scrollTopToRow(this.scrollContainer.scrollTop) * this.bytesPerRow;
 		this.bytesPerRow = best;
 		this.totalRows = Math.ceil(this.opts.regionSize / this.bytesPerRow);
 
@@ -272,11 +275,7 @@ export class HexViewer {
 		}
 
 		// Adjust scroll position to keep roughly the same data in view
-		if (this.scrollContainer && oldBytesPerRow !== best) {
-			const topByte = Math.floor(this.scrollContainer.scrollTop / ROW_HEIGHT) * oldBytesPerRow;
-			const newRow = Math.floor(topByte / this.bytesPerRow);
-			this.scrollContainer.scrollTop = newRow * ROW_HEIGHT;
-		}
+		this.scrollContainer.scrollTop = this.rowToScrollTop(Math.floor(topByte / this.bytesPerRow));
 
 		this.forceRerender();
 	}
@@ -313,7 +312,7 @@ export class HexViewer {
 			if (e.key === "Enter") {
 				const raw = gotoInput.value.trim();
 				const offset = raw.startsWith("0x") || raw.startsWith("0X") ? parseInt(raw, 16) : parseInt(raw, 10);
-				if (!Number.isNaN(offset)) this.scrollToOffset(offset);
+				if (!Number.isNaN(offset)) this.goToOffset(offset);
 			}
 		});
 		gotoWrap.appendChild(gotoInput);
@@ -454,6 +453,7 @@ export class HexViewer {
 	// ── Search logic ──
 
 	private async executeSearch(query: string): Promise<void> {
+		const seq = ++this.searchSeq;
 		const trimmed = query.trim();
 		if (!trimmed) {
 			this.matches = [];
@@ -493,6 +493,7 @@ export class HexViewer {
 			pattern,
 			caseInsensitive
 		);
+		if (seq !== this.searchSeq) return;
 
 		if (!result) {
 			this.matches = [];
@@ -689,14 +690,17 @@ export class HexViewer {
 			return;
 		}
 
-		const result = await window.api.readHex(this.opts.sessionId, offset, length);
-		this.pendingChunks.delete(chunkIndex);
+		try {
+			const result = await window.api.readHex(this.opts.sessionId, offset, length);
+			if (result && result.data.length > 0) {
+				this.chunks.set(chunkIndex, result.data);
 
-		if (result && result.data.length > 0) {
-			this.chunks.set(chunkIndex, result.data);
-
-			// Re-render so the loaded data appears
-			this.forceRerender();
+				// Re-render so the loaded data appears
+				this.forceRerender();
+			}
+		} finally {
+			// A failed read can be retried on the next render
+			this.pendingChunks.delete(chunkIndex);
 		}
 	}
 
@@ -704,11 +708,7 @@ export class HexViewer {
 
 	/** Scroll the region so the given region-relative byte is centred. */
 	goToOffset(regionRelativeOffset: number): void {
-		this.scrollToOffset(regionRelativeOffset);
-	}
-
-	private scrollToOffset(offset: number): void {
-		const clamped = Math.max(0, Math.min(offset, this.opts.regionSize - 1));
+		const clamped = Math.max(0, Math.min(regionRelativeOffset, this.opts.regionSize - 1));
 		const row = Math.floor(clamped / this.bytesPerRow);
 		this.scrollToRow(row);
 	}
