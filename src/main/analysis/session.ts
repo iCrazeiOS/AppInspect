@@ -88,7 +88,8 @@ export class AnalysisSession {
 	private filePath: string = "";
 	private activeBinaryName: string = "";
 	private fatSliceOffset: number = 0;
-	private searchIndex: Map<number, BinarySearchIndex> | null = null;
+	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
+	private searchIndex: Promise<Map<number, BinarySearchIndex>> | null = null;
 	private asarArchive: AsarArchive | null = null;
 	private electronFindings: SecurityFinding[] = [];
 	/** Architecture slice requested for every binary parsed in this session. */
@@ -407,16 +408,32 @@ export class AnalysisSession {
 
 	// ── Cross-binary search ────────────────────────────────────────────
 
-	/** Build (or return cached) lightweight per-binary search index. */
-	private async ensureSearchIndex(
+	/**
+	 * Return the cached search index, or start building it. Concurrent callers share
+	 * one build, and a build invalidated midway still finishes for its own callers.
+	 */
+	private ensureSearchIndex(
 		progressCallback: (phase: string, percent: number) => void
 	): Promise<Map<number, BinarySearchIndex>> {
-		if (this.searchIndex) return this.searchIndex;
+		if (!this.searchIndex) {
+			const build = this.buildSearchIndex(progressCallback);
+			this.searchIndex = build;
+			build.catch(() => {
+				if (this.searchIndex === build) this.searchIndex = null;
+			});
+		}
+		return this.searchIndex;
+	}
 
-		this.searchIndex = new Map();
-		for (let i = 0; i < this.binaries.length; i++) {
-			const bin = this.binaries[i]!;
-			progressCallback(`Indexing ${bin.name}...`, Math.round((i / this.binaries.length) * 100));
+	/** Build a lightweight per-binary search index. */
+	private async buildSearchIndex(
+		progressCallback: (phase: string, percent: number) => void
+	): Promise<Map<number, BinarySearchIndex>> {
+		const index = new Map<number, BinarySearchIndex>();
+		const binaries = this.binaries;
+		for (let i = 0; i < binaries.length; i++) {
+			const bin = binaries[i]!;
+			progressCallback(`Indexing ${bin.name}...`, Math.round((i / binaries.length) * 100));
 			await yieldToEventLoop();
 			try {
 				// Index-only light path: the index keeps solely names, so skip the
@@ -428,7 +445,7 @@ export class AnalysisSession {
 					skipHooks: true,
 					skipSize: true
 				});
-				this.searchIndex.set(i, {
+				index.set(i, {
 					objc: result.classes.map((c) => c.name),
 					strings: result.strings.map((s) => s.value),
 					symbols: result.symbols.map((s) => s.demangled ?? s.name),
@@ -437,7 +454,7 @@ export class AnalysisSession {
 					swift: result.swift.types.map((t) => t.fullName)
 				});
 			} catch {
-				this.searchIndex.set(i, {
+				index.set(i, {
 					objc: [],
 					strings: [],
 					symbols: [],
@@ -447,7 +464,7 @@ export class AnalysisSession {
 				});
 			}
 		}
-		return this.searchIndex;
+		return index;
 	}
 
 	/** Search across all binaries in the container for a query string. */
