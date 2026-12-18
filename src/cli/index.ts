@@ -15,6 +15,7 @@ import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import type { AnalysisResult } from "../shared/types";
+import { readVersion } from "../shared/version";
 
 const FAIL_ON_LEVELS = ["critical", "warning", "info", "none"] as const;
 
@@ -152,17 +153,6 @@ export function parseArgs(argv: string[]): CliOptions {
 
 	if (sections.length > 0) options.sections = sections;
 	return options;
-}
-
-function readVersion(): string {
-	try {
-		const pkg = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
-			version?: string;
-		};
-		return pkg.version ?? "0.0.0";
-	} catch {
-		return "0.0.0";
-	}
 }
 
 async function main(argv: string[]): Promise<number> {
