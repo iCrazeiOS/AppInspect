@@ -185,6 +185,26 @@ describe("strings", () => {
 		});
 	});
 
+	describe("__cfstring Unicode strings", () => {
+		it("decodes length as UTF-16 code units when __kCFIsUnicode is set", () => {
+			const buf = new ArrayBuffer(512);
+			const view = new DataView(buf);
+			const strValue = "Café ☃";
+			for (let i = 0; i < strValue.length; i++) view.setUint16(100 + i * 2, strValue.charCodeAt(i), true);
+
+			const textSeg = makeSegment("__TEXT", 0x100000000n, 256n, 0n, 256n);
+			const cfstringSection = makeSection("__DATA", "__cfstring", 256, 32);
+			const dataSeg = makeSegment("__DATA", 0x100000100n, 256n, 256n, 256n, [cfstringSection]);
+
+			view.setBigUint64(256 + 8, 0x7d0n, true); // flags: Unicode constant CFString
+			view.setBigUint64(256 + 16, 0x100000000n + 100n, true); // data_ptr
+			view.setBigUint64(256 + 24, BigInt(strValue.length), true); // length in UTF-16 units
+
+			const result = extractStrings(buf, [cfstringSection], [textSeg, dataSeg], new Map(), true);
+			expect(result.map((e) => e.value)).toEqual([strValue]);
+		});
+	});
+
 	describe("__ustring (UTF-16) extraction", () => {
 		it("extracts UTF-16LE encoded strings", () => {
 			const sectionOffset = 64;
