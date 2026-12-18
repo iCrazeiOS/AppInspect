@@ -6,6 +6,7 @@ import { AnalysisSession, formatHexdump } from "../orchestrator";
 const TMP_DIR = path.join(import.meta.dir, ".tmp-hex-test");
 const TEST_FILE = path.join(TMP_DIR, "test.bin");
 const BIG_FILE = path.join(TMP_DIR, "big.bin");
+const FAT_FILE = path.join(TMP_DIR, "fat.bin");
 
 /** Size chosen to sit above the 64 KiB read cap by a wide margin. */
 const BIG_FILE_SIZE = 100_000;
@@ -35,12 +36,41 @@ for (let i = 0; i < textPattern.length; i++) {
 	TEST_BYTES[256 + i] = textPattern.charCodeAt(i);
 }
 
+// Two-slice fat binary: arm64 (selected by default) followed by x86_64, whose
+// bytes carry a marker that must never be visible through the arm64 slice.
+const FAT_ARM_OFFSET = 4096;
+const FAT_X86_OFFSET = 8192;
+const FAT_SLICE_SIZE = 64;
+const FAT_MARKER = Array.from(new TextEncoder().encode("X86_ONLY"));
+
+function buildFatBinary(): Buffer {
+	const buf = Buffer.alloc(FAT_X86_OFFSET + FAT_SLICE_SIZE);
+	buf.writeUInt32BE(0xcafebabe, 0);
+	buf.writeUInt32BE(2, 4);
+	for (const [i, cpuType, offset] of [
+		[0, 0x0100000c, FAT_ARM_OFFSET],
+		[1, 0x01000007, FAT_X86_OFFSET]
+	] as const) {
+		const entry = 8 + i * 20;
+		buf.writeUInt32BE(cpuType, entry);
+		buf.writeUInt32BE(offset, entry + 8);
+		buf.writeUInt32BE(FAT_SLICE_SIZE, entry + 12);
+		buf.writeUInt32BE(12, entry + 16);
+		buf.writeUInt32LE(0xfeedfacf, offset);
+		buf.writeUInt32LE(cpuType, offset + 4);
+		buf.writeUInt32LE(2, offset + 12); // MH_EXECUTE
+	}
+	buf.set(FAT_MARKER, FAT_X86_OFFSET + 32);
+	return buf;
+}
+
 let session: AnalysisSession;
 
 beforeAll(async () => {
 	mkdirSync(TMP_DIR, { recursive: true });
 	writeFileSync(TEST_FILE, TEST_BYTES);
 	writeFileSync(BIG_FILE, new Uint8Array(BIG_FILE_SIZE));
+	writeFileSync(FAT_FILE, buildFatBinary());
 
 	// analyseMachO sets filePath and binaries even if parsing is minimal
 	session = new AnalysisSession();
@@ -173,6 +203,31 @@ describe("AnalysisSession.searchHex", () => {
 		const result = session.searchHex(0, 32, pattern);
 		expect(result).not.toBeNull();
 		expect(result!.matches).toEqual([]);
+	});
+});
+
+describe("AnalysisSession hex access on a fat slice", () => {
+	let fatSession: AnalysisSession;
+
+	beforeAll(async () => {
+		fatSession = new AnalysisSession();
+		await fatSession.analyseMachO(FAT_FILE, () => {});
+	});
+
+	it("bounds reads to the selected slice, not the end of the file", async () => {
+		for (const result of [fatSession.readHex(0, 65536), await fatSession.readHexForBinary(0, 0, 65536)]) {
+			expect(result!.fileSize).toBe(FAT_SLICE_SIZE);
+			expect(result!.length).toBe(FAT_SLICE_SIZE);
+			expect(result!.data.slice(0, 4)).toEqual([0xcf, 0xfa, 0xed, 0xfe]);
+		}
+		expect(fatSession.readHex(FAT_SLICE_SIZE, 16)!.length).toBe(0);
+	});
+
+	it("never searches into the next slice", async () => {
+		expect(fatSession.searchHex(0, 65536, FAT_MARKER)!.matches).toEqual([]);
+		const found = await fatSession.searchHexForBinary(0, 0, undefined, FAT_MARKER);
+		expect(found!.regionSize).toBe(FAT_SLICE_SIZE);
+		expect(found!.matches).toEqual([]);
 	});
 });
 

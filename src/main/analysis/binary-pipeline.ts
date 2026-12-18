@@ -90,6 +90,8 @@ export interface BinaryAnalysisResult {
 	size: SizeBreakdown;
 	errors: string[];
 	fatSliceOffset: number;
+	/** Byte length of the selected fat slice; undefined when it runs to the end of the file. */
+	fatSliceSize: number | undefined;
 }
 
 /**
@@ -163,6 +165,7 @@ export async function analyseBinaryFile(
 	};
 	let size: SizeBreakdown = EMPTY_SIZE_BREAKDOWN;
 	let fatSliceOffset = 0;
+	let fatSliceSize: number | undefined;
 
 	// Step 4: Read binary
 	progressCallback("Reading binary...", basePercent);
@@ -196,7 +199,8 @@ export async function analyseBinaryFile(
 			hooks,
 			size,
 			errors,
-			fatSliceOffset
+			fatSliceOffset,
+			fatSliceSize
 		};
 	}
 
@@ -238,6 +242,7 @@ export async function analyseBinaryFile(
 				// offsets (symoff, stroff, section offsets, etc.) are correct.
 				// For thin binaries (offset=0, size=full), this is a no-op.
 				fatSliceOffset = selectedArch.offset;
+				fatSliceSize = selectedArch.size;
 				if (selectedArch.offset > 0) {
 					buffer = buffer.slice(selectedArch.offset, selectedArch.offset + selectedArch.size);
 				}
@@ -304,7 +309,8 @@ export async function analyseBinaryFile(
 			hooks,
 			size,
 			errors,
-			fatSliceOffset
+			fatSliceOffset,
+			fatSliceSize
 		};
 	}
 
@@ -373,7 +379,8 @@ export async function analyseBinaryFile(
 			hooks,
 			size,
 			errors,
-			fatSliceOffset
+			fatSliceOffset,
+			fatSliceSize
 		};
 	}
 
@@ -760,7 +767,8 @@ export async function analyseBinaryFile(
 		hooks,
 		size,
 		errors,
-		fatSliceOffset
+		fatSliceOffset,
+		fatSliceSize
 	};
 }
 
