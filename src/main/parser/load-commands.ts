@@ -372,16 +372,16 @@ export function parseLoadCommands(
 		bindInfo: null
 	};
 
-	const endOffset = offset + sizeofcmds;
+	const endOffset = Math.min(offset + sizeofcmds, view.byteLength);
 	let cursor = offset;
 
-	for (let i = 0; i < ncmds && cursor < endOffset; i++) {
-		// Every load command starts with cmd(4) + cmdsize(4)
+	// Every load command starts with cmd(4) + cmdsize(4)
+	for (let i = 0; i < ncmds && cursor + 8 <= endOffset; i++) {
 		const cmd = view.getUint32(cursor, le);
 		const cmdsize = view.getUint32(cursor + 4, le);
 
-		if (cmdsize < 8) {
-			// Invalid — avoid infinite loop
+		// Too small to advance (infinite loop) or runs off the end of the file: keep what we have
+		if (cmdsize < 8 || cursor + cmdsize > view.byteLength) {
 			break;
 		}
 
@@ -401,9 +401,10 @@ export function parseLoadCommands(
 				const flags = view.getUint32(cursor + 52, le);
 
 				const sections: Section64[] = [];
-				// Sections start at cursor + 56 (segment_command header size)
+				// Sections start at cursor + 56 (segment_command header size); clamp a bogus nsects to cmdsize
+				const sectCount = Math.min(nsects, Math.floor((cmdsize - SEGMENT_COMMAND_32_SIZE) / SECTION_32_SIZE));
 				let sectOffset = cursor + SEGMENT_COMMAND_32_SIZE;
-				for (let s = 0; s < nsects; s++) {
+				for (let s = 0; s < sectCount; s++) {
 					sections.push(parseSection32(view, sectOffset, le));
 					sectOffset += SECTION_32_SIZE;
 				}
@@ -440,9 +441,10 @@ export function parseLoadCommands(
 				const flags = view.getUint32(cursor + 68, le);
 
 				const sections: Section64[] = [];
-				// Sections start at cursor + 72 (segment_command_64 header size)
+				// Sections start at cursor + 72 (segment_command_64 header size); clamp a bogus nsects to cmdsize
+				const sectCount = Math.min(nsects, Math.floor((cmdsize - SEGMENT_COMMAND_64_SIZE) / SECTION_64_SIZE));
 				let sectOffset = cursor + SEGMENT_COMMAND_64_SIZE;
-				for (let s = 0; s < nsects; s++) {
+				for (let s = 0; s < sectCount; s++) {
 					sections.push(parseSection64(view, sectOffset, le));
 					sectOffset += SECTION_64_SIZE;
 				}
