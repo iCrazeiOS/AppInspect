@@ -117,15 +117,15 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 		contextMenu: async (entry) => {
 			const p = await platform;
 			const items = [
-				{ label: "Copy Path", action: () => copyText(entry.path, "Copied path") },
-				{ label: "Copy Name", action: () => copyText(entry.name, "Copied name") },
+				{ label: "Copy path", action: () => copyText(entry.path, "Copied path") },
+				{ label: "Copy name", action: () => copyText(entry.name, "Copied name") },
 				{
 					label: folderLabel(p),
 					action: () => window.api.showItemInFolder(entry.path)
 				}
 			];
 			if (!entry.isDirectory) {
-				items.push({ label: "Open File", action: () => window.api.openFile(entry.path) });
+				items.push({ label: "Open file", action: () => window.api.openFile(entry.path) });
 			}
 			return items;
 		},

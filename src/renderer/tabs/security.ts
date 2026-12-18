@@ -43,7 +43,7 @@ const SEVERITY_LABELS: Record<string, string> = {
 const HARDENING_LABELS: { key: keyof BinaryHardening; label: string }[] = [
 	{ key: "pie", label: "PIE" },
 	{ key: "arc", label: "ARC" },
-	{ key: "stackCanaries", label: "Stack Canaries" },
+	{ key: "stackCanaries", label: "Stack canaries" },
 	{ key: "encrypted", label: "Encryption" },
 	{ key: "stripped", label: "Stripped" }
 ];
@@ -169,7 +169,7 @@ export function renderSecurity(
 
 	const hardeningTitle = document.createElement("h3");
 	hardeningTitle.className = "sec-section-title";
-	hardeningTitle.textContent = "Binary Hardening";
+	hardeningTitle.textContent = "Binary hardening";
 	hardeningSection.appendChild(hardeningTitle);
 
 	const hardeningGrid = document.createElement("div");

@@ -101,8 +101,8 @@ function buildPackageCard(info: ElectronInfo): HTMLElement | null {
 	add("Author", textValue(pkg.author));
 	add("Main", textValue(pkg.main));
 	add("Description", textValue(pkg.description));
-	add("Electron Version", info.electronVersion);
-	add("ASAR Size", info.asarSize != null ? formatSize(info.asarSize) : undefined);
+	add("Electron version", info.electronVersion);
+	add("ASAR size", info.asarSize != null ? formatSize(info.asarSize) : undefined);
 	add("Files", String(info.fileCount));
 
 	return buildCard("Package", ...items);
@@ -142,7 +142,7 @@ function buildIntegrityCard(integrity: ElectronAsarIntegrity, enforced: boolean)
 	);
 
 	const card = buildCard(
-		"ASAR Integrity",
+		"ASAR integrity",
 		buildKV("Algorithm", integrity.algorithm),
 		buildKV("Expected", integrity.expected, true),
 		buildKV("Actual", integrity.actual, true),
@@ -168,7 +168,7 @@ function integrityIssueLabel(issue: ElectronIntegrityIssue): string {
 
 function buildIntegrityIssueCard(issue: ElectronIntegrityIssue): HTMLElement {
 	const card = buildCard(
-		"ASAR Integrity",
+		"ASAR integrity",
 		el("p", "el-muted", integrityIssueLabel(issue)),
 		el("p", "el-muted", HEADER_ONLY_NOTE)
 	);
@@ -240,9 +240,9 @@ function renderPackageView(container: HTMLElement, info: ElectronInfo, onOpenPat
 	if (pkg) {
 		const dependencies = buildDependencyCard("Dependency", "Dependencies", pkg.dependencies);
 		if (dependencies) cards.appendChild(dependencies);
-		const optional = buildDependencyCard("Optional Dependency", "Optional Dependencies", pkg.optionalDependencies);
+		const optional = buildDependencyCard("Optional dependency", "Optional dependencies", pkg.optionalDependencies);
 		if (optional) cards.appendChild(optional);
-		const dev = buildDependencyCard("Dev Dependency", "Dev Dependencies", pkg.devDependencies);
+		const dev = buildDependencyCard("Dev dependency", "Dev dependencies", pkg.devDependencies);
 		if (dev) cards.appendChild(dev);
 	}
 
@@ -253,10 +253,10 @@ function renderPackageView(container: HTMLElement, info: ElectronInfo, onOpenPat
 	if (info.integrityIssue) cards.appendChild(buildIntegrityIssueCard(info.integrityIssue));
 
 	const sourceMaps = Array.isArray(info.sourceMaps) ? info.sourceMaps : [];
-	cards.appendChild(buildPathCard("Source Map", sourceMaps, onOpenPath));
+	cards.appendChild(buildPathCard("Source map", sourceMaps, onOpenPath));
 
 	const nativeAddons = Array.isArray(info.nativeAddons) ? info.nativeAddons : [];
-	cards.appendChild(buildPathCard("Native Addon", nativeAddons, onOpenPath));
+	cards.appendChild(buildPathCard("Native addon", nativeAddons, onOpenPath));
 
 	container.appendChild(cards);
 }
@@ -407,13 +407,13 @@ export function renderElectron(
 				return entryBadges;
 			},
 			contextMenu: (entry) => [
-				{ label: "Copy Path", action: () => copyText(entry.path, "Copied path") },
-				{ label: "Copy Name", action: () => copyText(entry.name, "Copied name") },
+				{ label: "Copy path", action: () => copyText(entry.path, "Copied path") },
+				{ label: "Copy name", action: () => copyText(entry.name, "Copied name") },
 				...(entry.isDirectory
 					? []
 					: [
 							{
-								label: "Open File",
+								label: "Open file",
 								action: () => window.api.openAsarFile(sessionId, entry.path)
 							}
 						])

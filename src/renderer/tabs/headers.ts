@@ -199,11 +199,11 @@ export function renderHeaders(container: HTMLElement, data: HeadersData | null):
 
 	const hdr = data.machO;
 	summaryBody.appendChild(buildSummaryRow("Magic", hexStr(hdr.magic)));
-	summaryBody.appendChild(buildSummaryRow("CPU Type", decodeCpuType(hdr.cputype)));
-	summaryBody.appendChild(buildSummaryRow("CPU Subtype", decodeCpuSubtype(hdr.cputype, hdr.cpusubtype)));
-	summaryBody.appendChild(buildSummaryRow("File Type", decodeFileType(hdr.filetype)));
-	summaryBody.appendChild(buildSummaryRow("Load Commands", String(hdr.ncmds)));
-	summaryBody.appendChild(buildSummaryRow("Size of Commands", formatCount(hdr.sizeofcmds, "byte")));
+	summaryBody.appendChild(buildSummaryRow("CPU type", decodeCpuType(hdr.cputype)));
+	summaryBody.appendChild(buildSummaryRow("CPU subtype", decodeCpuSubtype(hdr.cputype, hdr.cpusubtype)));
+	summaryBody.appendChild(buildSummaryRow("File type", decodeFileType(hdr.filetype)));
+	summaryBody.appendChild(buildSummaryRow("Load commands", String(hdr.ncmds)));
+	summaryBody.appendChild(buildSummaryRow("Size of commands", formatCount(hdr.sizeofcmds, "byte")));
 
 	// Flags
 	const flagsRow = el("div", "hdr-kv");
@@ -217,7 +217,7 @@ export function renderHeaders(container: HTMLElement, data: HeadersData | null):
 	// ── Load Commands table ──
 	const lcCard = el("div", "hdr-card");
 	lcCard.appendChild(
-		el("h3", "hdr-card-title", `${plural(data.loadCommands.length, "Load Command")} (${data.loadCommands.length})`)
+		el("h3", "hdr-card-title", `${plural(data.loadCommands.length, "Load command")} (${data.loadCommands.length})`)
 	);
 
 	const lcTable = el("table", "hdr-lc-table");

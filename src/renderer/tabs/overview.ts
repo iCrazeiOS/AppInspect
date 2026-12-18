@@ -114,7 +114,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 	const fileType = decodeFileType(header.filetype);
 
 	const encrypted = encryptionInfo ? encryptionInfo.cryptid !== 0 : false;
-	const encBadge = encrypted ? buildBadge("Encrypted", "red") : buildBadge("Not Encrypted", "green");
+	const encBadge = encrypted ? buildBadge("Encrypted", "red") : buildBadge("Not encrypted", "green");
 
 	const teamId = data.teamId ?? "N/A";
 	const uuid = data.uuid ?? "N/A";
@@ -134,10 +134,10 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 			if (debControl.depends) debItems.push(buildKV("Depends", String(debControl.depends)));
 			if (debControl.description) debItems.push(buildKV("Description", String(debControl.description)));
 			if (debControl.installedSize) {
-				debItems.push(buildKV("Installed Size", formatSize(Number(debControl.installedSize) * 1024)));
+				debItems.push(buildKV("Installed size", formatSize(Number(debControl.installedSize) * 1024)));
 			}
 		}
-		wrapper.appendChild(buildCard("Package Info", ...debItems));
+		wrapper.appendChild(buildCard("Package info", ...debItems));
 	} else if (sourceType === "macho") {
 		// ── Bare Mach-O Binary Info card ──
 		const filePath = data.filePath ?? "N/A";
@@ -145,18 +145,18 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		const binarySize = ipa?.binaries?.[0]?.size;
 
 		const machoItems: HTMLElement[] = [
-			buildKV("File Name", fileName),
+			buildKV("File name", fileName),
 			buildKV("Architecture", arch),
-			buildKV("File Type", fileType),
+			buildKV("File type", fileType),
 			buildKV("UUID", String(uuid))
 		];
 		if (binarySize != null) {
-			machoItems.push(buildKV("File Size", formatSize(binarySize)));
+			machoItems.push(buildKV("File size", formatSize(binarySize)));
 		}
 		if (platformName) machoItems.push(buildKV("Platform", platformName));
 		machoItems.push(buildKV(minOSLabel, minOS));
 		machoItems.push(buildKV("Team ID", String(teamId)));
-		wrapper.appendChild(buildCard("Binary Info", ...machoItems));
+		wrapper.appendChild(buildCard("Binary info", ...machoItems));
 	} else if (sourceType === "app") {
 		// ── macOS .app Bundle Summary card ──
 		const bundleId = infoPlist?.CFBundleIdentifier ?? "N/A";
@@ -171,14 +171,14 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 
 		const summaryItems: HTMLElement[] = [
 			buildKV("Bundle ID", String(bundleId)),
-			buildKV("Display Name", String(displayName)),
+			buildKV("Display name", String(displayName)),
 			buildKV("Version", String(version)),
 			buildKV("Build", String(buildNumber))
 		];
 		if (platformName) summaryItems.push(buildKV("Platform", platformName));
 		summaryItems.push(buildKV(minOSLabel, String(displayMinOS)));
 		summaryItems.push(buildKV("Architecture", arch));
-		summaryItems.push(buildKV("File Type", fileType));
+		summaryItems.push(buildKV("File type", fileType));
 		summaryItems.push(buildKV("UUID", String(uuid)));
 
 		if (category) {
@@ -199,14 +199,14 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 
 		summaryItems.push(buildKV("Team ID", String(teamId)));
 
-		wrapper.appendChild(buildCard("App Summary", ...summaryItems));
+		wrapper.appendChild(buildCard("App summary", ...summaryItems));
 
 		// ── Electron bundle card ──
 		if (data.electron) {
 			const info = data.electron;
 			const electronItems: HTMLElement[] = [
 				buildKV("Version", String(info.electronVersion ?? "N/A")),
-				buildKV("ASAR Size", info.asarSize != null ? formatSize(info.asarSize) : "N/A"),
+				buildKV("ASAR size", info.asarSize != null ? formatSize(info.asarSize) : "N/A"),
 				buildKV("Files", formatCount(info.fileCount, "file"))
 			];
 
@@ -228,8 +228,8 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 
 			const fuses = info.fuses ?? [];
 			const enabled = fuses.filter((fuse) => fuse.state === "enabled").length;
-			electronItems.push(buildKV("Fuses Enabled", fuses.length > 0 ? `${enabled} of ${fuses.length}` : "N/A"));
-			electronItems.push(buildKV("Source Maps", String(info.sourceMaps?.length ?? 0)));
+			electronItems.push(buildKV("Fuses enabled", fuses.length > 0 ? `${enabled} of ${fuses.length}` : "N/A"));
+			electronItems.push(buildKV("Source maps", String(info.sourceMaps?.length ?? 0)));
 
 			const addons = info.nativeAddons ?? [];
 			const addonValue =
@@ -238,7 +238,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 					: addons.length <= 3
 						? addons.join(", ")
 						: formatCount(addons.length, "addon");
-			electronItems.push(buildKV("Native Addons", addonValue));
+			electronItems.push(buildKV("Native addons", addonValue));
 
 			wrapper.appendChild(buildCard("Electron", ...electronItems));
 		}
@@ -254,11 +254,11 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		summaryItems.push(
 			buildKV(minOSLabel, String(minOS)),
 			buildKV("Architecture", arch),
-			buildKV("File Type", fileType),
+			buildKV("File type", fileType),
 			buildKV("UUID", String(uuid)),
 			buildKV("Team ID", String(teamId))
 		);
-		wrapper.appendChild(buildCard("XCFramework Summary", ...summaryItems));
+		wrapper.appendChild(buildCard("XCFramework summary", ...summaryItems));
 
 		const libraries = data.xcframeworkLibraries ?? [];
 		const sliceItems = libraries.map((lib) => {
@@ -283,7 +283,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		const architectures = data.staticLibraryArchitectures ?? [];
 		const libraryItems: HTMLElement[] = [
 			buildKV("Library", String(ipa?.appName ?? "N/A")),
-			buildKV(plural(memberCount, "Object File"), String(memberCount)),
+			buildKV(plural(memberCount, "Object file"), String(memberCount)),
 			buildKV(
 				plural(architectures.length, "Architecture"),
 				architectures.length > 0 ? architectures.join(", ") : "N/A"
@@ -291,7 +291,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		];
 		if (platformName) libraryItems.push(buildKV("Platform", platformName));
 		libraryItems.push(buildKV(minOSLabel, minOS));
-		wrapper.appendChild(buildCard("Static Library", ...libraryItems));
+		wrapper.appendChild(buildCard("Static library", ...libraryItems));
 	} else if (sourceType === "folder") {
 		// ── Folder Summary card ──
 		const folderName = (data.filePath ?? "").split(/[\\/]/).pop() ?? "N/A";
@@ -299,7 +299,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 			buildKV("Folder", folderName),
 			buildKV(plural(ipa?.binaries?.length ?? 0, "Binary", "Binaries"), String(ipa?.binaries?.length ?? 0)),
 			buildKV("Architecture", arch),
-			buildKV("File Type", fileType),
+			buildKV("File type", fileType),
 			buildKV("UUID", String(uuid))
 		];
 
@@ -309,7 +309,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		folderItems.push(encRow);
 		folderItems.push(buildKV("Team ID", String(teamId)));
 
-		wrapper.appendChild(buildCard("Folder Summary", ...folderItems));
+		wrapper.appendChild(buildCard("Folder summary", ...folderItems));
 	} else {
 		// ── IPA App Summary card (existing) ──
 		const bundleId = infoPlist?.CFBundleIdentifier ?? "N/A";
@@ -321,13 +321,13 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 
 		const summaryItems: HTMLElement[] = [
 			buildKV("Bundle ID", String(bundleId)),
-			buildKV("Display Name", String(displayName)),
+			buildKV("Display name", String(displayName)),
 			buildKV("Version", String(version)),
 			buildKV("Build", String(buildNumber))
 		];
 		if (platformName) summaryItems.push(buildKV("Platform", platformName));
 		summaryItems.push(buildKV(minOSLabel, String(minOS)));
-		summaryItems.push(buildKV("Architecture", arch), buildKV("File Type", fileType), buildKV("UUID", String(uuid)));
+		summaryItems.push(buildKV("Architecture", arch), buildKV("File type", fileType), buildKV("UUID", String(uuid)));
 
 		// Show detected frameworks
 		if (appFrameworks && appFrameworks.length > 0) {
@@ -349,14 +349,14 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 
 		summaryItems.push(buildKV("Team ID", String(teamId)));
 
-		wrapper.appendChild(buildCard("App Summary", ...summaryItems));
+		wrapper.appendChild(buildCard("App summary", ...summaryItems));
 	}
 
 	// ── Binary Details card (for DEB/Mach-O — show architecture/header info) ──
 	if (sourceType === "deb") {
 		const binDetails: HTMLElement[] = [
 			buildKV("Architecture", arch),
-			buildKV("File Type", fileType),
+			buildKV("File type", fileType),
 			buildKV("UUID", String(uuid)),
 			buildKV(minOSLabel, minOS),
 			buildKV("Team ID", String(teamId))
@@ -368,7 +368,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		encRow.appendChild(encBadge);
 		binDetails.push(encRow);
 
-		wrapper.appendChild(buildCard("Binary Details", ...binDetails));
+		wrapper.appendChild(buildCard("Binary details", ...binDetails));
 	}
 
 	// ── Binary Hardening card ──
@@ -383,7 +383,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 			isObjectFile ? "Not referenced by this object file's code" : undefined
 		),
 		buildHardeningRow(
-			"Stack Canaries",
+			"Stack canaries",
 			hardening.stackCanaries,
 			"stackCanaries",
 			isObjectFile ? "Not needed by any function in this object file" : undefined
@@ -395,7 +395,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 			isObjectFile ? "Object files keep their symbols for the linker" : undefined
 		)
 	];
-	const hardeningCard = buildCard("Binary Hardening", ...hardeningItems);
+	const hardeningCard = buildCard("Binary hardening", ...hardeningItems);
 	hardeningCard.id = "ov-card-hardening";
 	wrapper.appendChild(hardeningCard);
 
@@ -406,15 +406,15 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 		const hookItems: HTMLElement[] = [];
 
 		if (hooks.frameworks?.length) {
-			hookItems.push(buildKV("Hook Framework", hooks.frameworks.join(", ")));
+			hookItems.push(buildKV("Hook framework", hooks.frameworks.join(", ")));
 		}
 
 		if (hooks.targetBundles?.length) {
-			hookItems.push(buildKV("Target Bundles", hooks.targetBundles.join(", ")));
+			hookItems.push(buildKV("Target bundles", hooks.targetBundles.join(", ")));
 		}
 
 		if (hooks.hookedClasses?.length) {
-			hookItems.push(buildKV("Hooked Classes", String(hooks.hookedClasses.length)));
+			hookItems.push(buildKV("Hooked classes", String(hooks.hookedClasses.length)));
 		}
 
 		wrapper.appendChild(buildCard("Hooks", ...hookItems));
@@ -424,12 +424,12 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 	const profile = data.provisioningProfile;
 	if (profile) {
 		const provItems: HTMLElement[] = [];
-		if (profile.teamName) provItems.push(buildKV("Team Name", String(profile.teamName)));
+		if (profile.teamName) provItems.push(buildKV("Team name", String(profile.teamName)));
 		if (profile.expirationDate) provItems.push(buildKV("Expiration", String(profile.expirationDate)));
-		if (profile.deviceCount != null) provItems.push(buildKV("Device Count", String(profile.deviceCount)));
-		if (profile.devices) provItems.push(buildKV("Device Count", String(profile.devices.length)));
+		if (profile.deviceCount != null) provItems.push(buildKV("Device count", String(profile.deviceCount)));
+		if (profile.devices) provItems.push(buildKV("Device count", String(profile.devices.length)));
 		if (provItems.length > 0) {
-			wrapper.appendChild(buildCard("Provisioning Profile", ...provItems));
+			wrapper.appendChild(buildCard("Provisioning profile", ...provItems));
 		}
 	}
 
@@ -446,7 +446,7 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 			const highlight = row ?? card;
 			highlight.classList.add("ov-jump");
 			setTimeout(() => highlight.classList.remove("ov-jump"), 1600);
-			announce("Opened Binary Hardening in Overview");
+			announce("Opened binary hardening in Overview");
 		});
 	}
 }

@@ -129,7 +129,7 @@ export function renderEntitlements(container: HTMLElement, data: unknown, sessio
 
 			const dangerTitle = document.createElement("div");
 			dangerTitle.className = "ent-danger-title";
-			dangerTitle.textContent = "Flagged Entitlements";
+			dangerTitle.textContent = "Flagged entitlements";
 			dangerSection.appendChild(dangerTitle);
 
 			const badgeList = document.createElement("div");

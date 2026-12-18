@@ -609,7 +609,7 @@ export function renderSwift(
 
 		const title = document.createElement("div");
 		title.className = "swift-section-title";
-		title.textContent = `${plural(conformances.length, "Witness Table")} (${conformances.length})`;
+		title.textContent = `${plural(conformances.length, "Witness table")} (${conformances.length})`;
 		detailScroll.appendChild(title);
 
 		for (const conformance of conformances) {
@@ -982,7 +982,7 @@ export function renderSwift(
 		fieldsTitle.textContent =
 			type.kind === "enum"
 				? `${plural(type.fields.length, "Case")} (${type.fields.length})`
-				: `${plural(type.fields.length, "Stored Property", "Stored Properties")} (${type.fields.length})`;
+				: `${plural(type.fields.length, "Stored property", "Stored properties")} (${type.fields.length})`;
 		detailScroll.appendChild(fieldsTitle);
 
 		if (type.fields.length === 0) {
@@ -1038,7 +1038,7 @@ export function renderSwift(
 		if (nested.length > 0) {
 			const nestedTitle = document.createElement("div");
 			nestedTitle.className = "swift-section-title";
-			nestedTitle.textContent = `${plural(nested.length, "Nested Type")} (${nested.length})`;
+			nestedTitle.textContent = `${plural(nested.length, "Nested type")} (${nested.length})`;
 			detailScroll.appendChild(nestedTitle);
 
 			const nestedList = document.createElement("div");
@@ -1091,7 +1091,7 @@ export function renderSwift(
 
 		const title = document.createElement("div");
 		title.className = "swift-section-title";
-		title.textContent = `${plural(protocol.conformingTypes.length, "Conforming Type")} (${protocol.conformingTypes.length})`;
+		title.textContent = `${plural(protocol.conformingTypes.length, "Conforming type")} (${protocol.conformingTypes.length})`;
 		detailScroll.appendChild(title);
 
 		if (protocol.conformingTypes.length === 0) {

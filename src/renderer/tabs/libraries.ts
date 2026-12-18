@@ -42,7 +42,7 @@ const COLUMNS: Column[] = [
 ];
 
 const CROSS_BINARY_COLUMNS: Column[] = [
-	{ key: "name", label: "Library Name" },
+	{ key: "name", label: "Library name" },
 	{ key: "binary", label: "Binary", width: "280px" }
 ];
 
@@ -145,8 +145,8 @@ export function renderLibraries(
 		}
 
 		const summary = el("div", "lib-summary");
-		summary.appendChild(buildCountBadge(plural(systemCount, "System Framework"), systemCount));
-		summary.appendChild(buildCountBadge("Swift Runtime", swiftCount));
+		summary.appendChild(buildCountBadge(plural(systemCount, "System framework"), systemCount));
+		summary.appendChild(buildCountBadge("Swift runtime", swiftCount));
 		summary.appendChild(buildCountBadge("Embedded", embeddedCount));
 		wrapper.appendChild(summary);
 

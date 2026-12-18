@@ -71,7 +71,7 @@ function buildRegions(loadCommands: LoadCommand[]): Region[] {
 		}
 	}
 	if (binaryEnd > 0) {
-		regions.push({ label: "Whole Binary", offset: 0, size: binaryEnd, regions: subRegions });
+		regions.push({ label: "Whole binary", offset: 0, size: binaryEnd, regions: subRegions });
 	}
 
 	const entries: Region[] = [];

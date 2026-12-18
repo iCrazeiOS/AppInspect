@@ -73,7 +73,7 @@ export function renderHooks(container: HTMLElement, data: unknown): void {
 
 		const title = document.createElement("h3");
 		title.className = "hooks-section-title";
-		title.textContent = "Hook Symbols";
+		title.textContent = "Hook symbols";
 		section.appendChild(title);
 
 		const grid = document.createElement("div");
@@ -95,7 +95,7 @@ export function renderHooks(container: HTMLElement, data: unknown): void {
 
 		const title = document.createElement("h3");
 		title.className = "hooks-section-title";
-		title.textContent = "Hooked Classes";
+		title.textContent = "Hooked classes";
 		section.appendChild(title);
 
 		const grid = document.createElement("div");
