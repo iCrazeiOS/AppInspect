@@ -48,14 +48,7 @@ function build(spec: {
 	const header = parseMachOHeader(buffer, 0);
 	if (!header.ok) throw new Error(header.error);
 	const is64 = !spec.bits32;
-	const lc = parseLoadCommands(
-		buffer,
-		is64 ? 32 : 28,
-		header.data.header.ncmds,
-		header.data.header.sizeofcmds,
-		true,
-		is64
-	);
+	const lc = parseLoadCommands(buffer, is64 ? 32 : 28, header.data.header.ncmds, header.data.header.sizeofcmds, true);
 	const image = buildObjectImage(buffer, lc, spec.cputype, true, is64);
 	const sections = lc.segments.flatMap((s) => s.sections);
 	return { buffer, lc, image, sections, sectionAddrs, view: new DataView(image.buffer) };

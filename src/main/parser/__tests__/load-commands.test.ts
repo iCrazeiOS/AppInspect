@@ -283,18 +283,11 @@ function concat(...buffers: ArrayBuffer[]): ArrayBuffer {
 	return out;
 }
 
-/** Run parseLoadCommands on a concatenated buffer of load commands (64-bit). */
+/** Run parseLoadCommands on a concatenated buffer of load commands. */
 function parse(buffers: ArrayBuffer[]) {
 	const combined = concat(...buffers);
 	const ncmds = buffers.length;
-	return parseLoadCommands(combined, 0, ncmds, combined.byteLength, true, true);
-}
-
-/** Run parseLoadCommands on a concatenated buffer of load commands (32-bit). */
-function parse32(buffers: ArrayBuffer[]) {
-	const combined = concat(...buffers);
-	const ncmds = buffers.length;
-	return parseLoadCommands(combined, 0, ncmds, combined.byteLength, true, false);
+	return parseLoadCommands(combined, 0, ncmds, combined.byteLength, true);
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────
@@ -657,7 +650,7 @@ describe("parseLoadCommands", () => {
 			]
 		});
 
-		const result = parse32([seg]);
+		const result = parse([seg]);
 
 		expect(result.segments).toHaveLength(1);
 		const s = result.segments[0]!;
@@ -690,7 +683,7 @@ describe("parseLoadCommands", () => {
 
 	it("parses LC_ENCRYPTION_INFO (32-bit)", () => {
 		const enc = buildEncryptionInfo32(0x4000, 0x10000, 1);
-		const result = parse32([enc]);
+		const result = parse([enc]);
 
 		expect(result.encryption).not.toBeNull();
 		expect(result.encryption!.cryptoff).toBe(0x4000);
@@ -699,7 +692,7 @@ describe("parseLoadCommands", () => {
 
 		// cryptid 0 means unencrypted. security.ts and the renderer both branch
 		// on this exact value, so the unencrypted case needs its own assertion.
-		const unencrypted = parse32([buildEncryptionInfo32(0x4000, 0x8000, 0)]);
+		const unencrypted = parse([buildEncryptionInfo32(0x4000, 0x8000, 0)]);
 		expect(unencrypted.encryption!.cryptid).toBe(0);
 	});
 });

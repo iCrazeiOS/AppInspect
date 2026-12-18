@@ -413,7 +413,7 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 128, 32);
 		const segments = [textSegment(bufSize, [cstring, constSection])];
 
-		const entries = extractStrings(buf, [cstring, constSection], segments, new Map(), true);
+		const entries = extractStrings(buf, segments, new Map(), true);
 		const byValue = new Map(entries.map((e) => [e.value, e]));
 
 		expect(byValue.get("cstringValue")?.sources).toEqual(["__cstring"]);
@@ -433,7 +433,7 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 128, 32);
 		const segments = [textSegment(bufSize, [cstring, constSection])];
 
-		const entries = extractStrings(buf, [cstring, constSection], segments, new Map(), true);
+		const entries = extractStrings(buf, segments, new Map(), true);
 		const matches = entries.filter((e) => e.value === "sharedValue");
 
 		expect(matches).toHaveLength(1);
@@ -449,12 +449,12 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 64, 32);
 		const segments = [textSegment(bufSize, [constSection])];
 
-		const thirtyTwo = extractStrings(buf, [constSection], segments, new Map(), true, false, {
+		const thirtyTwo = extractStrings(buf, segments, new Map(), true, false, {
 			cputype: CPU_TYPE_ARM64
 		});
 		expect(thirtyTwo.map((e) => e.value)).not.toContain("hidden");
 
-		const encrypted = extractStrings(buf, [constSection], segments, new Map(), true, true, {
+		const encrypted = extractStrings(buf, segments, new Map(), true, true, {
 			cputype: CPU_TYPE_ARM64,
 			skipSmallStrings: true
 		});
