@@ -11,7 +11,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import type { XCFrameworkLibrary } from "../../shared/types";
-import type { BinaryInfo } from "../ipa/extractor";
 import { isMachOFile, parseFatHeader } from "../parser/macho";
 import { parsePlistBuffer } from "../parser/plist";
 import { isStaticLibraryFile } from "../static-library/extractor";
@@ -28,8 +27,6 @@ export interface XCFrameworkContents {
 	slices: XCFrameworkSlice[];
 	/** Analysable slices (dynamic and static), device builds first */
 	analysableSlices: XCFrameworkSlice[];
-	/** Dynamic slices' binaries, device builds first, named by `sliceBinaryName` */
-	binaries: BinaryInfo[];
 }
 
 /** Display name for a slice's binary, or a member of it: "<name> (<identifier>)". */
@@ -110,7 +107,7 @@ function defaultBinaryPath(libraryPath: string): string {
 	return path.join(libraryPath, name);
 }
 
-/** Enumerate the slices of an .xcframework and the binaries that can be analysed. */
+/** Enumerate the slices of an .xcframework and those that can be analysed. */
 export function discoverXCFramework(xcframeworkPath: string): XCFrameworkContents {
 	const plistPath = path.join(xcframeworkPath, "Info.plist");
 	if (!fs.existsSync(plistPath)) {
@@ -154,10 +151,5 @@ export function discoverXCFramework(xcframeworkPath: string): XCFrameworkContent
 
 	// Device slices first so the default binary is the one that ships in apps
 	const ordered = [...slices.filter((s) => !s.platformVariant), ...slices.filter((s) => s.platformVariant)];
-	const analysableSlices = ordered.filter((s) => s.analysable);
-	const binaries: BinaryInfo[] = analysableSlices
-		.filter((s) => !s.isStatic)
-		.map((s) => ({ name: sliceBinaryName(s), path: s.absoluteBinaryPath!, type: "framework" }));
-
-	return { slices, analysableSlices, binaries };
+	return { slices, analysableSlices: ordered.filter((s) => s.analysable) };
 }

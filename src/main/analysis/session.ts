@@ -113,11 +113,6 @@ export class AnalysisSession {
 		this.searchIndex = null;
 	}
 
-	/** The architecture slice requested for this session, if any. */
-	getPreferredArch(): ArchPreference | null {
-		return this.preferredArch;
-	}
-
 	/**
 	 * Restrict analysis to what the given sections need. Passing null (or omitting)
 	 * restores the full analysis. Every skipped parser yields its empty default,
@@ -183,11 +178,6 @@ export class AnalysisSession {
 	/** Return the name of the currently active binary (e.g. the main executable). */
 	getActiveBinaryName(): string {
 		return this.activeBinaryName;
-	}
-
-	/** Return how many binaries were discovered in the loaded container. */
-	getBinariesCount(): number {
-		return this.binaries.length;
 	}
 
 	/** Return the file path of the currently active binary. */

@@ -4,7 +4,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { zipSync } from "fflate";
 import {
-	cleanupExtracted,
 	discoverAppBundle,
 	discoverBinaries,
 	discoverMacOSBinaries,
@@ -43,13 +42,7 @@ function buildTestIPA(): Uint8Array {
 const tempDirs: string[] = [];
 
 afterEach(() => {
-	for (const dir of tempDirs) {
-		try {
-			cleanupExtracted(dir);
-		} catch {
-			// Best-effort cleanup
-		}
-	}
+	for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
 	tempDirs.length = 0;
 });
 
@@ -386,20 +379,5 @@ describe("resolveWrappedAppBundle", () => {
 		fs.mkdirSync(path.join(outer, "Wrapper", "resources"), { recursive: true });
 
 		expect(resolveWrappedAppBundle(outer)).toBeNull();
-	});
-});
-
-describe("cleanupExtracted", () => {
-	it("should remove the extraction directory", () => {
-		const tmpDir = makeTempDir("cleanup");
-		// Don't track in tempDirs since we're testing cleanup itself
-
-		const subDir = path.join(tmpDir, "a", "b");
-		fs.mkdirSync(subDir, { recursive: true });
-		fs.writeFileSync(path.join(subDir, "file.txt"), "test");
-
-		expect(fs.existsSync(tmpDir)).toBe(true);
-		cleanupExtracted(tmpDir);
-		expect(fs.existsSync(tmpDir)).toBe(false);
 	});
 });

@@ -24,7 +24,7 @@ export function getCacheDir(filePath: string): string {
 
 /** True when a cache dir exists and has content from a previous extraction.
  *  Touches the directory mtime on hit so pruneCache() uses last-accessed age. */
-export function isCacheValid(dir: string): boolean {
+function isCacheValid(dir: string): boolean {
 	try {
 		if (fs.readdirSync(dir).length > 0) {
 			const now = new Date();
