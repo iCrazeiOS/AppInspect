@@ -52,7 +52,8 @@ export function decodeSmallString64(bytes: Uint8Array, offset: number): string |
 	} catch {
 		return null;
 	}
-	if (value.includes("\0")) return null;
+	// The decoder strips a leading BOM, so a BOM-only payload decodes to ""
+	if (value.length === 0 || value.includes("\0")) return null;
 	return value;
 }
 

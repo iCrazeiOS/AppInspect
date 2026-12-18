@@ -197,6 +197,11 @@ describe("decodeSmallString64", () => {
 		embeddedNul[15] = 0xe1;
 		expect(decodeSmallString64(embeddedNul, 0)).toBeNull();
 
+		const bomOnly = new Uint8Array(16);
+		bomOnly.set([0xef, 0xbb, 0xbf]);
+		bomOnly[15] = 0xe3;
+		expect(decodeSmallString64(bomOnly, 0)).toBeNull();
+
 		expect(decodeSmallString64(new Uint8Array(15), 0)).toBeNull();
 	});
 });
