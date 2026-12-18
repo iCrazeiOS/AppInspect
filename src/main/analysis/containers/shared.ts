@@ -76,7 +76,7 @@ export async function extractStaticLibraryToCache(libraryPath: string): Promise<
 	const cacheDir = getCacheDir(libraryPath);
 	const ext = await extractToCache(cacheDir, (dest) => extractStaticLibrary(libraryPath, dest));
 	if (!ext.cached && !ext.result.success) {
-		throw new Error((ext.result as { success: false; error: string }).error);
+		throw new Error(ext.result.error);
 	}
 	return cacheDir;
 }
