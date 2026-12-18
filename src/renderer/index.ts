@@ -996,6 +996,9 @@ async function startAnalysis(filePath: string): Promise<void> {
 	activatePanels(filePath);
 	setActiveTabInBar(filePath);
 	setTabLoading(filePath, true);
+	// Drop any spinner left over from a section load or binary switch in the outgoing tab.
+	updateSectionTabLoading();
+	updateBinarySwitchLoading();
 
 	setGlobalState("loading");
 	setLoadingPhase("Starting analysis...", 0);
