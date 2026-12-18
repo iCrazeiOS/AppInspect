@@ -775,6 +775,28 @@ describe("objc", () => {
 			expect(result.categories[0]!.name).toBe("MD5");
 			expect(result.categories[0]!.className).toBe("NSString");
 		});
+
+		it("names an external Swift category target class by its ObjC runtime name", () => {
+			const categoryOn = (symbolName: string) => {
+				const buf = new ArrayBuffer(0x4000);
+				const view = new DataView(buf);
+				const base = 0x100000000n;
+				view.setBigUint64(0, base + 0x2000n, true); // catlist[0]
+				view.setBigUint64(0x2000 + 0, base + 0x2100n, true); // name
+				writeCString(view, 0x2100, "Persistence");
+				const catlistSection = makeSection("__DATA", "__objc_catlist", base, 8n, 0);
+				const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
+				const bindMap = new Map([[0x2000 + 8, { symbolName }]]);
+				return extractObjCMetadata(buf, [catlistSection], segments, new Map(), true, true, bindMap)
+					.categories[0]!.className;
+			};
+
+			// Class metadata for Kit.Config, a Swift class in another module
+			expect(categoryOn("_$s3Kit6ConfigCN")).toBe("_TtC3Kit6Config");
+			// Nested (Outer.Inner) and substitution-compressed names stay unresolved
+			expect(categoryOn("_$s1M5OuterC5InnerCN")).toBe("?");
+			expect(categoryOn("_$s3Kit0A4ViewCN")).toBe("?");
+		});
 	});
 
 	describe("describeUnnamedMethod", () => {
