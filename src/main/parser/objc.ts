@@ -19,6 +19,7 @@
 import { vmaddrToFileBackedOffset, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
+import { swiftClassObjCName } from "./swift-objc-name";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -472,16 +473,8 @@ function decodeSingleType(encoding: string): string {
  */
 function classNameFromBindSymbol(symbolName: string): string | null {
 	const m = symbolName.match(/_OBJC_CLASS_\$_(.+)$/);
-	if (m) return m[1]!;
-	// A Swift class from another module binds to its type metadata (`$s6Module5ClassCN`);
-	// a top-level class is known to the ObjC runtime as `_TtC6Module5Class`
-	const swift = symbolName.match(/^_?\$s([1-9]\d*)(\w+)CN$/);
-	if (!swift) return null;
-	const module = swift[2]!.slice(0, Number(swift[1]));
-	const cls = swift[2]!.slice(module.length).match(/^([1-9]\d*)(\w+)$/);
-	// Nested, generic or substitution-compressed names don't fit this shape: leave them unresolved
-	if (!cls || cls[2]!.length !== Number(cls[1])) return null;
-	return `_TtC${swift[1]}${module}${cls[1]}${cls[2]}`;
+	// A Swift class from another image binds to its type metadata (`$s6Module5ClassCN`)
+	return m ? m[1]! : swiftClassObjCName(symbolName);
 }
 
 /**
