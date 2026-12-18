@@ -535,6 +535,18 @@ describe("scanElectron runtime API checks", () => {
 		).toEqual([]);
 	});
 
+	it("flags minified !0 in trust and permission handlers", () => {
+		const sources = [
+			'app.on("certificate-error",(e,t,n,r,o,callback)=>{e.preventDefault(),callback(!0)})',
+			"s.setCertificateVerifyProc((e,cb)=>cb(!0))",
+			"s.setPermissionRequestHandler((e,t,callback)=>callback(!0))",
+			"s.setPermissionCheckHandler((e,t)=>!0)",
+			"s.setPermissionCheckHandler((e,t)=>{return!0})"
+		];
+		expect(sources.map((source) => scanText(source).length)).toEqual([1, 1, 1, 1, 1]);
+		expect(scanText("s.setPermissionCheckHandler((e,t)=>!00)")).toEqual([]);
+	});
+
 	it("flags an always-allow window open handler", () => {
 		const findings = scanText('wc.setWindowOpenHandler(() => ({ action: "allow" }))');
 		expect(findings[0]?.severity).toBe("warning");
