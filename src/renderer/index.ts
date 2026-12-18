@@ -50,6 +50,7 @@ import { cleanupSizeSession, renderSize } from "./tabs/size";
 import { renderStrings } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
+import { binaryTypeBadge } from "./utils/cross-binary-search";
 import { formatCount, formatSize } from "./utils/format";
 import { CPU_TYPE_NAMES, cpuSubtypeName } from "./utils/macho";
 
@@ -610,21 +611,6 @@ tabButtons.forEach((btn) => {
 });
 
 // ── Binary selector ──
-
-function binaryTypeBadge(type: BinaryInfo["type"]): string {
-	switch (type) {
-		case "main":
-			return "Main";
-		case "framework":
-			return "Framework";
-		case "extension":
-			return "Extension";
-		case "object":
-			return "Object";
-		default:
-			return String(type);
-	}
-}
 
 function populateBinarySelector(binaries: BinaryInfo[]): void {
 	const tab = getActiveFileTab();
