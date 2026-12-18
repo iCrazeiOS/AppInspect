@@ -1,20 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult, LibraryGraphData } from "../../shared/types";
 import {
 	buildHexSearchResult,
 	buildLibraryGraphResult,
 	buildPaginatedResult,
 	getSectionData,
-	parseHexPattern,
-	sanitize
+	ok,
+	parseHexPattern
 } from "../format";
 
-describe("sanitize", () => {
-	it("converts safe BigInts to numbers and unsafe ones to strings", () => {
-		const out = sanitize({ a: 5n, b: 2n ** 70n });
-		expect(out).toEqual({ a: 5, b: (2n ** 70n).toString() } as never);
-		expect(bigintReplacer("k", 1n)).toBe(1);
+describe("ok", () => {
+	it("serialises safe BigInts as numbers and unsafe ones as strings", () => {
+		const text = ok({ a: 5n, b: 2n ** 70n }).content[0]!.text;
+		expect(JSON.parse(text)).toEqual({ a: 5, b: (2n ** 70n).toString() });
 	});
 });
 

@@ -45,8 +45,7 @@ import {
 	ok,
 	PAGINATED_SECTIONS,
 	parseHexPattern,
-	SECTION_NAMES,
-	sanitize
+	SECTION_NAMES
 } from "./format";
 
 // Keep stdout clean for MCP protocol — redirect console to stderr
@@ -181,7 +180,7 @@ server.registerTool(
 		const result = await session.analyseFile(path, noop);
 		sessions.set(path, session);
 		lastPath = path;
-		return ok(sanitize({ ...result.overview, hooks: result.hooks, electron: result.electron }));
+		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
 	}
 );
 
@@ -197,7 +196,7 @@ server.registerTool(
 	},
 	async ({ binary, path }) => {
 		const cached = await resolveResult(path, binary);
-		return ok(sanitize({ ...cached.overview, hooks: cached.hooks, electron: cached.electron }));
+		return ok({ ...cached.overview, hooks: cached.hooks, electron: cached.electron });
 	}
 );
 
@@ -250,7 +249,7 @@ server.registerTool(
 			return ok(buildPaginatedResult(data, section, filter, offset, limit));
 		}
 
-		return ok(sanitize(data));
+		return ok(data);
 	}
 );
 
@@ -425,7 +424,7 @@ server.registerTool(
 		const preference = resolveArch(arch);
 		if (preference) session.setPreferredArch(preference);
 		const result = await session.analyseBinary(binaryIndex, noop);
-		return ok(sanitize({ ...result.overview, hooks: result.hooks, electron: result.electron }));
+		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
 	}
 );
 
@@ -488,7 +487,7 @@ server.registerTool(
 	},
 	async ({ category, path }) => {
 		const graph = await getSession(path).getLibraryGraph();
-		return ok(sanitize(buildLibraryGraphResult(graph, category)));
+		return ok(buildLibraryGraphResult(graph, category));
 	}
 );
 
