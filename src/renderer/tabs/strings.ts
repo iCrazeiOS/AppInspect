@@ -364,7 +364,7 @@ export function renderStrings(
 
 		// The saved term/chips may hide the row.
 		searchBar.setValue("", false);
-		saveSearchState(sessionId, "strings", "", false);
+		saveSearchState(sessionId, "strings", "", false, searchBar.isCaseSensitive());
 
 		const row =
 			offset !== undefined

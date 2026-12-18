@@ -7,7 +7,7 @@
 import type { FileEntry } from "../../shared/types";
 import { FileBrowser } from "../components";
 import { announce, takePendingTarget } from "../navigation";
-import { saveSearchState } from "../search-state";
+import { getSearchState, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
 import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
@@ -90,16 +90,17 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 	// FileBrowser reads `selected`/`expanded` at mount, so seed tab state first.
 	const target = takePendingTarget(sessionId, "files");
 	if (target?.kind === "file") {
+		const caseSensitive = getSearchState(sessionId, "files")?.caseSensitive;
 		const resolved = matchTreePath(collectTreePaths(entries), target.path);
 		if (resolved) {
 			const expanded = new Set<string>(getTabState<string[]>(sessionId, "files", "expanded") ?? []);
 			for (const ancestor of treeAncestors(resolved)) expanded.add(ancestor);
 			setTabState(sessionId, "files", "expanded", [...expanded]);
 			setTabState(sessionId, "files", "selected", resolved);
-			saveSearchState(sessionId, "files", "", false);
+			saveSearchState(sessionId, "files", "", false, caseSensitive);
 		} else {
 			// Fall back to filtering the tree by the file's base name.
-			saveSearchState(sessionId, "files", target.path.split("/").pop() ?? target.path, false);
+			saveSearchState(sessionId, "files", target.path.split("/").pop() ?? target.path, false, caseSensitive);
 			announce("File not found; filtered the tree instead");
 		}
 	}
