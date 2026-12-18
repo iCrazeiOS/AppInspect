@@ -279,18 +279,3 @@ export interface AnalysisErrorPayload {
 	sessionId: string;
 	message: string;
 }
-
-export type SendChannelMap = {
-	"update-progress": ProgressPayload;
-	"analysis-complete": AnalysisCompletePayload;
-	"analysis-error": AnalysisErrorPayload;
-};
-
-// ── Helper types for typed IPC wrappers ──
-
-export type InvokeChannel = keyof InvokeChannelMap;
-export type SendChannel = keyof SendChannelMap;
-
-export type InvokeParams<C extends InvokeChannel> = InvokeChannelMap[C]["params"];
-export type InvokeResult<C extends InvokeChannel> = InvokeChannelMap[C]["result"];
-export type SendPayload<C extends SendChannel> = SendChannelMap[C];
