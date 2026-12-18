@@ -647,6 +647,17 @@ describe("scanElectron runtime API checks", () => {
 		expect(findings[0]?.severity).toBe("warning");
 	});
 
+	it("resolves referenced preload paths in an unpacked app directory", () => {
+		const findings = scanElectron(makeInfo(), [
+			{
+				relativePath: "app/main.js",
+				content: 'new BrowserWindow({webPreferences:{preload:"build/bridge/index.js"}})'
+			},
+			{ relativePath: "app/build/bridge/index.js", content: "ipcRenderer.invoke(channel, payload)" }
+		]);
+		expect(findings.map((finding) => finding.source)).toEqual(["app/build/bridge/index.js"]);
+	});
+
 	it("ignores a literal IPC channel", () => {
 		expect(scanText('ipcRenderer.invoke("app:get-state", payload)', "app.asar/preload.js")).toEqual([]);
 	});

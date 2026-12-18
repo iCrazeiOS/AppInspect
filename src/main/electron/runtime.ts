@@ -885,7 +885,7 @@ function collectPreloadPaths(files: BundleFileEntry[]): Set<string> {
 }
 
 function isPreloadFile(relativePath: string, preloadPaths: Set<string>): boolean {
-	const archivePath = normalizeArchivePath(relativePath.replace(/^app\.asar\//, ""));
+	const archivePath = normalizeArchivePath(relativePath.replace(/^app(?:\.asar)?\//, ""));
 	const base = path.posix.basename(archivePath);
 	if (base.startsWith("preload")) return true;
 	if (/(^|\/)preload[^/]*\//.test(archivePath)) return true;
