@@ -98,6 +98,20 @@ describe("buildPaginatedResult", () => {
 	});
 });
 
+describe("buildPaginatedResult symbols", () => {
+	it("matches the filter against demangled names as well as raw names", () => {
+		const symbols = [
+			{ name: "_$s4Demo5ModelV4saveyyF", demangled: "Demo.Model.save() -> ()" },
+			{ name: "_OBJC_CLASS_$_Saver" },
+			{ name: "_unrelated" }
+		];
+		const page = buildPaginatedResult(symbols, "symbols", "model.save") as { data: { name: string }[] };
+		expect(page.data.map((s) => s.name)).toEqual(["_$s4Demo5ModelV4saveyyF"]);
+		const raw = buildPaginatedResult(symbols, "symbols", "saver") as { data: { name: string }[] };
+		expect(raw.data.map((s) => s.name)).toEqual(["_OBJC_CLASS_$_Saver"]);
+	});
+});
+
 describe("parseHexPattern", () => {
 	it("parses spaced hex", () => {
 		expect(parseHexPattern("de ad")).toEqual([0xde, 0xad]);

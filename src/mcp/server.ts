@@ -229,7 +229,7 @@ server.registerTool(
 				.optional()
 				.describe(
 					"Case-insensitive substring filter on primary field: " +
-						"value (strings), name (symbols/objc/libraries), " +
+						"value (strings), name or demangled name (symbols), name (objc/libraries), " +
 						"fullName or method name (swift types)"
 				),
 			offset: nonNegativeInt.optional().describe("Items to skip (default: 0). Array sections only."),
