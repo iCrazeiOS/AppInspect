@@ -88,7 +88,7 @@ const MOBILEPROVISION_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <string>ABCDE12345</string>
   </array>
   <key>TeamName</key>
-  <string>Example Team</string>
+  <string>Exämple Téam</string>
   <key>ExpirationDate</key>
   <date>2027-01-01T00:00:00Z</date>
   <key>CreationDate</key>
@@ -219,7 +219,7 @@ describe("parseMobileprovision", () => {
 
 		const d = result.data;
 		expect(d.TeamIdentifier).toEqual(["ABCDE12345"]);
-		expect(d.TeamName).toBe("Example Team");
+		expect(d.TeamName).toBe("Exämple Téam");
 		expect(d.ExpirationDate).toBeInstanceOf(Date);
 		expect(d.CreationDate).toBeInstanceOf(Date);
 		expect(d.Entitlements).toEqual({
