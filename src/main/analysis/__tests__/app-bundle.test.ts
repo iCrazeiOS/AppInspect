@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { exportSarif } from "../../export/sarif";
 import { buildMachHeader64 } from "../../parser/__tests__/fixtures";
 import { AnalysisSession } from "../session";
 
@@ -88,6 +89,30 @@ describe("analyseApp", () => {
 		expect(result.overview.filePath).toBe(app);
 		expect(result.overview.ipa.bundlePath).toBe(app);
 		expect(result.overview.ipa.binaries[0]).toMatchObject({ name: "Mac", type: "main" });
+	});
+
+	it("locates macOS bundle findings under Contents for SARIF", async () => {
+		const root = makeTempDir();
+		const app = path.join(root, "Mac.app");
+		write(app, "Contents/MacOS/Mac");
+		write(app, "Contents/Resources/config.json", Buffer.from('{"aws":"AKIAZ7Q2M4X8P1L5K9R3"}'));
+		write(app, "Contents/Resources/main.js.map", Buffer.from("{}"));
+
+		const result = await new AnalysisSession().analyseFile(app, noop);
+		const findings = result.security.findings.filter((f) => f.source !== undefined);
+
+		// Display sources stay relative to Contents
+		expect(findings.map((f) => [f.source, f.path])).toEqual(
+			expect.arrayContaining([
+				["Resources/config.json", "Contents/Resources/config.json"],
+				["Resources/main.js.map", "Contents/Resources/main.js.map"]
+			])
+		);
+		const log = JSON.parse(exportSarif(result));
+		for (const sarif of log.runs[0].results) {
+			const uri = sarif.locations[0].physicalLocation.artifactLocation.uri;
+			expect(fs.existsSync(path.join(app, decodeURIComponent(uri)))).toBe(true);
+		}
 	});
 
 	it("rejects a .app bundle without binaries", async () => {

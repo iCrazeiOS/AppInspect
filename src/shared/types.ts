@@ -340,6 +340,8 @@ export interface SecurityFinding {
 	functionName?: string;
 	/** Source binary or file name (for multi-binary / bundle file scanning) */
 	source?: string;
+	/** File the finding is in, relative to `overview.ipa.bundlePath`, when `source` alone does not locate it */
+	path?: string;
 	/** True when the match was found in vendored code (node_modules, vendor bundles) */
 	vendor?: boolean;
 }
