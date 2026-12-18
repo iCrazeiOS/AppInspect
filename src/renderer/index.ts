@@ -682,6 +682,8 @@ function setBinarySwitching(tab: FileTabState, switching: boolean): void {
 async function applyBinaryResult(tab: FileTabState, result: AnalysisResult): Promise<void> {
 	// The tab was closed mid-switch (a reopened file gets a new tab with the same session id)
 	if (getFileTab(tab.sessionId) !== tab) return;
+	// The previous binary's hex viewer would otherwise linger until Hex is next rendered
+	cleanupHexSession(tab.sessionId);
 	tab.analysisResult = result;
 	checkEncryptionBanner(tab, result);
 	if (activeFileTabId !== tab.sessionId) {
