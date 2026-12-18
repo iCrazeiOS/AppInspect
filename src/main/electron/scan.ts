@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { formatCount } from "../../shared/format";
+import { formatCount, plural } from "../../shared/format";
 import type { ElectronFuseState, ElectronInfo, SecurityFinding } from "../../shared/types";
 import type { BundleFileEntry } from "../analysis/security";
 import { isScannableExtension } from "../analysis/security";
@@ -999,11 +999,12 @@ function collectInfoFindings(info: ElectronInfo, push: FindingPush): void {
 	collectFuseFindings(info, push);
 	collectIntegrityFindings(info, push);
 
-	if (info.sourceMaps.length > 0) {
+	const sourceMapCount = info.sourceMaps.length;
+	if (sourceMapCount > 0) {
 		push({
 			severity: "info",
 			category: "electron-integrity",
-			message: `Shipped source maps (${info.sourceMaps.length}) expose original source`,
+			message: `${formatCount(sourceMapCount, "shipped source map")} ${plural(sourceMapCount, "exposes", "expose")} original source`,
 			evidence: info.sourceMaps.slice(0, 3).join(", "),
 			source: "app.asar"
 		});
