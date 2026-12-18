@@ -561,6 +561,31 @@ describe("parseLoadCommands", () => {
 		expect(result.uuid).toBe("11223344-5566-7788-99AA-BBCCDDEEFF00");
 	});
 
+	it("keeps earlier commands when a later one is malformed", () => {
+		const seg = buildSegment64({
+			segname: "__DATA",
+			vmaddr: 0n,
+			vmsize: 0n,
+			fileoff: 0n,
+			filesize: 0n,
+			maxprot: 3,
+			initprot: 3,
+			flags: 0,
+			sections: []
+		});
+		new DataView(seg).setUint32(64, 0xffffffff, true); // nsects far beyond cmdsize
+		const uuid = buildUUID(new Array(16).fill(0xab));
+		const overrun = buildGenericCommand(0x99, 16);
+		new DataView(overrun).setUint32(4, 0x10000, true); // cmdsize past end of file
+
+		const combined = concat(seg, uuid, overrun);
+		const result = parseLoadCommands(combined, 0, 10, 0x100000, true);
+
+		expect(result.segments[0]!.sections).toHaveLength(0);
+		expect(result.uuid).toBe("ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB");
+		expect(result.loadCommands).toHaveLength(2);
+	});
+
 	it("parses multiple load commands in sequence", () => {
 		const seg = buildSegment64({
 			segname: "__TEXT",
