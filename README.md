@@ -44,7 +44,7 @@ File type is detected automatically by magic bytes.
 
 - **Tabbed multi-file sessions** — open multiple files simultaneously in separate tabs, each with independent analysis state (scroll position, filters, search, and tree expansions are per tab)
 - **Multi-binary switching** — select between main app, frameworks, extensions, multiple dylibs in a DEB, or every binary found in a folder
-- **Cross-binary search** — search Objective-C classes, strings, symbols, or libraries across all binaries in a container at once
+- **Cross-binary search** — search Objective-C classes, Swift types, strings, symbols, or libraries across all binaries in a container at once
 - **Fat binary architecture selector** — choose which slice to analyse in universal binaries
 - **Jailbreak tweak detection** — identifies binaries linking hooking frameworks (Substrate, Libhooker, Substitute, ElleKit) and marks them as tweaks in the dependency graph
 - **FairPlay encryption detection** — warns when a binary is still encrypted (App Store builds) and leaves name-based sections (strings, Objective-C, Swift) empty rather than showing ciphertext
@@ -91,7 +91,7 @@ bun run build
 bun run build:main       # Main process (TypeScript → dist/main/)
 bun run build:preload    # Preload script (TypeScript → dist/preload/)
 bun run build:renderer   # Renderer bundle (TypeScript → dist/renderer/)
-bun run build:css        # Copy stylesheets to dist/renderer/
+bun run build:css        # Concatenate stylesheets into dist/renderer/index.css
 bun run build:mcp        # MCP server (TypeScript → dist/mcp/)
 bun run build:cli        # Standalone CLI (TypeScript → dist/cli/)
 ```
@@ -175,7 +175,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 
 **`get_section` sections:** `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `security`, `files`, `hooks`, `size`
 
-All query tools (`get_overview`, `get_section`, `search`, `get_library_graph`, `search_hex`, `switch_binary`) accept an optional `path` parameter to target a specific analysis session. When omitted, they default to the last analysed file.
+Every tool except `analyse_file` accepts an optional `path` parameter to target a specific analysis session. When omitted, it defaults to the last analysed file.
 
 `get_overview`, `get_section`, `read_hex`, and `search_hex` also accept an optional `binary` index (from `overview.ipa.binaries`) to query any binary in the container directly, without `switch_binary` changing the active one.
 
@@ -204,7 +204,7 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 - All analysis runs locally, offline, with no network requests
 - The app does not need to be open — the MCP server is fully standalone
 - The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
-- Large sections (strings, symbols, objc, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`
+- Large sections (strings, symbols, objc, swift, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`
 - Symbol entries include a `demangled` field with the readable name for Swift symbols; the original `name` is preserved as-is
 - Extracted IPA/DEB content is cached in `~/.appinspect/cache/` so re-analysing the same file skips extraction
 - Settings are shared with the desktop app (`~/.appinspect/appinspect-settings.json`), with sensible defaults if no settings file exists
@@ -263,12 +263,15 @@ The machine-readable payload goes to stdout (or `--out <path>`); progress goes t
 
 ```
 src/
+  cli/               # Standalone CLI (JSON and SARIF output)
   main/              # Electron main process
     analysis/        # Orchestrator, security scan engine
     deb/             # DEB archive extraction
     electron/        # Electron detection, ASAR parsing, fuse + archive scanning
+    export/          # JSON, SARIF and ObjC header export
     ipc/             # IPC handlers
     ipa/             # IPA extraction
+    static-library/  # Static library (.a) archive parsing
     xcframework/     # XCFramework slice discovery
     parser/          # Mach-O parsing (headers, load commands, strings,
                      #   symbols, ObjC + Swift metadata, code signatures, xrefs,
