@@ -1438,6 +1438,21 @@ describe("scanElectron renderer detection", () => {
 		expect(scanPrefs("<html><!-- <webview allowpopups> --></html>", "app.asar/index.html")).toEqual([]);
 	});
 
+	it("does not treat a URL's // on a long minified line as a comment", () => {
+		// The scan window starts exactly at the URL's `//`, 200 characters before the match
+		const rest = '";new BrowserWindow({webPreferences:{';
+		const content = `const u="https://${"a".repeat(198 - rest.length)}${rest}nodeIntegration:!0}})`;
+		expect(scanPrefs(content)[0]?.evidence).toBe("nodeIntegration:!0");
+	});
+
+	it("only applies HTML comment rules to HTML files", () => {
+		expect(scanPrefs('const open="<!--";const prefs={nodeIntegration:true}')[0]?.evidence).toBe(
+			"nodeIntegration:true"
+		);
+		const html = scanPrefs("<!-- note --> <webview allowpopups>", "app.asar/index.html");
+		expect(html[0]?.evidence).toBe("<webview allowpopups");
+	});
+
 	it("only scans configuration-capable extensions", () => {
 		expect(scanPrefs("nodeIntegration: true", "app.asar/README.txt")).toEqual([]);
 		const [finding] = scanPrefs("nodeIntegrationInWorker: !0", "app.asar/main.mjs");
