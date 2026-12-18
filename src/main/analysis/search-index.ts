@@ -13,7 +13,7 @@ export interface BinarySearchIndex {
 	swift: string[];
 }
 
-export type SearchableSection = "objc" | "strings" | "symbols" | "libraries" | "swift";
+export type { SearchableSection } from "../../shared/ipc-types";
 
 export interface CrossBinarySearchResult {
 	binaryIndex: number;

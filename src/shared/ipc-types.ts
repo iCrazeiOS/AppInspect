@@ -136,7 +136,10 @@ export interface CrossBinarySearchResult {
 	symbolType?: string;
 }
 
-export type SearchableSection = "objc" | "strings" | "symbols" | "libraries" | "swift";
+/** Sections search-all-binaries and the MCP search tool can search */
+export const SEARCHABLE_SECTIONS = ["objc", "strings", "symbols", "libraries", "swift"] as const;
+
+export type SearchableSection = (typeof SEARCHABLE_SECTIONS)[number];
 
 export type SectionName = SectionData["section"];
 
