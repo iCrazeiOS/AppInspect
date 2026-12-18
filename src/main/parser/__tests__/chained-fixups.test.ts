@@ -84,13 +84,24 @@ interface FixupFixtureOpts {
 	/** Which slot index each segmentFixups entry maps to. */
 	segSlots: number[];
 	/** Imports to encode. */
-	imports?: Array<{ lib_ordinal: number; weak: boolean; symbolName: string }>;
+	imports?: Array<{ lib_ordinal: number; weak: boolean; symbolName: string; addend?: number }>;
 	/** DYLD_CHAINED_IMPORT format: 1 = 4 bytes, 2 = 8 bytes, 3 = 16 bytes. */
 	importsFormat?: 1 | 2 | 3;
+	/** pointer_format of every segment; defaults to DYLD_CHAINED_PTR_64_OFFSET. */
+	pointerFormat?: number;
 }
 
 function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
-	const { dataOffset, segmentFixups, totalSegCount, segSlots, imports = [], importsFormat = 1 } = opts;
+	const {
+		dataOffset,
+		segmentFixups,
+		totalSegCount,
+		segSlots,
+		imports = [],
+		importsFormat = 1,
+		pointerFormat = DYLD_CHAINED_PTR_64_OFFSET
+	} = opts;
+	const arm64e = pointerFormat !== DYLD_CHAINED_PTR_64_OFFSET && pointerFormat !== 2;
 
 	// We'll allocate a large-enough buffer and fill it in.
 	const bufSize = 32768;
@@ -166,7 +177,7 @@ function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
 
 		view.setUint32(abs, startsInSegSize, le); // size
 		view.setUint16(abs + 4, sf.pageSize, le); // page_size
-		view.setUint16(abs + 6, DYLD_CHAINED_PTR_64_OFFSET, le); // pointer_format
+		view.setUint16(abs + 6, pointerFormat, le); // pointer_format
 		view.setBigUint64(abs + 8, BigInt(sf.vmOffset ?? sf.segmentOffset), le); // segment_offset
 		view.setUint32(abs + 16, 0, le); // max_valid_pointer
 		view.setUint16(abs + 20, sf.pages.length, le); // page_count
@@ -190,9 +201,9 @@ function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
 				view.setBigUint64(entryOffset, page.entries[e]!, le);
 				// Calculate next delta from the entry itself to advance
 				const raw = page.entries[e]!;
-				const next = Number((raw >> 51n) & 0xfffn);
+				const next = Number((raw >> 51n) & (arm64e ? 0x7ffn : 0xfffn));
 				if (next === 0) break;
-				entryOffset += next * 4;
+				entryOffset += next * (arm64e ? 8 : 4);
 			}
 		}
 	}
@@ -209,13 +220,13 @@ function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
 				(imp.weak ? 1n << 16n : 0n) |
 				(BigInt(nameOffset & 0xffffffff) << 32n);
 			view.setBigUint64(entryOffset, raw, le);
-			view.setBigUint64(entryOffset + 8, 0n, le); // addend
+			view.setBigInt64(entryOffset + 8, BigInt(imp.addend ?? 0), le); // addend
 			continue;
 		}
 
 		const raw = (imp.lib_ordinal & 0xff) | ((imp.weak ? 1 : 0) << 8) | ((nameOffset & 0x7fffff) << 9);
 		view.setUint32(entryOffset, raw, le);
-		if (importsFormat === 2) view.setInt32(entryOffset + 4, 0, le); // addend
+		if (importsFormat === 2) view.setInt32(entryOffset + 4, imp.addend ?? 0, le); // addend
 	}
 
 	// ── Write symbols table ──
@@ -464,6 +475,75 @@ describe("chained-fixups", () => {
 			const bind = result.bindMap.get(segOffset)!;
 			expect(bind.ordinal).toBe(1);
 			expect(bind.symbolName).toBe("_bar");
+		});
+
+		it("adds the import table's addend to every bind of that import", () => {
+			const segOffset = 4096;
+			const buf = buildFixupFixture({
+				dataOffset: 256,
+				segmentFixups: [
+					{
+						segmentOffset: segOffset,
+						pageSize: 4096,
+						pages: [{ startOffset: 0, entries: [encodeBind(0, 4n, 0)] }]
+					}
+				],
+				totalSegCount: 1,
+				segSlots: [0],
+				importsFormat: 2,
+				imports: [{ lib_ordinal: 1, weak: false, symbolName: "_vtable", addend: 16 }]
+			});
+			const result = buildFixupMap(buf, 256, 512, [dummySegment("__DATA", BigInt(segOffset))], true);
+			expect(result.bindMap.get(segOffset)!.addend).toBe(20n);
+		});
+
+		describe("arm64e formats", () => {
+			const segOffset = 4096;
+			const textBase = 0x100000000n;
+			// bind(62) / auth(63) flags and the 11-bit next field shared by every arm64e pointer
+			const BIND = 1n << 62n;
+			const AUTH = 1n << 63n;
+			const next = (n: number) => BigInt(n) << 51n;
+
+			function fixupsFor(pointerFormat: number, entries: bigint[], imports: FixupFixtureOpts["imports"] = []) {
+				const buf = buildFixupFixture({
+					dataOffset: 256,
+					segmentFixups: [{ segmentOffset: segOffset, pageSize: 4096, pages: [{ startOffset: 0, entries }] }],
+					totalSegCount: 2,
+					segSlots: [1],
+					pointerFormat,
+					importsFormat: 2,
+					imports
+				});
+				const text = { ...dummySegment("__TEXT", 0n), vmaddr: textBase };
+				return buildFixupMap(buf, 256, 512, [text, dummySegment("__DATA", BigInt(segOffset))], true);
+			}
+
+			it("rebases userland formats from the image base and keeps 24-bit bind ordinals", () => {
+				const result = fixupsFor(12, [
+					0x1234n | (0x80n << 43n) | next(1), // plain rebase: offset 0x1234, high8 0x80
+					AUTH | 0x2000n | next(1), // auth rebase: offset 0x2000
+					BIND | 0x10001n // bind to ordinal 0x10001, beyond 16 bits
+				]);
+				expect(result.rebaseMap.get(segOffset)).toBe((textBase + 0x1234n) | (0x80n << 56n));
+				expect(result.rebaseMap.get(segOffset + 8)).toBe(textBase + 0x2000n);
+				expect(result.bindMap.get(segOffset + 16)!.ordinal).toBe(0x10001);
+			});
+
+			it("keeps format 1 plain rebases as vmaddrs and 16-bit bind ordinals", () => {
+				const result = fixupsFor(1, [(textBase + 0x1234n) | next(1), BIND | 0x10001n]);
+				expect(result.rebaseMap.get(segOffset)).toBe(textBase + 0x1234n);
+				expect(result.bindMap.get(segOffset + 8)!.ordinal).toBe(1);
+			});
+
+			it("reads plain bind addends from bits 32-50 and adds the import's addend", () => {
+				const imports = [{ lib_ordinal: 1, weak: false, symbolName: "_vtable", addend: 16 }];
+				const minus8 = 0x80000n - 8n; // -8 as a 19-bit two's complement value
+				const result = fixupsFor(12, [BIND | (minus8 << 32n) | next(1), AUTH | BIND], imports);
+				expect(result.bindMap.get(segOffset)).toEqual({ ordinal: 0, symbolName: "_vtable", addend: 8n });
+				// Auth binds have no addend field of their own
+				expect(result.bindMap.get(segOffset + 8)!.addend).toBe(16n);
+			});
 		});
 
 		it("skips pages with DYLD_CHAINED_PTR_START_NONE", () => {
