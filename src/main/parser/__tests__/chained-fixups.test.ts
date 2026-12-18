@@ -70,6 +70,7 @@ interface FixupFixtureOpts {
 	/** Segments with fixups. */
 	segmentFixups: Array<{
 		segmentOffset: number; // file offset of the segment
+		vmOffset?: number; // segment_offset field (VM offset from image base); defaults to segmentOffset
 		pageSize: number;
 		pages: Array<{
 			/** Offset within page of the first fixup, or DYLD_CHAINED_PTR_START_NONE */
@@ -166,7 +167,7 @@ function buildFixupFixture(opts: FixupFixtureOpts): ArrayBuffer {
 		view.setUint32(abs, startsInSegSize, le); // size
 		view.setUint16(abs + 4, sf.pageSize, le); // page_size
 		view.setUint16(abs + 6, DYLD_CHAINED_PTR_64_OFFSET, le); // pointer_format
-		view.setBigUint64(abs + 8, BigInt(sf.segmentOffset), le); // segment_offset
+		view.setBigUint64(abs + 8, BigInt(sf.vmOffset ?? sf.segmentOffset), le); // segment_offset
 		view.setUint32(abs + 16, 0, le); // max_valid_pointer
 		view.setUint16(abs + 20, sf.pages.length, le); // page_count
 
@@ -525,6 +526,31 @@ describe("chained-fixups", () => {
 
 			expect(result.rebaseMap.size).toBe(1);
 			expect(result.rebaseMap.get(segOffset)).toBe(0xbbbbn);
+		});
+
+		it("locates pages by the segment's file offset, not its VM offset", () => {
+			const segOffset = 4096;
+			const entry = encodeRebase(0xccccn, 0n, 0);
+
+			const buf = buildFixupFixture({
+				dataOffset: 256,
+				segmentFixups: [
+					{
+						segmentOffset: segOffset,
+						vmOffset: 0x8000,
+						pageSize: 4096,
+						pages: [{ startOffset: 8, entries: [entry] }]
+					}
+				],
+				totalSegCount: 2,
+				segSlots: [1]
+			});
+
+			const segments = [dummySegment("__TEXT", 0n), dummySegment("__DATA", BigInt(segOffset))];
+			segments[1]!.vmaddr = 0x8000n;
+			const result = buildFixupMap(buf, 256, 512, segments, true);
+
+			expect([...result.rebaseMap.keys()]).toEqual([segOffset + 8]);
 		});
 
 		it("handles mixed rebase and bind entries in a chain", () => {
