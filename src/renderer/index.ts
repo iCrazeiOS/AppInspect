@@ -39,7 +39,7 @@ import { renderElectron } from "./tabs/electron";
 import { renderEntitlements } from "./tabs/entitlements";
 import { renderFiles } from "./tabs/files";
 import { renderHeaders } from "./tabs/headers";
-import { renderHex } from "./tabs/hex";
+import { cleanupHexSession, renderHex } from "./tabs/hex";
 import { renderHooks } from "./tabs/hooks";
 import { cleanupLibrariesSession, renderLibraries } from "./tabs/libraries";
 import { renderObjC } from "./tabs/objc";
@@ -948,6 +948,7 @@ function closeFileTab(sessionId: string): void {
 	clearPendingTargets(sessionId);
 	cleanupLibrariesSession(sessionId);
 	cleanupSizeSession(sessionId);
+	cleanupHexSession(sessionId);
 	parkedPanels.delete(sessionId);
 
 	if (activeFileTabId === null || activeFileTabId === sessionId) {
