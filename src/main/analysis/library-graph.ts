@@ -55,7 +55,6 @@ export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPrefe
 
 		// Handle fat binary — use the requested slice, else arm64, else first arch
 		const fatResult = parseFatHeader(buffer);
-		const headerOffset = 0;
 		if (fatResult.ok) {
 			const requested = preferredArch ? fatResult.data.find((a) => archMatches(a, preferredArch)) : undefined;
 			const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
@@ -65,7 +64,7 @@ export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPrefe
 			}
 		}
 
-		const headerResult = parseMachOHeader(buffer, headerOffset);
+		const headerResult = parseMachOHeader(buffer, 0);
 		if (!headerResult.ok) return [];
 
 		const machO = headerResult.data;

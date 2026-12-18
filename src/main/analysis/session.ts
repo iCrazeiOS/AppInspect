@@ -32,7 +32,6 @@ import type {
 	SizeTreeNode
 } from "../../shared/types";
 import type { DEBBinaryInfo } from "../deb/extractor";
-import { extractDEB } from "../deb/extractor";
 import type { AsarArchive, AsarExtractSummary } from "../electron/asar";
 import { extractAsarArchive, readAsarFile as readAsarArchiveFile, readAsarHeader } from "../electron/asar";
 import { detectElectron } from "../electron/detect";
@@ -59,7 +58,12 @@ import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
 import { analyseBinaryFile, binaryOverviewFields, buildAnalysisResult, yieldToEventLoop } from "./binary-pipeline";
 import { extractLocalisationStrings, readBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
-import { assembleBinaryList, extractStaticLibraryToCache, scanAdditionalBinaries } from "./containers/shared";
+import {
+	assembleBinaryList,
+	extractDebToCache,
+	extractStaticLibraryToCache,
+	scanAdditionalBinaries
+} from "./containers/shared";
 import { convertEntitlements } from "./conversion";
 import { findBundleDebugArtifacts } from "./debug-artifacts";
 import { buildFilePreview, readFilePreview } from "./file-preview";
@@ -850,22 +854,9 @@ export class AnalysisSession {
 		this.filePath = debPath;
 
 		// Step 1: Extract DEB (skip if a valid cache exists)
-		const cacheDir = getCacheDir(debPath);
-		const ext = await extractToCache(cacheDir, (dest) => {
-			progressCallback("Extracting DEB package...", 0);
-			return extractDEB(debPath, dest);
-		});
+		const extraction = await extractDebToCache(debPath, () => progressCallback("Extracting DEB package...", 0));
 
-		if (!ext.cached && !ext.result.success) {
-			throw new Error(ext.result.error);
-		}
-
-		// Re-derive metadata from the stable cache directory.
-		// Data is already extracted so this just parses control + discovers binaries.
-		const extraction = await extractDEB(debPath, cacheDir);
-		if (!extraction.success) throw new Error(extraction.error);
-
-		this.extractedDir = cacheDir;
+		this.extractedDir = extraction.extractedDir;
 		this.appBundlePath = extraction.dataDir;
 
 		// Convert DEB binaries to BinaryInfo for the binary selector

@@ -3,13 +3,14 @@
  *
  * Blocks several container drivers share: an optional secondary-binary
  * security sweep, the binary list assembled for the overview, and extracting
- * a static library's object files into the cache.
+ * a DEB package or a static library's object files into the cache.
  */
 
 import * as fs from "node:fs";
 
 import type { ArchPreference } from "../../../shared/arch";
 import type { BinaryInfo as ContainerBinary, SecurityFinding } from "../../../shared/types";
+import { type DEBExtractionResult, extractDEB } from "../../deb/extractor";
 import type { BinaryInfo } from "../../ipa/extractor";
 import { loadSettings } from "../../settings";
 import { extractStaticLibrary } from "../../static-library/extractor";
@@ -66,6 +67,26 @@ export function assembleBinaryList(binaries: BinaryInfo[]): ContainerBinary[] {
 			}
 		})()
 	}));
+}
+
+/**
+ * Extract a DEB package into its cache directory (reusing a previous extraction)
+ * and return its control metadata and binaries. `onExtract` runs only when the
+ * package is actually unpacked. Throws when extraction fails.
+ */
+export async function extractDebToCache(debPath: string, onExtract?: () => void): Promise<DEBExtractionResult> {
+	const cacheDir = getCacheDir(debPath);
+	const ext = await extractToCache(cacheDir, (dest) => {
+		onExtract?.();
+		return extractDEB(debPath, dest);
+	});
+	if (!ext.cached && !ext.result.success) throw new Error(ext.result.error);
+
+	// Re-derive metadata from the stable cache directory (also supplies dataDir on a hit).
+	// Data is already extracted, so this just parses control + discovers binaries.
+	const extraction = await extractDEB(debPath, cacheDir);
+	if (!extraction.success) throw new Error(extraction.error);
+	return extraction;
 }
 
 /**

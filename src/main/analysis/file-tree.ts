@@ -32,7 +32,7 @@ function buildTree(dirPath: string): FileEntry[] {
 			}
 
 			if (entry.isDirectory()) {
-				const children = buildFileTree(fullPath);
+				const children = buildTree(fullPath);
 				let size = 0;
 				// Ignore the directory's own mtime: extraction tools often stamp it
 				// with the unpack time, so the contents are more meaningful.
