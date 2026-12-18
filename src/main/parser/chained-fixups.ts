@@ -8,6 +8,7 @@
  * Reference: <mach-o/fixup-chains.h> in the macOS SDK.
  */
 
+import type { BindEntry } from "./classic-fixups";
 import type { Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
 
@@ -62,7 +63,7 @@ export interface ChainedImport {
 
 export interface ChainedFixupsResult {
 	rebaseMap: Map<number, bigint>;
-	bindMap: Map<number, { ordinal: number; symbolName: string; addend: bigint }>;
+	bindMap: Map<number, BindEntry>;
 }
 
 // ── Parser ───────────────────────────────────────────────────────────
@@ -169,7 +170,7 @@ function walkChain(
 	le: boolean,
 	imports: ChainedImport[],
 	rebaseMap: Map<number, bigint>,
-	bindMap: Map<number, { ordinal: number; symbolName: string; addend: bigint }>,
+	bindMap: Map<number, BindEntry>,
 	imageBase: bigint,
 	isOffset: boolean
 ): void {
@@ -243,7 +244,7 @@ function walkChainArm64e(
 	le: boolean,
 	imports: ChainedImport[],
 	rebaseMap: Map<number, bigint>,
-	bindMap: Map<number, { ordinal: number; symbolName: string; addend: bigint }>,
+	bindMap: Map<number, BindEntry>,
 	imageBase: bigint
 ): void {
 	let currentOffset = startOffset;
@@ -372,7 +373,7 @@ export function buildFixupMap(
 	}
 
 	const rebaseMap = new Map<number, bigint>();
-	const bindMap = new Map<number, { ordinal: number; symbolName: string; addend: bigint }>();
+	const bindMap = new Map<number, BindEntry>();
 
 	// Compute image base (preferred load address = __TEXT vmaddr) for offset-based formats
 	let imageBase = 0n;
