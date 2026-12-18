@@ -160,8 +160,8 @@ export function parseMachOHeader(buffer: ArrayBuffer, offset: number = 0): Resul
 	}
 
 	const view = new DataView(buffer);
-	const rawMagicBE = view.getUint32(offset, false); // read big-endian first
-	const rawMagicLE = view.getUint32(offset, true); // also try little-endian
+	// Each magic and its byte-swapped twin is checked, so one big-endian read covers both orders
+	const rawMagicBE = view.getUint32(offset, false);
 
 	// Determine bitness and endianness from magic
 	let littleEndian: boolean;
@@ -181,14 +181,6 @@ export function parseMachOHeader(buffer: ArrayBuffer, offset: number = 0): Resul
 		is64Bit = false;
 	} else if (rawMagicBE === MH_CIGAM) {
 		// 32-bit swapped magic, little-endian
-		littleEndian = true;
-		is64Bit = false;
-	} else if (rawMagicLE === MH_MAGIC_64) {
-		// Little-endian read got 64-bit magic
-		littleEndian = true;
-		is64Bit = true;
-	} else if (rawMagicLE === MH_MAGIC) {
-		// Little-endian read got 32-bit magic
 		littleEndian = true;
 		is64Bit = false;
 	} else {
@@ -237,11 +229,13 @@ export function isMachOFile(filePath: string): boolean {
 	try {
 		const fd = fs.openSync(filePath, "r");
 		const buf = Buffer.alloc(4);
-		fs.readSync(fd, buf, 0, 4, 0);
-		fs.closeSync(fd);
-		const magic = buf.readUInt32BE(0);
-		const magicLE = buf.readUInt32LE(0);
-		return MACHO_MAGICS.has(magic) || MACHO_MAGICS.has(magicLE);
+		try {
+			fs.readSync(fd, buf, 0, 4, 0);
+		} finally {
+			fs.closeSync(fd);
+		}
+		// MACHO_MAGICS holds each magic and its byte-swapped twin, so one read order suffices
+		return MACHO_MAGICS.has(buf.readUInt32BE(0));
 	} catch {
 		return false;
 	}
