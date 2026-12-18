@@ -94,6 +94,40 @@ describe("buildClassicBindMap", () => {
 		expect(map.get(0x8)?.symbolName).toBe("_sym");
 	});
 
+	it("stops a times/skip loop with a huge count at the segment end", () => {
+		const bytes = [
+			...symbol("_sym"),
+			SET_SEGMENT_AND_OFFSET_ULEB | 0,
+			0x00,
+			DO_BIND_ULEB_TIMES_SKIPPING_ULEB,
+			0x80,
+			0x80,
+			0x80,
+			0x80,
+			0x01, // count 2^28
+			0x00, // skip
+			DONE
+		];
+		// Pad the file past the segment so the file-size cap doesn't mask the segment-end stop.
+		const file = new Uint8Array(0x2000);
+		file.set(bytes);
+		const map = buildClassicBindMap(
+			file.buffer,
+			{
+				bindOff: 0,
+				bindSize: bytes.length,
+				weakBindOff: 0,
+				weakBindSize: 0,
+				lazyBindOff: 0,
+				lazyBindSize: 0
+			},
+			[seg(0)],
+			true
+		);
+		// seg() spans 0x1000 bytes → 0x200 pointer slots
+		expect(map.size).toBe(0x200);
+	});
+
 	it("returns an empty map when there is no bind info", () => {
 		expect(buildClassicBindMap(new ArrayBuffer(0), null, [], true).size).toBe(0);
 	});
