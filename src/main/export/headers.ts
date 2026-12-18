@@ -129,7 +129,27 @@ function banner(fileName: string, binaryName?: string): string[] {
 	return lines;
 }
 
-function importSection(imports: string[], classForwards: string[], protocolForwards: string[]) {
+/** Import exported headers for a class and protocols, forward-declaring the rest. */
+function importSection(
+	className: string | undefined,
+	protocols: string[],
+	classFiles: Map<string, string>,
+	protocolFiles: Map<string, string>
+): string[] {
+	const imports: string[] = [];
+	const classForwards: string[] = [];
+	const protocolForwards: string[] = [];
+	if (className) {
+		const classFile = classFiles.get(className);
+		if (classFile) imports.push(classFile);
+		else classForwards.push(className);
+	}
+	for (const protocol of protocols) {
+		const protocolFile = protocolFiles.get(protocol);
+		if (protocolFile) imports.push(protocolFile);
+		else protocolForwards.push(protocol);
+	}
+
 	const lines: string[] = ["#import <Foundation/Foundation.h>"];
 	for (const file of imports.sort()) lines.push(`#import "${file}"`);
 	if (imports.length > 0) lines.push("");
@@ -175,26 +195,11 @@ function classHeader(
 	protocolFiles: Map<string, string>,
 	binaryName?: string
 ): string {
-	const imports: string[] = [];
-	const classForwards: string[] = [];
-	const protocolForwards: string[] = [];
 	const protocols = [...new Set((cls.protocols ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-
 	const superclass = cls.superclass?.trim();
-	if (superclass) {
-		const superFile = classFiles.get(superclass);
-		if (superFile) imports.push(superFile);
-		else classForwards.push(superclass);
-	}
-
-	for (const protocol of protocols) {
-		const protocolFile = protocolFiles.get(protocol);
-		if (protocolFile) imports.push(protocolFile);
-		else protocolForwards.push(protocol);
-	}
 
 	const lines = banner(fileName, binaryName);
-	lines.push(...importSection(imports, classForwards, protocolForwards));
+	lines.push(...importSection(superclass, protocols, classFiles, protocolFiles));
 
 	let declaration = `@interface ${cls.name}`;
 	if (superclass) declaration += ` : ${superclass}`;
@@ -212,15 +217,21 @@ function classHeader(
 	return lines.join("\n");
 }
 
-/** Build a category header: `@interface Class (Category) ... @end`. */
-function categoryHeader(category: ObjCCategory, fileName: string, binaryName?: string): string {
+/**
+ * Build a category header: `@interface Class (Category) ... @end`. A category needs the
+ * class's full interface, so the class header is imported when it was exported.
+ */
+function categoryHeader(
+	category: ObjCCategory,
+	fileName: string,
+	classFiles: Map<string, string>,
+	protocolFiles: Map<string, string>,
+	binaryName?: string
+): string {
 	const protocols = [...new Set(category.protocols.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 	const lines = banner(fileName, binaryName);
-	lines.push("#import <Foundation/Foundation.h>", "");
-	if (category.className) lines.push(`@class ${category.className};`);
-	for (const name of protocols) lines.push(`@protocol ${name};`);
-	if (category.className || protocols.length > 0) lines.push("");
+	lines.push(...importSection(category.className, protocols, classFiles, protocolFiles));
 
 	let declaration = `@interface ${category.className} (${category.name})`;
 	if (protocols.length > 0) declaration += ` <${protocols.join(", ")}>`;
@@ -248,16 +259,8 @@ function protocolHeader(
 		.filter((parent) => parent !== name)
 		.sort((a, b) => a.localeCompare(b));
 
-	const imports: string[] = [];
-	const protocolForwards: string[] = [];
-	for (const parent of inherited) {
-		const parentFile = protocolFiles.get(parent);
-		if (parentFile) imports.push(parentFile);
-		else protocolForwards.push(parent);
-	}
-
 	const lines = banner(fileName, binaryName);
-	lines.push(...importSection(imports, [], protocolForwards));
+	lines.push(...importSection(undefined, inherited, new Map(), protocolFiles));
 
 	let declaration = `@protocol ${name}`;
 	if (inherited.length > 0) declaration += ` <${inherited.join(", ")}>`;
@@ -361,7 +364,10 @@ export function buildHeaders({
 		.sort((a, b) => `${a.className}+${a.name}`.localeCompare(`${b.className}+${b.name}`));
 	for (const category of sortedCategories) {
 		const fileName = allocate(`${category.className}+${category.name}`);
-		files.push({ name: fileName, content: categoryHeader(category, fileName, binaryName) });
+		files.push({
+			name: fileName,
+			content: categoryHeader(category, fileName, classFiles, protocolFiles, binaryName)
+		});
 	}
 
 	return files;
