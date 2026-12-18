@@ -3,7 +3,8 @@
  *
  * Parses the dyld chained fixups data structure to resolve rebased pointers
  * and bind entries in __DATA segments. Supports DYLD_CHAINED_PTR_ARM64E (1),
- * DYLD_CHAINED_PTR_64 (2) and DYLD_CHAINED_PTR_64_OFFSET (6).
+ * DYLD_CHAINED_PTR_64 (2), DYLD_CHAINED_PTR_64_OFFSET (6), DYLD_CHAINED_PTR_ARM64E_USERLAND (9)
+ * and DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12).
  *
  * Reference: <mach-o/fixup-chains.h> in the macOS SDK.
  */
@@ -23,13 +24,19 @@ export const DYLD_CHAINED_PTR_64 = 2;
 /** Pointer format: DYLD_CHAINED_PTR_64_OFFSET (image-base-relative targets) */
 export const DYLD_CHAINED_PTR_64_OFFSET = 6;
 
+/** Pointer format: DYLD_CHAINED_PTR_ARM64E_USERLAND (arm64e with image-base-relative rebases) */
+export const DYLD_CHAINED_PTR_ARM64E_USERLAND = 9;
+
+/** Pointer format: DYLD_CHAINED_PTR_ARM64E_USERLAND24 (as USERLAND, with 24-bit bind ordinals) */
+export const DYLD_CHAINED_PTR_ARM64E_USERLAND24 = 12;
+
 /** Sentinel: no fixups in this page */
 export const DYLD_CHAINED_PTR_START_NONE = 0xffff;
 
 /** Stride for DYLD_CHAINED_PTR_64 and DYLD_CHAINED_PTR_64_OFFSET */
 const STRIDE_64 = 4;
 
-/** Stride for DYLD_CHAINED_PTR_ARM64E */
+/** Stride for the arm64e formats */
 const STRIDE_ARM64E = 8;
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -59,6 +66,8 @@ export interface ChainedImport {
 	weak_import: boolean;
 	name_offset: number;
 	symbolName: string;
+	/** Added to every bind of this import (DYLD_CHAINED_IMPORT_ADDEND / ADDEND64), else 0 */
+	addend: bigint;
 }
 
 export interface ChainedFixupsResult {
@@ -136,17 +145,20 @@ function parseImports(
 		let lib_ordinal: number;
 		let weak_import: boolean;
 		let name_offset: number;
+		let addend = 0n;
 
 		if (importsFormat === 3) {
 			const raw = view.getBigUint64(entryOffset, le);
 			lib_ordinal = Number(raw & 0xffffn); // bits 0-15
 			weak_import = ((raw >> 16n) & 1n) === 1n; // bit 16
 			name_offset = Number((raw >> 32n) & 0xffffffffn); // bits 32-63
+			addend = view.getBigInt64(entryOffset + 8, le);
 		} else {
 			const raw = view.getUint32(entryOffset, le);
 			lib_ordinal = raw & 0xff; // bits 0-7
 			weak_import = ((raw >> 8) & 1) === 1; // bit 8
 			name_offset = (raw >>> 9) & 0x7fffff; // bits 9-31
+			if (importsFormat === 2) addend = BigInt(view.getInt32(entryOffset + 4, le));
 		}
 
 		// Read null-terminated symbol name
@@ -154,10 +166,20 @@ function parseImports(
 		const maxLen = view.byteLength - nameStart;
 		const symbolName = maxLen > 0 ? readCString(view, nameStart, Math.min(maxLen, 4096)) : "";
 
-		imports.push({ lib_ordinal, weak_import, name_offset, symbolName });
+		imports.push({ lib_ordinal, weak_import, name_offset, symbolName, addend });
 	}
 
 	return imports;
+}
+
+/** A bind to import `ordinal`; dyld adds the import's own addend to the pointer's. */
+function bindEntry(imports: ChainedImport[], ordinal: number, pointerAddend: bigint): BindEntry {
+	const target = imports[ordinal];
+	return {
+		ordinal,
+		symbolName: target?.symbolName ?? `<unknown_ordinal_${ordinal}>`,
+		addend: (target?.addend ?? 0n) + pointerAddend
+	};
 }
 
 /**
@@ -222,9 +244,7 @@ function walkChain(
 			const addend = (raw >> 24n) & 0xffn; // bits 24-31 (8 bits, unsigned)
 			const next = Number((raw >> 51n) & 0xfffn); // bits 51-62
 
-			const symbolName = ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
-
-			bindMap.set(currentOffset, { ordinal, symbolName, addend });
+			bindMap.set(currentOffset, bindEntry(imports, ordinal, addend));
 
 			if (next === 0) break;
 			currentOffset += next * STRIDE_64;
@@ -233,10 +253,10 @@ function walkChain(
 }
 
 /**
- * Walk a fixup chain for DYLD_CHAINED_PTR_ARM64E (format 1).
- * ARM64E has authenticated and non-authenticated variants for both
- * rebase and bind, distinguished by the auth bit (bit 32).
- * Stride is 8 bytes.
+ * Walk a fixup chain for the arm64e formats (1, 9 and 12). Each has authenticated and plain
+ * variants of rebase and bind, distinguished by the auth bit (63); stride is 8 bytes.
+ * Format 1 stores plain rebase targets as vmaddrs, the userland formats as offsets from the
+ * image base; format 12 widens bind ordinals from 16 to 24 bits.
  */
 function walkChainArm64e(
 	view: DataView,
@@ -245,8 +265,11 @@ function walkChainArm64e(
 	imports: ChainedImport[],
 	rebaseMap: Map<number, bigint>,
 	bindMap: Map<number, BindEntry>,
-	imageBase: bigint
+	imageBase: bigint,
+	format: number
 ): void {
+	const rebaseBase = format === DYLD_CHAINED_PTR_ARM64E ? 0n : imageBase;
+	const ordinalMask = format === DYLD_CHAINED_PTR_ARM64E_USERLAND24 ? 0xffffffn : 0xffffn;
 	let currentOffset = startOffset;
 	const maxIterations = 1_000_000;
 	let iterations = 0;
@@ -258,52 +281,30 @@ function walkChainArm64e(
 		const raw = view.getBigUint64(currentOffset, le);
 		const bind = (raw >> 62n) & 1n;
 		const auth = (raw >> 63n) & 1n;
+		const next = Number((raw >> 51n) & 0x7ffn);
 
-		if (bind === 0n) {
-			// Rebase
-			if (auth === 1n) {
-				// Auth rebase: target(32) | diversity(16) | addrDiv(1) | key(2) | next(11) | bind(1) | auth(1)
-				// target is a runtimeOffset — add imageBase to get the absolute vmaddr.
-				const target = raw & 0xffffffffn;
-				const next = Number((raw >> 51n) & 0x7ffn);
-				rebaseMap.set(currentOffset, target + imageBase);
-				if (next === 0) break;
-				currentOffset += next * STRIDE_ARM64E;
-			} else {
-				// Non-auth rebase: target(43) | high8(8) | next(11) | bind(1) | auth(1)
-				const target = raw & 0x7ffffffffffn; // bits 0-42
-				const high8 = (raw >> 43n) & 0xffn; // bits 43-50
-				const next = Number((raw >> 51n) & 0x7ffn);
-				const resolved = target | (high8 << 56n);
-				rebaseMap.set(currentOffset, resolved);
-				if (next === 0) break;
-				currentOffset += next * STRIDE_ARM64E;
-			}
+		if (bind === 0n && auth === 1n) {
+			// Auth rebase: target(32) | diversity(16) | addrDiv(1) | key(2) | next(11) | bind(1) | auth(1)
+			// target is always an offset from the image base
+			rebaseMap.set(currentOffset, (raw & 0xffffffffn) + imageBase);
+		} else if (bind === 0n) {
+			// Plain rebase: target(43) | high8(8) | next(11) | bind(1) | auth(1)
+			const target = (raw & 0x7ffffffffffn) + rebaseBase;
+			rebaseMap.set(currentOffset, target | (((raw >> 43n) & 0xffn) << 56n));
 		} else {
-			// Bind
-			if (auth === 1n) {
-				// Auth bind: ordinal(16) | zero(16) | diversity(16) | addrDiv(1) | key(2) | next(11) | bind(1) | auth(1)
-				const ordinal = Number(raw & 0xffffn);
-				const next = Number((raw >> 51n) & 0x7ffn);
-				const symbolName =
-					ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
-				bindMap.set(currentOffset, { ordinal, symbolName, addend: 0n });
-				if (next === 0) break;
-				currentOffset += next * STRIDE_ARM64E;
-			} else {
-				// Non-auth bind: ordinal(16) | addend(19) | next(11) | bind(1) | auth(1)
-				const ordinal = Number(raw & 0xffffn);
-				const addendRaw = (raw >> 16n) & 0x7ffffn;
-				const next = Number((raw >> 51n) & 0x7ffn);
-				// Sign-extend 19-bit addend
-				const addend = (addendRaw & 0x40000n) !== 0n ? addendRaw - 0x80000n : addendRaw;
-				const symbolName =
-					ordinal < imports.length ? imports[ordinal]!.symbolName : `<unknown_ordinal_${ordinal}>`;
-				bindMap.set(currentOffset, { ordinal, symbolName, addend });
-				if (next === 0) break;
-				currentOffset += next * STRIDE_ARM64E;
+			// Auth bind: ordinal(16|24) | zero | diversity(16) | addrDiv(1) | key(2) | next(11) | bind(1) | auth(1)
+			// Plain bind: ordinal(16|24) | zero | addend(19) | next(11) | bind(1) | auth(1)
+			const ordinal = Number(raw & ordinalMask);
+			let addend = 0n;
+			if (auth === 0n) {
+				const addendRaw = (raw >> 32n) & 0x7ffffn;
+				// Sign-extend the 19-bit addend
+				addend = (addendRaw & 0x40000n) !== 0n ? addendRaw - 0x80000n : addendRaw;
 			}
+			bindMap.set(currentOffset, bindEntry(imports, ordinal, addend));
 		}
+		if (next === 0) break;
+		currentOffset += next * STRIDE_ARM64E;
 	}
 }
 
@@ -403,14 +404,12 @@ export function buildFixupMap(
 
 		const startsInSeg = parseStartsInSegment(view, startsInSegOffset, le);
 
-		// Supported formats:
-		//   1 = DYLD_CHAINED_PTR_ARM64E (auth pointers, stride 8)
-		//   2 = DYLD_CHAINED_PTR_64 (absolute vmaddr targets, stride 4)
-		//   6 = DYLD_CHAINED_PTR_64_OFFSET (image-base-relative, stride 4)
 		const fmt = startsInSeg.pointer_format;
-		if (fmt !== DYLD_CHAINED_PTR_ARM64E && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) {
-			continue;
-		}
+		const arm64e =
+			fmt === DYLD_CHAINED_PTR_ARM64E ||
+			fmt === DYLD_CHAINED_PTR_ARM64E_USERLAND ||
+			fmt === DYLD_CHAINED_PTR_ARM64E_USERLAND24;
+		if (!arm64e && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) continue;
 
 		for (let pageIdx = 0; pageIdx < startsInSeg.page_count; pageIdx++) {
 			const pageStart = startsInSeg.page_starts[pageIdx]!;
@@ -423,8 +422,8 @@ export function buildFixupMap(
 			const segFileOffset = Number(segments[segIdx]?.fileoff ?? startsInSeg.segment_offset);
 			const firstFixupOffset = segFileOffset + pageIdx * startsInSeg.page_size + pageStart;
 
-			if (fmt === DYLD_CHAINED_PTR_ARM64E) {
-				walkChainArm64e(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase);
+			if (arm64e) {
+				walkChainArm64e(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase, fmt);
 			} else {
 				const isOffset = fmt === DYLD_CHAINED_PTR_64_OFFSET;
 				walkChain(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase, isOffset);
