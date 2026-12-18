@@ -5,14 +5,14 @@ import * as path from "node:path";
 
 import type { ElectronInfo, SecurityFinding } from "../../../shared/types";
 import { type AsarArchive, readAsarHeader } from "../asar";
+import { parseElectronMajor } from "../detect";
 import {
 	isElectronVersionSupported,
 	MIN_SUPPORTED_ELECTRON_MAJOR,
-	parseElectronMajor,
 	readAsarTextFiles,
 	readAsarUnpackedHtmlFiles,
-	scanElectron,
-	scanElectronMetadata
+	scanElectronMetadata,
+	scanElectronText
 } from "../scan";
 
 // ── Fixtures ───────────────────────────────────────────────────────────
@@ -108,11 +108,11 @@ function summary(finding: SecurityFinding): [string, string, string] {
 }
 
 function scanText(content: string, relativePath = "app.asar/main.js"): SecurityFinding[] {
-	return scanElectron(makeInfo(), [{ relativePath, content }]);
+	return scanElectronText(makeInfo(), [{ relativePath, content }]);
 }
 
 function scanCsp(content: string, relativePath = "app.asar/index.html"): SecurityFinding[] {
-	return scanElectron(makeInfo(), [{ relativePath, content }]).filter(
+	return scanElectronText(makeInfo(), [{ relativePath, content }]).filter(
 		(finding) => finding.category === "electron-csp"
 	);
 }
@@ -210,7 +210,7 @@ describe("readAsarTextFiles", () => {
 	});
 });
 
-describe("scanElectron fuses", () => {
+describe("scanElectronMetadata fuses", () => {
 	it("reports risky enabled fuses and disabled or removed hardening fuses", () => {
 		const info = makeInfo({
 			fuses: [
@@ -224,7 +224,7 @@ describe("scanElectron fuses", () => {
 			]
 		});
 
-		expect(scanElectron(info, []).map(summary)).toEqual([
+		expect(scanElectronMetadata(info).map(summary)).toEqual([
 			["warning", "electron-fuses", "RunAsNode=enabled"],
 			["info", "electron-fuses", "EnableCookieEncryption=disabled"],
 			["warning", "electron-fuses", "EnableNodeOptionsEnvironmentVariable=enabled"],
@@ -243,7 +243,7 @@ describe("scanElectron fuses", () => {
 			]
 		});
 
-		expect(scanElectron(info, []).map(summary)).toEqual([
+		expect(scanElectronMetadata(info).map(summary)).toEqual([
 			["info", "electron-fuses", "OnlyLoadAppFromAsar=removed"],
 			["info", "electron-fuses", "EnableEmbeddedAsarIntegrityValidation=removed"]
 		]);
@@ -258,10 +258,10 @@ describe("scanElectron fuses", () => {
 				{ name: "GrantFileProtocolExtraPrivileges", state: "removed" }
 			]
 		});
-		expect(scanElectron(info, [])).toEqual([]);
+		expect(scanElectronMetadata(info)).toEqual([]);
 
 		const cookie = makeInfo({ fuses: [{ name: "EnableCookieEncryption", state: "removed" }] });
-		expect(scanElectron(cookie, []).map(summary)).toEqual([
+		expect(scanElectronMetadata(cookie).map(summary)).toEqual([
 			["info", "electron-fuses", "EnableCookieEncryption=removed"]
 		]);
 	});
@@ -278,7 +278,7 @@ describe("scanElectron fuses", () => {
 				{ name: "GrantFileProtocolExtraPrivileges", state: "disabled" }
 			]
 		});
-		expect(scanElectron(info, [])).toEqual([]);
+		expect(scanElectronMetadata(info)).toEqual([]);
 	});
 
 	it("reports no fuse wire only when a framework version is present", () => {
@@ -290,7 +290,7 @@ describe("scanElectron fuses", () => {
 
 	it("does not infer removed for fuses missing from a partial wire", () => {
 		const info = makeInfo({ fuses: [{ name: "RunAsNode", state: "disabled" }] });
-		expect(scanElectron(info, [])).toEqual([]);
+		expect(scanElectronMetadata(info)).toEqual([]);
 	});
 
 	it("reports fuse findings without a readable archive", () => {
@@ -302,7 +302,7 @@ describe("scanElectron fuses", () => {
 	});
 });
 
-describe("scanElectron integrity and source maps", () => {
+describe("scanElectronMetadata integrity and source maps", () => {
 	it("reports an integrity mismatch with the expected and actual hashes", () => {
 		const info = makeInfo({
 			integrity: {
@@ -313,7 +313,7 @@ describe("scanElectron integrity and source maps", () => {
 			}
 		});
 
-		const [finding] = scanElectron(info, []);
+		const [finding] = scanElectronMetadata(info);
 		expect(finding?.severity).toBe("critical");
 		expect(finding?.category).toBe("electron-integrity");
 		expect(finding?.source).toBe("app.asar");
@@ -327,7 +327,7 @@ describe("scanElectron integrity and source maps", () => {
 		const info = makeInfo({
 			integrity: { algorithm: "SHA256", expected: hash, actual: hash, valid: true }
 		});
-		expect(scanElectron(info, [])).toEqual([]);
+		expect(scanElectronMetadata(info)).toEqual([]);
 	});
 
 	it("lists up to three shipped source maps", () => {
@@ -335,7 +335,7 @@ describe("scanElectron integrity and source maps", () => {
 			sourceMaps: ["dist/a.js.map", "dist/b.js.map", "dist/c.js.map", "dist/d.js.map"]
 		});
 
-		const [finding] = scanElectron(info, []);
+		const [finding] = scanElectronMetadata(info);
 		expect(finding?.severity).toBe("info");
 		expect(finding?.category).toBe("electron-integrity");
 		expect(finding?.message).toBe("4 shipped source maps expose original source");
@@ -407,7 +407,7 @@ describe("scanElectron integrity and source maps", () => {
 	});
 });
 
-describe("scanElectron version support", () => {
+describe("scanElectronMetadata version support", () => {
 	function versions(info: Partial<ElectronInfo>): SecurityFinding[] {
 		return scanElectronMetadata(makeInfo(info)).filter((finding) => finding.category === "electron-version");
 	}
@@ -459,7 +459,7 @@ describe("Electron version parsing", () => {
 	});
 });
 
-describe("scanElectron runtime API checks", () => {
+describe("scanElectronText runtime API checks", () => {
 	it("flags an unconditional certificate-error trust handler", () => {
 		const findings = scanText(
 			'app.on("certificate-error", (event, wc, url, error, cert, callback) => ' +
@@ -648,7 +648,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("resolves referenced preload paths in an unpacked app directory", () => {
-		const findings = scanElectron(makeInfo(), [
+		const findings = scanElectronText(makeInfo(), [
 			{
 				relativePath: "app/main.js",
 				content: 'new BrowserWindow({webPreferences:{preload:"build/bridge/index.js"}})'
@@ -1103,7 +1103,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 
 	it("treats a referenced preload path as a preload", () => {
-		const findings = scanElectron(makeInfo(), [
+		const findings = scanElectronText(makeInfo(), [
 			{
 				relativePath: "app.asar/main.js",
 				content: 'new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "bridge.js") } })'
@@ -1119,7 +1119,9 @@ describe("scanElectron runtime API checks", () => {
 			relativePath: `app.asar/preload-${index}.js`,
 			content: 'contextBridge.exposeInMainWorld("api", ipcRenderer)'
 		}));
-		const findings = scanElectron(makeInfo(), files).filter((finding) => finding.category === "electron-runtime");
+		const findings = scanElectronText(makeInfo(), files).filter(
+			(finding) => finding.category === "electron-runtime"
+		);
 		expect(findings).toHaveLength(3);
 	});
 
@@ -1133,7 +1135,7 @@ describe("scanElectron runtime API checks", () => {
 			content: "session.setCertificateVerifyProc((request, callback) => callback(0))"
 		});
 
-		const findings = scanElectron(makeInfo(), files);
+		const findings = scanElectronText(makeInfo(), files);
 		const critical = findings.find(
 			(finding) => finding.severity === "critical" && finding.message.includes("setCertificateVerifyProc")
 		);
@@ -1142,7 +1144,7 @@ describe("scanElectron runtime API checks", () => {
 	});
 });
 
-describe("scanElectron command-line switches", () => {
+describe("scanElectronText command-line switches", () => {
 	it("flags each dangerous appendSwitch with its severity", () => {
 		const cases: Array<[string, SecurityFinding["severity"]]> = [
 			["disable-web-security", "warning"],
@@ -1244,7 +1246,7 @@ describe("scanElectron command-line switches", () => {
 				content: 'appendSwitch("disable-web-security")'
 			}
 		];
-		expect(scanElectron(makeInfo(), files)).toEqual([]);
+		expect(scanElectronText(makeInfo(), files)).toEqual([]);
 	});
 
 	it("ignores bare switch constants", () => {
@@ -1262,7 +1264,7 @@ describe("scanElectron command-line switches", () => {
 
 	it("ignores switches and cleartext loads in vendor code", () => {
 		const content = 'app.commandLine.appendSwitch("disable-web-security");' + 'win.loadURL("http://example.com")';
-		const findings = scanElectron(makeInfo(), [
+		const findings = scanElectronText(makeInfo(), [
 			{ relativePath: "app.asar/node_modules/vendor/index.js", content },
 			{ relativePath: "app.asar/main.js", content }
 		]);
@@ -1277,11 +1279,11 @@ describe("scanElectron command-line switches", () => {
 			relativePath: `app.asar/chunk-${i}.js`,
 			content: 'app.commandLine.appendSwitch("disable-web-security")'
 		}));
-		expect(scanElectron(makeInfo(), files)).toHaveLength(20);
+		expect(scanElectronText(makeInfo(), files)).toHaveLength(20);
 	});
 });
 
-describe("scanElectron cleartext loadURL", () => {
+describe("scanElectronText cleartext loadURL", () => {
 	it("flags literals and templates that load http content", () => {
 		const cases = [
 			'win.loadURL("http://example.com/app")',
@@ -1331,7 +1333,7 @@ describe("scanElectron cleartext loadURL", () => {
 
 	it("skips documentation and test files", () => {
 		expect(
-			scanElectron(makeInfo(), [
+			scanElectronText(makeInfo(), [
 				{
 					relativePath: "app.asar/docs/example.html",
 					content: 'win.loadURL("http://example.com")'
@@ -1345,7 +1347,7 @@ describe("scanElectron cleartext loadURL", () => {
 	});
 });
 
-describe("scanElectron webPreferences", () => {
+describe("scanElectronText webPreferences", () => {
 	it("flags each weak webPreferences setting in archive text", () => {
 		const filePath = writeFixture("prefs.asar", {
 			"node.js": { data: "new BrowserWindow({ webPreferences: { nodeIntegration: true } })" },
@@ -1357,7 +1359,7 @@ describe("scanElectron webPreferences", () => {
 		});
 		const files = readAsarTextFiles(parse(filePath), LIMITS);
 
-		const findings = scanElectron(makeInfo(), files);
+		const findings = scanElectronText(makeInfo(), files);
 		const combos = findings.filter((finding) => finding.severity === "critical");
 		expect(combos).toHaveLength(1);
 		expect(combos[0]?.category).toBe("electron-renderer");
@@ -1394,7 +1396,7 @@ describe("scanElectron webPreferences", () => {
 			};
 		}
 		const files = readAsarTextFiles(parse(writeFixture("cap.asar", tree)), LIMITS);
-		expect(scanElectron(makeInfo(), files)).toHaveLength(20);
+		expect(scanElectronText(makeInfo(), files)).toHaveLength(20);
 	});
 
 	it("reports a file once even when the same setting appears twice", () => {
@@ -1404,11 +1406,11 @@ describe("scanElectron webPreferences", () => {
 				content: "nodeIntegration: true; nodeIntegration: true"
 			}
 		];
-		expect(scanElectron(makeInfo(), files)).toHaveLength(1);
+		expect(scanElectronText(makeInfo(), files)).toHaveLength(1);
 	});
 
 	it("skips a commented first match and reports a later real one", () => {
-		const [finding] = scanElectron(makeInfo(), [
+		const [finding] = scanElectronText(makeInfo(), [
 			{
 				relativePath: "app.asar/main.js",
 				content: "// nodeIntegration: true\nconst prefs = { nodeIntegration: true }"
@@ -1419,13 +1421,13 @@ describe("scanElectron webPreferences", () => {
 	});
 });
 
-describe("scanElectron renderer detection", () => {
+describe("scanElectronText renderer detection", () => {
 	function scanPrefs(
 		content: string,
 		relativePath = "app.asar/main.js",
 		info: ElectronInfo = makeInfo()
 	): SecurityFinding[] {
-		return scanElectron(info, [{ relativePath, content }]);
+		return scanElectronText(info, [{ relativePath, content }]);
 	}
 
 	it("matches minified true and false values", () => {
@@ -1484,7 +1486,7 @@ describe("scanElectron renderer detection", () => {
 	});
 
 	it("downgrades vendored matches", () => {
-		const findings = scanElectron(makeInfo(), [
+		const findings = scanElectronText(makeInfo(), [
 			{ relativePath: "app.asar/node_modules/sdk/index.js", content: "webSecurity: false" },
 			{ relativePath: "app.asar/main.js", content: "webSecurity: false" }
 		]);
@@ -1500,7 +1502,7 @@ describe("scanElectron renderer detection", () => {
 
 	it("treats the app's own package inside node_modules as first-party", () => {
 		const info = makeInfo({ packageJson: { name: "demo", main: "index.js" } });
-		const findings = scanElectron(info, [
+		const findings = scanElectronText(info, [
 			{
 				relativePath: "app.asar/node_modules/demo/dist/main.js",
 				content: "webSecurity: false"
@@ -1516,11 +1518,11 @@ describe("scanElectron renderer detection", () => {
 			relativePath: `app.asar/node_modules/pkg/file-${index}.js`,
 			content: "webSecurity: false"
 		}));
-		expect(scanElectron(makeInfo(), files)).toHaveLength(5);
+		expect(scanElectronText(makeInfo(), files)).toHaveLength(5);
 	});
 
 	it("reports a cross-file nodeIntegration + contextIsolation combo", () => {
-		const findings = scanElectron(makeInfo(), [
+		const findings = scanElectronText(makeInfo(), [
 			{ relativePath: "app.asar/main.js", content: "nodeIntegration: true" },
 			{ relativePath: "app.asar/window.js", content: "contextIsolation: false" }
 		]);
@@ -1566,25 +1568,6 @@ describe("scanElectron renderer detection", () => {
 		expect(combo).toHaveLength(1);
 		expect(combo[0]?.severity).toBe("critical");
 	});
-
-	it("keeps the renderer and fuse caps independent", () => {
-		const files = Array.from({ length: 25 }, (_, index) => ({
-			relativePath: `app.asar/page-${index}.js`,
-			content: "nodeIntegration: true"
-		}));
-		const info = makeInfo({
-			fuses: [
-				{ name: "RunAsNode", state: "enabled" },
-				{ name: "EnableNodeOptionsEnvironmentVariable", state: "enabled" },
-				{ name: "EnableNodeCliInspectArguments", state: "enabled" },
-				{ name: "OnlyLoadAppFromAsar", state: "disabled" },
-				{ name: "EnableEmbeddedAsarIntegrityValidation", state: "disabled" }
-			]
-		});
-		const findings = scanElectron(info, files);
-		expect(findings.filter((finding) => finding.category === "electron-renderer")).toHaveLength(20);
-		expect(findings.filter((finding) => finding.category === "electron-fuses")).toHaveLength(5);
-	});
 });
 
 // ── Content-Security-Policy ────────────────────────────────────────────
@@ -1593,7 +1576,7 @@ function meta(content: string): string {
 	return `<meta http-equiv="Content-Security-Policy" content="${content}">`;
 }
 
-describe("scanElectron content security policy", () => {
+describe("scanElectronText content security policy", () => {
 	it("flags a script-bearing page without a CSP meta tag", () => {
 		const [finding] = scanCsp("<script>1</script>");
 		expect(finding?.severity).toBe("info");
@@ -1734,7 +1717,7 @@ describe("scanElectron content security policy", () => {
 
 	it("dedupes the same file reported twice", () => {
 		const entry = { relativePath: "app.asar/index.html", content: "<script></script>" };
-		expect(scanElectron(makeInfo(), [entry, entry])).toHaveLength(1);
+		expect(scanElectronText(makeInfo(), [entry, entry])).toHaveLength(1);
 	});
 
 	it("caps findings per category", () => {
@@ -1742,7 +1725,7 @@ describe("scanElectron content security policy", () => {
 			relativePath: `app.asar/page-${index}.html`,
 			content: "<script></script>"
 		}));
-		const findings = scanElectron(makeInfo(), files).filter((finding) => finding.category === "electron-csp");
+		const findings = scanElectronText(makeInfo(), files).filter((finding) => finding.category === "electron-csp");
 		expect(findings).toHaveLength(20);
 	});
 
@@ -1766,7 +1749,7 @@ describe("scanElectron content security policy", () => {
 		const unpacked = readAsarUnpackedHtmlFiles(archive, LIMITS);
 
 		expect(unpacked).toEqual([{ relativePath: "app.asar.unpacked/unpacked.html", content: "<script></script>" }]);
-		const sources = scanElectron(makeInfo(), [...packed, ...unpacked]).map((finding) => finding.source);
+		const sources = scanElectronText(makeInfo(), [...packed, ...unpacked]).map((finding) => finding.source);
 		expect(new Set(sources)).toEqual(new Set(["app.asar/index.htm", "app.asar.unpacked/unpacked.html"]));
 	});
 });
