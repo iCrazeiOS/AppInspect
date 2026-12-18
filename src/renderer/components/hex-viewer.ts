@@ -91,7 +91,7 @@ export class HexViewer {
 	private spacerHeight = 0; // actual pixel height of spacer (may be scaled)
 	private rafId = 0;
 	private boundOnScroll: () => void;
-	private boundOnResize: () => void;
+	private resizeObserver: ResizeObserver | null = null;
 	private boundOnWheel: (e: WheelEvent) => void;
 	private resizeRaf = 0;
 
@@ -121,7 +121,6 @@ export class HexViewer {
 		this.opts = opts;
 		this.totalRows = Math.ceil(opts.regionSize / DEFAULT_BYTES_PER_ROW);
 		this.boundOnScroll = this.onScroll.bind(this);
-		this.boundOnResize = this.onResize.bind(this);
 		this.boundOnWheel = this.onWheel.bind(this);
 		this.boundCloseDropdown = (e: MouseEvent) => {
 			if (
@@ -160,7 +159,9 @@ export class HexViewer {
 
 		// Measure available width and pick optimal bytes per row
 		this.measureAndResize();
-		window.addEventListener("resize", this.boundOnResize);
+		// Also fires when a parked viewer is reattached, so it re-measures on show
+		this.resizeObserver = new ResizeObserver(() => this.onResize());
+		this.resizeObserver.observe(this.scrollContainer);
 
 		// Initial render
 		this.renderVisibleRows();
@@ -171,7 +172,8 @@ export class HexViewer {
 		if (this.rafId) cancelAnimationFrame(this.rafId);
 		if (this.resizeRaf) cancelAnimationFrame(this.resizeRaf);
 		this.closeDropdown();
-		window.removeEventListener("resize", this.boundOnResize);
+		this.resizeObserver?.disconnect();
+		this.resizeObserver = null;
 		this.scrollContainer?.removeEventListener("scroll", this.boundOnScroll);
 		this.scrollContainer?.removeEventListener("wheel", this.boundOnWheel);
 		if (this.root) {
