@@ -76,6 +76,8 @@ export function doCrossBinarySearch(
 ): void {
 	if (state.debounce) clearTimeout(state.debounce);
 
+	// Track search generation to discard stale results
+	const gen = ++state._gen;
 	if (!term) {
 		state.results = [];
 		state.loading = false;
@@ -83,18 +85,18 @@ export function doCrossBinarySearch(
 		return;
 	}
 
-	// Track search generation to discard stale results
-	const gen = ++state._gen;
 	state.debounce = setTimeout(async () => {
 		state.loading = true;
 		onResults();
+		let results: CrossBinarySearchResult[];
 		try {
-			state.results = await window.api.searchAllBinaries(sessionId, term, section, isRegex, caseSensitive);
+			results = await window.api.searchAllBinaries(sessionId, term, section, isRegex, caseSensitive);
 		} catch {
-			state.results = [];
+			results = [];
 		}
 		// Only apply if this is still the latest search
 		if (state._gen !== gen) return;
+		state.results = results;
 		state.loading = false;
 		// An exhaustive sweep that finds nothing proves the section is empty in
 		// every binary — a permanent fact for this session, so only ever set it.
