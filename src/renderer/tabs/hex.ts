@@ -22,7 +22,8 @@ interface Region {
 	regions?: HexRegion[];
 }
 
-let activeHexViewer: HexViewer | null = null;
+/** Mounted viewer per file tab, so a parked tab keeps its viewer while another tab shows Hex. */
+const hexViewers = new Map<string, HexViewer>();
 
 // Mach-O section types with no file backing (offset=0 is meaningless)
 const S_ZEROFILL = 0x01;
@@ -104,11 +105,7 @@ function buildRegions(loadCommands: LoadCommand[]): Region[] {
 
 export function renderHex(container: HTMLElement, data: HexTabData | null, sessionId: string): void {
 	container.innerHTML = "";
-
-	if (activeHexViewer) {
-		activeHexViewer.unmount();
-		activeHexViewer = null;
-	}
+	cleanupHexSession(sessionId);
 
 	if (!data?.loadCommands || data.loadCommands.length === 0) {
 		const empty = new EmptyState({
@@ -145,12 +142,8 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 		const region = regions[index];
 		if (!region) return;
 
-		if (activeHexViewer) {
-			activeHexViewer.unmount();
-			activeHexViewer = null;
-		}
-
-		activeHexViewer = new HexViewer({
+		cleanupHexSession(sessionId);
+		const viewer = new HexViewer({
 			sessionId,
 			regionOffset: region.offset,
 			regionSize: region.size,
@@ -160,8 +153,9 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 			currentRegionIndex: index,
 			onRegionChange: openRegion
 		});
-		activeHexViewer.mount(viewerMount);
-		registerSearchBar(sessionId, "hex", { focus: () => activeHexViewer?.focusSearch() });
+		viewer.mount(viewerMount);
+		hexViewers.set(sessionId, viewer);
+		registerSearchBar(sessionId, "hex", { focus: () => hexViewers.get(sessionId)?.focusSearch() });
 		setTabState(sessionId, "hex", "region", index);
 	}
 
@@ -192,8 +186,14 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 	if (seek !== null) {
 		const regionRelativeOffset = seek;
 		requestAnimationFrame(() => {
-			activeHexViewer?.goToOffset(regionRelativeOffset);
+			hexViewers.get(sessionId)?.goToOffset(regionRelativeOffset);
 			announce("Opened offset in Hex");
 		});
 	}
+}
+
+/** Unmount a file tab's hex viewer (call when closing the file tab). */
+export function cleanupHexSession(sessionId: string): void {
+	hexViewers.get(sessionId)?.unmount();
+	hexViewers.delete(sessionId);
 }

@@ -233,7 +233,8 @@ export class HexViewer {
 
 	/** Measure container width in ch units and pick the best bytesPerRow. */
 	private measureAndResize(): void {
-		if (!this.scrollContainer) return;
+		// A parked (detached) viewer has no width; keep its layout until it is shown again.
+		if (!this.scrollContainer?.isConnected) return;
 
 		// Measure 1ch in pixels using a probe element
 		const probe = document.createElement("span");
