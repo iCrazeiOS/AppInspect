@@ -328,43 +328,49 @@ function isFirstParty(relativePath: string, info: ElectronInfo): boolean {
 	return !VENDOR_SEGMENT.test(relativePath);
 }
 
-/** True when the match is inside an HTML comment or preceded by a comment marker. */
-function isCommented(content: string, index: number): boolean {
-	const htmlOpen = content.lastIndexOf("<!--", index);
-	if (htmlOpen !== -1 && content.lastIndexOf("-->", index) < htmlOpen) return true;
+/** Longest line prefix inspected for a comment marker; minified bundles are one huge line. */
+const MAX_COMMENT_PREFIX = 200;
+
+/** True when the match is inside an HTML comment or its line starts with a comment marker. */
+function isCommented(content: string, index: number, filePath: string): boolean {
+	if (isHtmlPath(filePath)) {
+		const htmlOpen = content.lastIndexOf("<!--", index);
+		if (htmlOpen !== -1 && content.lastIndexOf("-->", index) < htmlOpen) return true;
+	}
 	const lineStart = content.lastIndexOf("\n", index - 1) + 1;
-	// Bounded window: minified bundles are one huge line, so never slice the whole prefix
-	const prefix = content.slice(Math.max(lineStart, index - 200), index).trimStart();
-	return prefix.startsWith("//") || prefix.startsWith("/*") || prefix.startsWith("*") || prefix.startsWith("<!--");
+	// A window starting mid-line could begin inside a string such as "https://…"
+	if (index - lineStart > MAX_COMMENT_PREFIX) return false;
+	const prefix = content.slice(lineStart, index).trimStart();
+	return prefix.startsWith("//") || prefix.startsWith("/*") || prefix.startsWith("*");
 }
 
 /** Non-commented matches in document order; zero-length matches are skipped safely. */
-function* uncommentedMatches(content: string, pattern: RegExp): Generator<RegExpExecArray> {
+function* uncommentedMatches(content: string, pattern: RegExp, filePath: string): Generator<RegExpExecArray> {
 	const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
 	const re = new RegExp(pattern.source, flags);
 	let match = re.exec(content);
 	while (match !== null) {
 		if (match[0].length === 0) re.lastIndex++;
-		else if (!isCommented(content, match.index)) yield match;
+		else if (!isCommented(content, match.index, filePath)) yield match;
 		match = re.exec(content);
 	}
 }
 
 /** First match that is not inside a comment, or null when every match is commented. */
-function firstUncommentedMatch(content: string, pattern: RegExp): RegExpExecArray | null {
-	for (const match of uncommentedMatches(content, pattern)) return match;
+function firstUncommentedMatch(file: BundleFileEntry, pattern: RegExp): RegExpExecArray | null {
+	for (const match of uncommentedMatches(file.content, pattern, file.relativePath)) return match;
 	return null;
 }
 
 /** Non-commented match nearest to `index` within `range` characters in either direction. */
 function nearestUncommentedMatch(
-	content: string,
+	file: BundleFileEntry,
 	pattern: RegExp,
 	index: number,
 	range: number
 ): RegExpExecArray | null {
 	let best: RegExpExecArray | null = null;
-	for (const match of uncommentedMatches(content, pattern)) {
+	for (const match of uncommentedMatches(file.content, pattern, file.relativePath)) {
 		const distance = Math.abs(match.index - index);
 		if (distance > range) continue;
 		if (best === null || distance < Math.abs(best.index - index)) best = match;
@@ -1025,7 +1031,7 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 
 		const matches = new Map<string, MatchedCheck>();
 		for (const check of [...WEB_PREFERENCE_PATTERNS, ...WEBVIEW_PATTERNS]) {
-			const match = firstUncommentedMatch(file.content, check.pattern);
+			const match = firstUncommentedMatch(file, check.pattern);
 			if (!match) continue;
 			// First match wins: object prefs and markup rarely coexist in one file
 			if (matches.has(check.name)) continue;
@@ -1113,20 +1119,15 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 		};
 
 		for (const { severity, pattern, message } of DANGEROUS_SWITCHES) {
-			const match = firstUncommentedMatch(file.content, pattern);
+			const match = firstUncommentedMatch(file, pattern);
 			if (match) emitSwitches(severity, message, match[0]);
 		}
 
 		// A port on its own is loopback-only. Only a non-loopback address is remote RCE.
-		const port = firstUncommentedMatch(file.content, DEBUG_PORT_PATTERN);
+		const port = firstUncommentedMatch(file, DEBUG_PORT_PATTERN);
 		if (port) {
 			// Minified bundles are single-line, so correlate by character distance.
-			const address = nearestUncommentedMatch(
-				file.content,
-				DEBUG_ADDRESS_PATTERN,
-				port.index,
-				DEBUG_ADDRESS_RANGE
-			);
+			const address = nearestUncommentedMatch(file, DEBUG_ADDRESS_PATTERN, port.index, DEBUG_ADDRESS_RANGE);
 			const host = address?.[1] ?? address?.[2] ?? "";
 			const exposed = host.length > 0 && !isLoopbackHost(host);
 			push({
@@ -1140,7 +1141,7 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 			});
 		}
 
-		const argv = firstUncommentedMatch(file.content, ARGV_DEBUG_PATTERN);
+		const argv = firstUncommentedMatch(file, ARGV_DEBUG_PATTERN);
 		if (argv) {
 			emitSwitches(
 				"info",
@@ -1149,7 +1150,7 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 			);
 		}
 
-		const load = firstUncommentedMatch(file.content, CLEARTEXT_LOAD_URL);
+		const load = firstUncommentedMatch(file, CLEARTEXT_LOAD_URL);
 		if (load) {
 			const url = load[2] ?? "";
 			const loopback = LOOPBACK_HTTP.test(url);
