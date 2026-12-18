@@ -87,9 +87,11 @@ export function getArray(data: unknown, section: DetailSectionName): unknown[] {
 	return data as unknown[];
 }
 
-/** Primary field to filter on per section */
-export function filterField(section: DetailSectionName): string {
-	return section === "strings" ? "value" : "name";
+/** Fields the filter matches per section */
+function filterFields(section: DetailSectionName): string[] {
+	if (section === "strings") return ["value"];
+	if (section === "symbols") return ["name", "demangled"];
+	return ["name"];
 }
 
 export function buildPaginatedResult(
@@ -136,11 +138,10 @@ export function buildPaginatedResult(
 	let filtered = array;
 	if (filter) {
 		const lower = filter.toLowerCase();
-		const field = filterField(section);
-		filtered = array.filter((item) => {
-			const val = (item as Record<string, string>)[field];
-			return val?.toLowerCase().includes(lower);
-		});
+		const fields = filterFields(section);
+		filtered = array.filter((item) =>
+			fields.some((field) => (item as Record<string, string | undefined>)[field]?.toLowerCase().includes(lower))
+		);
 	}
 
 	const total = filtered.length;
