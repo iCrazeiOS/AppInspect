@@ -21,9 +21,11 @@ const PACKAGE_JSON_MAX = 1024 * 1024;
 /** Electron 30 introduced the embedded ASAR integrity table. */
 const ASAR_INTEGRITY_MIN_MAJOR = 30;
 
-/** Major version of a `CFBundleVersion`, or null when it cannot be parsed. */
-function electronMajor(version: string | undefined): number | null {
-	const match = version === undefined ? null : /^(\d+)/.exec(version.trim());
+const ELECTRON_VERSION_RE = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/;
+
+/** Major version of an Electron `CFBundleVersion`, or null when it cannot be parsed. */
+export function parseElectronMajor(version: string): number | null {
+	const match = ELECTRON_VERSION_RE.exec(version.trim());
 	if (!match) return null;
 	const major = Number.parseInt(match[1]!, 10);
 	return Number.isSafeInteger(major) && major > 0 ? major : null;
@@ -117,7 +119,7 @@ function readIntegrity(
 ): IntegrityRead {
 	const plistPaths = [path.join(appRoot, "Contents", "Info.plist"), path.join(appRoot, "Info.plist")];
 	let issue: ElectronIntegrityIssue | undefined;
-	const major = electronMajor(electronVersion);
+	const major = parseElectronMajor(electronVersion ?? "");
 
 	for (const plistPath of plistPaths) {
 		const plist = readPlist(plistPath);

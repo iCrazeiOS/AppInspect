@@ -17,6 +17,7 @@ import { isScannableExtension } from "../analysis/security";
 import { loadSettings } from "../settings";
 import type { AsarArchive } from "./asar";
 import { readAsarFile } from "./asar";
+import { parseElectronMajor } from "./detect";
 import { findRuntimeApiFindings } from "./runtime";
 
 const MAX_FINDINGS_PER_CATEGORY = 20;
@@ -155,16 +156,6 @@ const INTEGRITY_FUSE = "EnableEmbeddedAsarIntegrityValidation";
  * major drops out of support. Last verified: 2026-10-22.
  */
 export const MIN_SUPPORTED_ELECTRON_MAJOR = 43;
-
-const ELECTRON_VERSION_RE = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/;
-
-/** Major version of an Electron `CFBundleVersion`, or null when it cannot be parsed. */
-export function parseElectronMajor(version: string): number | null {
-	const match = ELECTRON_VERSION_RE.exec(version.trim());
-	if (!match) return null;
-	const major = Number.parseInt(match[1]!, 10);
-	return Number.isSafeInteger(major) && major > 0 ? major : null;
-}
 
 /**
  * Compare an Electron version against a minimum major. Returns null when the
@@ -982,8 +973,7 @@ function collectVersionFindings(info: ElectronInfo, push: FindingPush): void {
 	const version = info.electronVersion;
 	if (!version) return;
 
-	const major = parseElectronMajor(version);
-	if (major === null || major >= MIN_SUPPORTED_ELECTRON_MAJOR) return;
+	if (isElectronVersionSupported(version) !== false) return;
 
 	push({
 		severity: "warning",
@@ -1180,14 +1170,6 @@ export function scanElectronMetadata(info: ElectronInfo): SecurityFinding[] {
 /** Archive text findings: require the extracted scannable files. */
 export function scanElectronText(info: ElectronInfo, files: BundleFileEntry[]): SecurityFinding[] {
 	const { findings, push } = createFindingCollector();
-	collectTextFindings(info, files, push);
-	return findings;
-}
-
-/** Existing API: all Electron findings for an info object plus archive text. */
-export function scanElectron(info: ElectronInfo, files: BundleFileEntry[]): SecurityFinding[] {
-	const { findings, push } = createFindingCollector();
-	collectInfoFindings(info, push);
 	collectTextFindings(info, files, push);
 	return findings;
 }
