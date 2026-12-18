@@ -35,12 +35,6 @@ export type DetailSectionName = (typeof SECTION_NAMES)[number];
 /** Sections that return filterable/paginatable arrays */
 export const PAGINATED_SECTIONS = new Set<DetailSectionName>(["strings", "symbols", "objc", "swift", "libraries"]);
 
-// ── BigInt serialisation ─────────────────────────────────────────────
-
-export function sanitize<T>(obj: T): T {
-	return JSON.parse(JSON.stringify(obj, bigintReplacer)) as T;
-}
-
 // ── Section data helpers ─────────────────────────────────────────────
 
 export function getSectionData(cached: AnalysisResult, section: DetailSectionName): unknown {
@@ -115,16 +109,16 @@ export function buildPaginatedResult(
 				)
 			: swift.types;
 		const total = types.length;
-		const sliced = sanitize(types.slice(offset, offset + limit));
+		const sliced = types.slice(offset, offset + limit);
 		const returnedNames = new Set(sliced.map((t) => t.fullName));
-		const conformances = sanitize(swift.conformances.filter((c) => returnedNames.has(c.typeName)).slice(0, 5000));
+		const conformances = swift.conformances.filter((c) => returnedNames.has(c.typeName)).slice(0, 5000);
 		return {
 			total,
 			offset,
 			limit,
 			returned: sliced.length,
 			types: sliced,
-			protocols: sanitize(swift.protocols.slice(0, 2000)),
+			protocols: swift.protocols.slice(0, 2000),
 			protocolTotal: swift.protocols.length,
 			conformances,
 			conformanceTotal: swift.conformances.length,
@@ -146,18 +140,18 @@ export function buildPaginatedResult(
 	}
 
 	const total = filtered.length;
-	const sliced = sanitize(filtered.slice(offset, offset + limit));
+	const sliced = filtered.slice(offset, offset + limit);
 
 	const result: Record<string, unknown> = { total, offset, limit, returned: sliced.length };
 
 	if (section === "strings") {
 		result.binary = sliced;
-		result.localisation = sanitize((data as { localisation: unknown[] }).localisation);
+		result.localisation = (data as { localisation: unknown[] }).localisation;
 	} else if (section === "objc") {
 		result.classes = sliced;
-		result.categories = sanitize((data as { categories: unknown[] }).categories ?? []);
-		result.protocols = sanitize((data as { protocols: unknown[] }).protocols);
-		result.protocolDetails = sanitize((data as { protocolDetails?: unknown[] }).protocolDetails ?? []);
+		result.categories = (data as { categories: unknown[] }).categories ?? [];
+		result.protocols = (data as { protocols: unknown[] }).protocols;
+		result.protocolDetails = (data as { protocolDetails?: unknown[] }).protocolDetails ?? [];
 	} else {
 		result.data = sliced;
 	}
@@ -240,5 +234,5 @@ export function buildHexSearchResult(
 // ── Response helper ──────────────────────────────────────────────────
 
 export function ok(data: unknown) {
-	return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+	return { content: [{ type: "text" as const, text: JSON.stringify(data, bigintReplacer, 2) }] };
 }
