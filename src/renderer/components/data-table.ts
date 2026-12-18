@@ -471,22 +471,13 @@ export class DataTable {
 				rowEl.appendChild(cell);
 			}
 
-			if (this.onRowClick) {
-				rowEl.style.cursor = "pointer";
-				const idx = i;
-				rowEl.addEventListener("click", () => {
-					this.selectedIndex = idx;
-					this.renderVisibleRows();
-					this.scrollContainer?.focus();
-					this.onRowClick?.(row, idx);
-				});
-			} else {
-				rowEl.addEventListener("click", () => {
-					this.selectedIndex = i;
-					this.renderVisibleRows();
-					this.scrollContainer?.focus();
-				});
-			}
+			if (this.onRowClick) rowEl.style.cursor = "pointer";
+			rowEl.addEventListener("click", () => {
+				this.selectedIndex = i;
+				this.renderVisibleRows();
+				this.scrollContainer?.focus();
+				this.onRowClick?.(row, i);
+			});
 
 			fragment.appendChild(rowEl);
 		}
@@ -505,27 +496,10 @@ export class DataTable {
 
 	/** Remove the table from the DOM without fully destroying internal state. */
 	unmount(): void {
-		if (this.rafId) cancelAnimationFrame(this.rafId);
-		if (this.jumpTimer !== null) {
-			clearTimeout(this.jumpTimer);
-			this.jumpTimer = null;
+		if (this.rafId) {
+			cancelAnimationFrame(this.rafId);
+			this.rafId = 0;
 		}
-		if (this.scrollContainer) {
-			this.scrollContainer.removeEventListener("scroll", this.boundOnScroll);
-		}
-		if (this.root && this.container) {
-			this.container.removeChild(this.root);
-		}
-		this.root = null;
-		this.container = null;
-		this.scrollContainer = null;
-		this.spacer = null;
-		this.rowContainer = null;
-		this.headerRow = null;
-	}
-
-	destroy(): void {
-		if (this.rafId) cancelAnimationFrame(this.rafId);
 		if (this.jumpTimer !== null) {
 			clearTimeout(this.jumpTimer);
 			this.jumpTimer = null;
