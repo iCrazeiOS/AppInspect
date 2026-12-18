@@ -64,8 +64,9 @@ export async function extractToCache<T extends { success: boolean }>(
 		// Attempt atomic move — fails if another instance created cacheDir first
 		try {
 			fs.renameSync(tempDir, cacheDir);
-		} catch {
-			/* another instance won the race */
+		} catch (err) {
+			// Losing that race is fine; any other failure leaves no cache to read from
+			if (!isCacheValid(cacheDir)) throw err;
 		}
 
 		return { cached: false, result };
