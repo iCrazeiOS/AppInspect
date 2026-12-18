@@ -32,4 +32,18 @@ describe("CLI output", () => {
 		expect(text.length).toBeGreaterThan(1_000_000);
 		expect(JSON.parse(text).data.strings).toHaveLength(20_000);
 	});
+
+	it("minifies SARIF with --no-pretty", async () => {
+		const file = path.join(dir, "small.o");
+		fs.writeFileSync(file, new Uint8Array(buildObjectFile({ sections: [] }).buffer));
+
+		const proc = Bun.spawn(
+			["bun", path.join(import.meta.dir, "..", "index.ts"), file, "--quiet", "--sarif", "--no-pretty"],
+			{ stdout: "pipe", stderr: "ignore" }
+		);
+		const text = await new Response(proc.stdout).text();
+		expect(await proc.exited).toBe(0);
+		expect(text.trimEnd()).not.toContain("\n");
+		expect(JSON.parse(text).version).toBe("2.1.0");
+	});
 });

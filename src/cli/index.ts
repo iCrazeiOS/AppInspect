@@ -234,7 +234,7 @@ async function main(argv: string[]): Promise<number> {
 	}
 
 	let output = options.format === "sarif" ? exportSarif(result) : exportAnalysis(result, options.sections);
-	if (options.format === "json" && !options.pretty) {
+	if (!options.pretty) {
 		output = JSON.stringify(JSON.parse(output));
 	}
 
