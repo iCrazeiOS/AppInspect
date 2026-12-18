@@ -423,30 +423,16 @@ function readAsarEntry(
 ): Result<{ data: Buffer; truncated: boolean }> {
 	try {
 		const limit = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : 0;
-		let record = archive.files.get(entryPath);
-		if (!record) {
+		const entry = archive.files.get(entryPath);
+		if (!entry) {
 			return { ok: false, error: `ASAR entry not found: ${entryPath}` };
 		}
-
-		const visited = new Set<string>();
-		let hops = 0;
-		while (record.link !== undefined) {
-			if (visited.has(record.path)) {
-				return { ok: false, error: `ASAR link cycle at ${record.path}` };
-			}
-			visited.add(record.path);
-			if (hops++ >= MAX_LINK_HOPS) {
-				return { ok: false, error: `ASAR link chain exceeds ${MAX_LINK_HOPS} hops` };
-			}
-			const target = resolveLink(record.path, record.link);
-			if (target === null) {
-				return { ok: false, error: `ASAR link escapes the archive: ${record.path}` };
-			}
-			const next = archive.files.get(target);
-			if (!next) {
-				return { ok: false, error: `ASAR link target not found: ${target}` };
-			}
-			record = next;
+		const record = resolveFileRecord(archive, entry);
+		if (!record) {
+			return {
+				ok: false,
+				error: `ASAR link cannot be resolved (cycle, over ${MAX_LINK_HOPS} hops, or outside the archive): ${entryPath}`
+			};
 		}
 
 		if (record.unpacked) {
