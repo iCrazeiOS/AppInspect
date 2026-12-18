@@ -126,4 +126,4 @@ Use `process.platform` checks when platform-specific behaviour is needed. Never 
 
 ## Build targets
 
-Each process builds separately with Bun. Main and preload target Node (CJS, `--external electron`). Renderer targets browser. MCP targets Bun. CSS is a plain copy.
+Each process builds separately with Bun. Main and preload target Node (CJS, `--external electron`). Renderer targets browser. MCP targets Bun. CSS is concatenated into one file by `scripts/build-css.ts`.
