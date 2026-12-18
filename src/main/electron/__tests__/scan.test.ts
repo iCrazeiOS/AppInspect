@@ -338,7 +338,7 @@ describe("scanElectron integrity and source maps", () => {
 		const [finding] = scanElectron(info, []);
 		expect(finding?.severity).toBe("info");
 		expect(finding?.category).toBe("electron-integrity");
-		expect(finding?.message).toContain("4");
+		expect(finding?.message).toBe("4 shipped source maps expose original source");
 		expect(finding?.evidence).toBe("dist/a.js.map, dist/b.js.map, dist/c.js.map");
 	});
 
