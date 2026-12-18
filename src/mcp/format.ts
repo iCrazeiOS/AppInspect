@@ -8,7 +8,7 @@
 import { z } from "zod";
 import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
-import type { SectionName } from "../shared/ipc-types";
+import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { bigintReplacer } from "../shared/json";
 import type { AnalysisResult, LibraryGraphData, LibraryGraphNode, SwiftMetadata } from "../shared/types";
 
@@ -17,24 +17,12 @@ export const DEFAULT_LIMIT = 200;
 /** Schema for offsets, counts and indices in tool input */
 export const nonNegativeInt = z.number().int().nonnegative();
 
-/** Sections get_section serves: every section except the overview, which get_overview covers. */
-export const SECTION_NAMES = [
-	"strings",
-	"headers",
-	"libraries",
-	"symbols",
-	"objc",
-	"swift",
-	"entitlements",
-	"infoPlist",
-	"electron",
-	"security",
-	"files",
-	"hooks",
-	"size"
-] as const satisfies readonly SectionName[];
+type DetailSectionName = Exclude<SectionName, "overview">;
 
-export type DetailSectionName = (typeof SECTION_NAMES)[number];
+/** Sections get_section serves: every section except the overview, which get_overview covers. */
+export const DETAIL_SECTION_NAMES = SECTION_NAMES.filter(
+	(section): section is DetailSectionName => section !== "overview"
+);
 
 /** Sections that return filterable/paginatable arrays */
 export const PAGINATED_SECTIONS = new Set<DetailSectionName>(["strings", "symbols", "objc", "swift", "libraries"]);

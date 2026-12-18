@@ -143,6 +143,23 @@ export type SearchableSection = (typeof SEARCHABLE_SECTIONS)[number];
 
 export type SectionName = SectionData["section"];
 
+export const SECTION_NAMES = [
+	"overview",
+	"strings",
+	"headers",
+	"libraries",
+	"symbols",
+	"objc",
+	"swift",
+	"entitlements",
+	"infoPlist",
+	"electron",
+	"hooks",
+	"security",
+	"files",
+	"size"
+] as const satisfies readonly SectionName[];
+
 // ── Invoke channels (renderer -> main) ──
 
 export type InvokeChannelMap = {

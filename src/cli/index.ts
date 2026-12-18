@@ -13,25 +13,8 @@ import { exportAnalysis } from "../main/export/json";
 import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
 import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
-import type { SectionName } from "../shared/ipc-types";
+import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import type { AnalysisResult } from "../shared/types";
-
-const SECTION_NAMES: SectionName[] = [
-	"overview",
-	"strings",
-	"headers",
-	"libraries",
-	"symbols",
-	"objc",
-	"swift",
-	"entitlements",
-	"infoPlist",
-	"electron",
-	"hooks",
-	"security",
-	"files",
-	"size"
-];
 
 const FAIL_ON_LEVELS = ["critical", "warning", "info", "none"] as const;
 
