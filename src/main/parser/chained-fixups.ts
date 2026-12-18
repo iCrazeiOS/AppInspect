@@ -2,8 +2,8 @@
  * Chained Fixups Resolver (LC_DYLD_CHAINED_FIXUPS)
  *
  * Parses the dyld chained fixups data structure to resolve rebased pointers
- * and bind entries in __DATA segments. Only supports DYLD_CHAINED_PTR_64_OFFSET
- * (pointer_format 6).
+ * and bind entries in __DATA segments. Supports DYLD_CHAINED_PTR_ARM64E (1),
+ * DYLD_CHAINED_PTR_64 (2) and DYLD_CHAINED_PTR_64_OFFSET (6).
  *
  * Reference: <mach-o/fixup-chains.h> in the macOS SDK.
  */
@@ -161,7 +161,7 @@ function parseImports(
 
 /**
  * Walk a fixup chain starting at the given file offset.
- * Processes DYLD_CHAINED_PTR_64_OFFSET entries (8 bytes each).
+ * Processes DYLD_CHAINED_PTR_64 and DYLD_CHAINED_PTR_64_OFFSET entries (8 bytes each).
  */
 function walkChain(
 	view: DataView,
@@ -329,7 +329,7 @@ export function buildFixupMap(
 	};
 
 	// Guard: no fixups data
-	if (!chainedFixupsOffset || !chainedFixupsSize || chainedFixupsSize < 28) {
+	if (!chainedFixupsOffset || chainedFixupsSize < 28) {
 		return emptyResult;
 	}
 
