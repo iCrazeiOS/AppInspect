@@ -180,15 +180,7 @@ export function renderSymbols(
 		const shown = table.filteredCount;
 		const total = table.totalCount;
 		searchBar.updateCount(shown, total, plural(total, "symbol"));
-		updateCrossBinaryHint(
-			sessionId,
-			xbinHint,
-			xbin,
-			searchBar.getValue(),
-			"symbols",
-			"symbols",
-			applyCrossBinaryResults
-		);
+		updateCrossBinaryHint(sessionId, xbinHint, xbin, searchBar.getValue(), "symbols", applyCrossBinaryResults);
 	}
 
 	function applyFilters(): void {

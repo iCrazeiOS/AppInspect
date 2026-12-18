@@ -72,7 +72,7 @@ export function setTabLoading(sessionId: string, loading: boolean): void {
 	if (dot) dot.style.display = loading ? "" : "none";
 }
 
-export function updateVisibility(): void {
+function updateVisibility(): void {
 	fileTabBar.classList.toggle("hidden", fileTabList.children.length === 0);
 }
 

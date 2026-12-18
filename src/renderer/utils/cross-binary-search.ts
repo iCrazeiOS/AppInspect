@@ -34,11 +34,7 @@ export function createCrossBinaryState(): CrossBinaryState {
 	};
 }
 
-/**
- * Add the "All" toggle button inside a SearchBar.
- * Returns a cleanup-free toggle; call the returned function to
- * programmatically set the active state.
- */
+/** Add the "All" toggle button inside a SearchBar (only when there are multiple binaries). */
 export function addAllBinariesToggle(
 	searchBar: SearchBar,
 	binaryCount: number,
@@ -143,7 +139,7 @@ export function binaryTypeBadge(type: string): string {
 
 /**
  * Create or update a "show all" hint element for cross-binary mode.
- * Shows a prompt with a "Show all <label>" link when xbin is active,
+ * Shows a prompt with a "Show all <section>" link when xbin is active,
  * no search term is entered, and there are no results.
  * Returns the hint container element.
  */
@@ -161,8 +157,7 @@ export function createCrossBinaryHint(parent: HTMLElement): HTMLDivElement {
  * @param hint - The hint element from createCrossBinaryHint
  * @param state - Cross-binary state
  * @param searchValue - Current search bar value
- * @param section - The section to search
- * @param label - Display label (e.g. "symbols", "strings", "libraries")
+ * @param section - The section to search, also used as the display label
  * @param onResults - Callback when results arrive from "Show all"
  */
 export function updateCrossBinaryHint(
@@ -171,7 +166,6 @@ export function updateCrossBinaryHint(
 	state: CrossBinaryState,
 	searchValue: string,
 	section: SearchableSection,
-	label: string,
 	onResults: () => void
 ): void {
 	if (state.active && !searchValue && state.results.length === 0 && !state.loading) {
@@ -179,14 +173,14 @@ export function updateCrossBinaryHint(
 		if (state.exhausted) {
 			// Already swept every binary and found nothing — don't re-offer the sweep.
 			const text = document.createElement("span");
-			text.textContent = `No ${label} in any binary.`;
+			text.textContent = `No ${section} in any binary.`;
 			hint.appendChild(text);
 		} else {
-			const singular = label.endsWith("ies") ? `${label.slice(0, -3)}y` : label.slice(0, -1);
+			const singular = section.endsWith("ies") ? `${section.slice(0, -3)}y` : section.slice(0, -1);
 			const text = document.createElement("span");
 			text.textContent = `Type a ${singular} name to search across all binaries.`;
 			hint.appendChild(text);
-			hint.appendChild(buildShowAllLink(sessionId, label, section, state, onResults));
+			hint.appendChild(buildShowAllLink(sessionId, section, section, state, onResults));
 		}
 		hint.style.display = "flex";
 	} else {

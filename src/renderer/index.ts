@@ -587,8 +587,6 @@ async function loadTabData(tabId: string): Promise<void> {
 				pendingContentFocus = false;
 				focusTabContent(tabId);
 			}
-
-			console.log(`[AppInspect] Section data loaded for: ${tabId}`, sectionData);
 		}
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
@@ -731,7 +729,6 @@ async function handleBinaryChange(): Promise<void> {
 		}
 
 		checkEncryptionBanner(tab, result);
-		console.log(`[AppInspect] Switched to binary index ${selectedIndex}:`, result);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		showToast(`Binary switch failed: ${message}`, "error");
