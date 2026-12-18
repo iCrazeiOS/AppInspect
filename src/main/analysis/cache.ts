@@ -54,7 +54,8 @@ export async function extractToCache<T extends { success: boolean }>(
 		return { cached: true };
 	}
 
-	const tempDir = `${cacheDir}-tmp-${process.pid}`;
+	// Unique per call: concurrent extractions of one file in this process must not share it
+	const tempDir = `${cacheDir}-tmp-${crypto.randomUUID()}`;
 	try {
 		const result = await extractFn(tempDir);
 		if (!result.success) {
