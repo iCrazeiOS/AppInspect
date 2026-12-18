@@ -98,7 +98,9 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 			libraries: [],
 			swift
 		};
-		(session as unknown as { searchIndex: Map<number, BinarySearchIndex> }).searchIndex = new Map([[0, entry]]);
+		(session as unknown as { searchIndex: Promise<Map<number, BinarySearchIndex>> }).searchIndex = Promise.resolve(
+			new Map([[0, entry]])
+		);
 		return session;
 	}
 
@@ -120,5 +122,30 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 		const session = new AnalysisSession();
 		await session.analyseMachO(TEST_FILE, () => {});
 		expect(await session.searchAllBinaries("x", "swift", () => {})).toEqual([]);
+	});
+});
+
+describe("AnalysisSession search index build", () => {
+	it("gives concurrent searches the complete index", async () => {
+		const session = new AnalysisSession();
+		await session.analyseMachO(TEST_FILE, () => {});
+		const [first, second] = await Promise.all([
+			session.searchAllBinaries("libTest", "libraries", () => {}),
+			session.searchAllBinaries("libTest", "libraries", () => {})
+		]);
+		expect(first.map((r) => r.match)).toEqual([DYLIB_NAME]);
+		expect(second).toEqual(first);
+	});
+
+	it("survives invalidation while the index is being built", async () => {
+		const session = new AnalysisSession();
+		await session.analyseMachO(TEST_FILE, () => {});
+		const pending = session.searchAllBinaries("libTest", "libraries", () => {});
+		session.setPreferredArch(null);
+		expect((await pending).map((r) => r.match)).toEqual([DYLIB_NAME]);
+		// The invalidated build is not cached; the next search rebuilds and still matches
+		expect((await session.searchAllBinaries("libTest", "libraries", () => {})).map((r) => r.match)).toEqual([
+			DYLIB_NAME
+		]);
 	});
 });
