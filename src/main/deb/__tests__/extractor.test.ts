@@ -159,4 +159,10 @@ describe("extractDEB – binary discovery", () => {
 			"executable var/jb/usr/libexec/daemon"
 		]);
 	});
+
+	it("finds framework binaries", async () => {
+		expect(await discover(["./Library/Frameworks/Alt.framework/Alt"])).toEqual([
+			"library Library/Frameworks/Alt.framework/Alt"
+		]);
+	});
 });

@@ -161,8 +161,8 @@ function findBinariesRecursive(dir: string, results: DEBBinaryInfo[], rootDir: s
 					type: "executable"
 				});
 			}
-		} else if (relPath.includes(".bundle/") && !entry.name.includes(".")) {
-			// Bundle binaries (PreferenceBundles, ControlCenter modules, etc.)
+		} else if (/\.(bundle|framework)\//.test(relPath) && !entry.name.includes(".")) {
+			// Bundle and framework binaries (PreferenceBundles, ControlCenter modules, etc.)
 			if (isMachOFile(fullPath)) {
 				results.push({
 					name: entry.name,
