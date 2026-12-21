@@ -16,6 +16,7 @@
  * fixup bind map's `_OBJC_CLASS_$_` imports when they live in another image.
  */
 
+import { declareVariable } from "../../shared/objc";
 import { vmaddrToFileBackedOffset, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
@@ -320,23 +321,6 @@ function findMatchingClose(enc: string, pos: number, open: string, close: string
 		i++;
 	}
 	return depth === 0 ? i - 1 : -1;
-}
-
-/**
- * Write a C declaration of `name` with a decoded type, putting the name inside array, bitfield and
- * pointer-to-array types: `char[16]` → `char buf[16]`, `char (*)[4]` → `char (*p)[4]`.
- */
-export function declareVariable(type: string, name: string): string {
-	// Struct bodies and template arguments hold declarators of their own; only what follows is this type's
-	const bodyEnd = Math.max(type.lastIndexOf("}"), type.lastIndexOf(">")) + 1;
-	const pointer = /\(\*+/.exec(type.slice(bodyEnd));
-	if (pointer) {
-		const at = bodyEnd + pointer.index + pointer[0].length;
-		return type.slice(0, at) + name + type.slice(at);
-	}
-	const suffix = /(?:\[\d+\])+$| : \d+$/.exec(type.slice(bodyEnd));
-	const base = suffix ? type.slice(0, bodyEnd + suffix.index) : type;
-	return `${base}${base.endsWith("*") || name.startsWith("[") ? "" : " "}${name}${suffix?.[0] ?? ""}`;
 }
 
 /** Type of an object pointer from its quoted encoding: `NSView`, `<A><B>` or `NSView<A>`. */

@@ -4,6 +4,7 @@
  * middle, and a member detail sidebar on the right.
  */
 
+import { declareVariable } from "../../shared/objc";
 import { SearchBar } from "../components";
 import { showToast } from "../components/toast";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
@@ -1028,16 +1029,12 @@ export function renderObjC(
 	/** `@property (attrs) Type name;` for list display. */
 	function formatProperty(p: ObjCProperty): string {
 		const attrs = p.attributeList.length > 0 ? ` (${p.attributeList.join(", ")})` : "";
-		const type = p.type || "id";
-		const sep = type.endsWith("*") ? "" : " ";
-		return `@property${attrs} ${type}${sep}${p.name};`;
+		return `@property${attrs} ${declareVariable(p.type || "id", p.name)};`;
 	}
 
 	/** `Type name;` for ivar list display. */
 	function formatIvar(iv: ObjCIvar): string {
-		const type = iv.type || "id";
-		const sep = type.endsWith("*") ? "" : " ";
-		return `${type}${sep}${iv.name};`;
+		return `${declareVariable(iv.type || "id", iv.name)};`;
 	}
 
 	function renderDetail(): void {

@@ -5,8 +5,8 @@
  * Files are written flat into the user-selected directory.
  */
 
+import { declareVariable } from "../../shared/objc";
 import type { ObjCCategory, ObjCClass, ObjCIvar, ObjCMethod, ObjCProperty, ObjCProtocol } from "../../shared/types";
-import { declareVariable } from "../parser/objc";
 
 export interface HeaderExportInput {
 	classes: ObjCClass[];

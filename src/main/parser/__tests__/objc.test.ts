@@ -3,11 +3,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { declareVariable } from "../../../shared/objc";
 import type { Section64, Segment64 } from "../load-commands";
 import {
 	buildMethodSignature,
 	buildMsgSendSelectorMap,
-	declareVariable,
 	decodePropertyAttributes,
 	describeUnnamedMethod,
 	enrichMethodsFromSymbols,
