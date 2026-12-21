@@ -2,7 +2,8 @@
  * Security Scan tab renderer.
  */
 
-import type { AnalysisResult, SecurityFinding } from "../../shared/types";
+import type { SecuritySectionData } from "../../shared/ipc-types";
+import type { AnalysisResult, BinaryHardening, SecurityFinding } from "../../shared/types";
 import { SearchBar } from "../components";
 import { type NavigationTarget, navigateTo } from "../navigation";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
@@ -14,21 +15,6 @@ import {
 	resolveHardeningTarget,
 	type SecurityReferenceContext
 } from "../utils/security-references";
-
-// ── Types ──
-
-interface BinaryHardening {
-	pie: boolean;
-	arc: boolean;
-	stackCanaries: boolean;
-	encrypted: boolean;
-	stripped: boolean;
-}
-
-interface SecurityData {
-	findings: SecurityFinding[];
-	hardening: BinaryHardening;
-}
 
 // ── Constants ──
 
@@ -112,19 +98,12 @@ function buildReference(
 
 export function renderSecurity(
 	container: HTMLElement,
-	data: unknown,
+	{ findings, hardening }: SecuritySectionData["data"],
 	sessionId: string = "",
 	result?: AnalysisResult | null,
 	currentBinaryIndex: number = 0
 ): void {
 	container.innerHTML = "";
-
-	const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
-	const sec: Partial<SecurityData> = (
-		obj && "findings" in obj ? obj : (obj?.security ?? {})
-	) as Partial<SecurityData>;
-	const findings = sec.findings ?? [];
-	const hardening = sec.hardening ?? ({} as BinaryHardening);
 
 	const refCtx: SecurityReferenceContext = {
 		binaries:

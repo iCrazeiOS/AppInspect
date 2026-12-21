@@ -4,6 +4,7 @@
  * Supports toggling between binary strings and localisation strings.
  */
 
+import type { StringsSectionData } from "../../shared/ipc-types";
 import type { Column } from "../components";
 import { DataTable, SearchBar } from "../components";
 import { announce, navigateTo, takePendingTarget } from "../navigation";
@@ -19,24 +20,6 @@ import {
 } from "../utils/cross-binary-search";
 import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
-
-interface StringEntry {
-	value: string;
-	sectionSource: string;
-	offset: number;
-}
-
-interface LocalisationString {
-	key: string;
-	value: string;
-	file: string;
-	language: string;
-}
-
-interface StringsData {
-	binary: StringEntry[];
-	localisation: LocalisationString[];
-}
 
 const BINARY_COLUMNS: Column[] = [
 	{ key: "value", label: "String value" },
@@ -58,24 +41,11 @@ const CROSS_BINARY_COLUMNS: Column[] = [
 
 export function renderStrings(
 	container: HTMLElement,
-	data: unknown,
+	{ binary: binaryEntries, localisation: localisationEntries }: StringsSectionData["data"],
 	binaryCount: number = 1,
 	sessionId: string = ""
 ): void {
 	container.innerHTML = "";
-
-	// Handle both old format (array) and new format ({ binary, localisation })
-	let binaryEntries: StringEntry[] = [];
-	let localisationEntries: LocalisationString[] = [];
-
-	if (Array.isArray(data)) {
-		// Legacy format: plain array of StringEntry
-		binaryEntries = data as StringEntry[];
-	} else if (data && typeof data === "object") {
-		const d = data as StringsData;
-		binaryEntries = Array.isArray(d.binary) ? d.binary : [];
-		localisationEntries = Array.isArray(d.localisation) ? d.localisation : [];
-	}
 
 	// Collect individual section names for binary filter chips
 	const sectionCounts = new Map<string, number>();
