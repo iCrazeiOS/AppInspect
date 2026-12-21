@@ -699,9 +699,13 @@ function scanTextForSecrets(
 /** A header that ends its line; anything after it on the line is handled as an inline block. */
 const PEM_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----\s*$/;
 const PEM_END_RE = /-----END ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----/;
+/** Lines between a PGP or `Proc-Type: 4,ENCRYPTED` header and its key. */
+const PEM_ATTRIBUTE_RE = /^(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info):/;
+/** Checksum line that ends a PGP key. */
+const PGP_CHECKSUM_RE = /^=[A-Za-z0-9+/]{4}$/;
 /** A whole block in one text, with real, escaped or no line breaks (C literals, JSON, minified JS). */
 const PEM_INLINE_RE =
-	/(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)((?:[A-Za-z0-9+/=\s]|\\+[nr])+)-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
+	/(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)(?:(?:\s|\\+[nr])*(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info):[^\r\n\\]*)*((?:[A-Za-z0-9+/=\s]|\\+[nr])+)-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 /** The smallest real key (Ed25519 PKCS#8) has 64 characters; shorter bodies are placeholders. */
 const MIN_PEM_BODY_CHARS = 60;
 const PEM_BASE64_LINE_RE = /^[A-Za-z0-9+/]{1,76}={0,2}$/;
@@ -737,7 +741,8 @@ function collectPemBlock(
 			foundEnd = true;
 			break;
 		}
-		if (!PEM_BASE64_LINE_RE.test(next)) break;
+		if (body.length === 0 && (next === "" || PEM_ATTRIBUTE_RE.test(next))) continue;
+		if (!PEM_BASE64_LINE_RE.test(next) && !PGP_CHECKSUM_RE.test(next)) break;
 		body.push(next);
 		end = i;
 	}

@@ -585,6 +585,23 @@ describe("PEM variants", () => {
 		}
 	});
 
+	it("finds PGP and passphrase-protected keys, whose body follows attribute lines", () => {
+		const pgp = ["-----BEGIN PGP PRIVATE KEY BLOCK-----", "Version: GnuPG v2", "", fill(64), fill(64), "=aB3d"];
+		const rsa = ["-----BEGIN RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0A1B", ""];
+		for (const lines of [
+			[...pgp, "-----END PGP PRIVATE KEY BLOCK-----"],
+			[...rsa, fill(64), fill(64), "-----END RSA PRIVATE KEY-----"]
+		]) {
+			for (const content of [lines.join("\n"), JSON.stringify({ key: lines.join("\n") })]) {
+				const findings = scanBundleFileContents([{ relativePath: "key.json", content }]);
+				expect(
+					findings.filter((f) => f.message.includes("full PEM block")),
+					content
+				).toHaveLength(1);
+			}
+		}
+	});
+
 	it("ignores PEM labels and templates in crypto libraries", () => {
 		const content = [
 			'if(k.indexOf("-----BEGIN PRIVATE KEY-----")<0)throw 1;',
