@@ -323,10 +323,54 @@ function findMatchingClose(enc: string, pos: number, open: string, close: string
 }
 
 /**
+ * Write a C declaration of `name` with a decoded type, putting the name inside array, bitfield and
+ * pointer-to-array types: `char[16]` → `char buf[16]`, `char (*)[4]` → `char (*p)[4]`.
+ */
+export function declareVariable(type: string, name: string): string {
+	// Struct bodies and template arguments hold declarators of their own; only what follows is this type's
+	const bodyEnd = Math.max(type.lastIndexOf("}"), type.lastIndexOf(">")) + 1;
+	const pointer = /\(\*+/.exec(type.slice(bodyEnd));
+	if (pointer) {
+		const at = bodyEnd + pointer.index + pointer[0].length;
+		return type.slice(0, at) + name + type.slice(at);
+	}
+	const suffix = /(?:\[\d+\])+$| : \d+$/.exec(type.slice(bodyEnd));
+	const base = suffix ? type.slice(0, bodyEnd + suffix.index) : type;
+	return `${base}${base.endsWith("*") || name.startsWith("[") ? "" : " "}${name}${suffix?.[0] ?? ""}`;
+}
+
+/** Decode the members of an anonymous struct or union, whose encoding is all that identifies it. */
+function decodeMembers(enc: string, start: number, end: number): string {
+	let members = "";
+	let pos = start;
+	for (let i = 0; pos < end; i++) {
+		let name = `x${i}`;
+		// Ivar encodings record member names: "origin"{CGPoint=...}
+		const named = enc[pos] === '"';
+		if (named) {
+			const close = enc.indexOf('"', pos + 1);
+			if (close === -1) break;
+			name = enc.slice(pos + 1, close);
+			pos = close + 1;
+			// Vector types have no encoding, so only the name is left
+			if (pos >= end || enc[pos] === '"') {
+				members += `/* ${name} */ `;
+				continue;
+			}
+		}
+		const { type, next } = decodeType(enc, pos, named);
+		members += `${name ? declareVariable(type, name) : type}; `;
+		pos = next;
+	}
+	return `{ ${members}}`;
+}
+
+/**
  * Decode a single ObjC type encoding token starting at `pos`.
  * Returns the decoded type string and the new position after the token.
+ * `namedMember` marks a struct member followed by the quoted name of the next one.
  */
-function decodeType(enc: string, pos: number): { type: string; next: number } {
+function decodeType(enc: string, pos: number, namedMember = false): { type: string; next: number } {
 	if (pos >= enc.length) return { type: "?", next: pos };
 
 	let ch = enc[pos];
@@ -337,8 +381,11 @@ function decodeType(enc: string, pos: number): { type: string; next: number } {
 	}
 
 	if (ch === "^") {
-		const inner = decodeType(enc, pos + 1);
-		return { type: `${inner.type} *`, next: inner.next };
+		const inner = decodeType(enc, pos + 1, namedMember);
+		// Functions and opaque anonymous structs have no type to point at
+		if (inner.type === "unknown" || inner.type === "?") return { type: "void *", next: inner.next };
+		const isArray = /\[\d+\]$/.test(inner.type);
+		return { type: isArray ? declareVariable(inner.type, "(*)") : `${inner.type} *`, next: inner.next };
 	}
 
 	if (ch === "j") {
@@ -355,41 +402,43 @@ function decodeType(enc: string, pos: number): { type: string; next: number } {
 		// Check for @"ClassName"
 		if (pos + 1 < enc.length && enc[pos + 1] === '"') {
 			const end = enc.indexOf('"', pos + 2);
-			if (end !== -1) {
+			// In `"a"@"b"i` the quotes after @ name the next member, not a class
+			const isClassName = !namedMember || end === enc.length - 1 || '"})'.includes(enc[end + 1]!);
+			if (end !== -1 && isClassName) {
 				return { type: `${enc.slice(pos + 2, end)} *`, next: end + 1 };
 			}
 		}
 		return { type: "id", next: pos + 1 };
 	}
 
-	if (ch === "{") {
-		// Struct: {Name=...} — extract just the name, handle nested braces
+	if (ch === "{" || ch === "(") {
+		// {Name=members} or (Name=members); a ? name is anonymous and no members means opaque
+		const close = findMatchingClose(enc, pos, ch, ch === "{" ? "}" : ")");
+		const end = close !== -1 ? close : enc.length;
 		const eq = enc.indexOf("=", pos);
-		const close = findMatchingClose(enc, pos, "{", "}");
-		if (eq !== -1 && (close === -1 || eq < close)) {
-			return { type: enc.slice(pos + 1, eq), next: close !== -1 ? close + 1 : pos + 1 };
-		}
-		if (close !== -1) {
-			return { type: enc.slice(pos + 1, close), next: close + 1 };
-		}
-		return { type: "struct", next: pos + 1 };
-	}
-
-	if (ch === "(") {
-		const close = findMatchingClose(enc, pos, "(", ")");
-		return { type: "union", next: close !== -1 ? close + 1 : pos + 1 };
+		const hasMembers = eq !== -1 && eq < end;
+		const name = enc.slice(pos + 1, hasMembers ? eq : end);
+		const keyword = ch === "{" ? "struct" : "union";
+		let type = name;
+		if (name === "?" && hasMembers) type = `${keyword} ${decodeMembers(enc, eq + 1, end)}`;
+		else if (name !== "?" && ch === "(") type = `union ${name}`;
+		return { type, next: end + 1 };
 	}
 
 	if (ch === "[") {
+		// Array: [16c]
+		const count = /\d*/.exec(enc.slice(pos + 1))![0];
 		const close = findMatchingClose(enc, pos, "[", "]");
-		return { type: "array", next: close !== -1 ? close + 1 : pos + 1 };
+		const element = pos + 1 + count.length;
+		const inner = enc[element] === "]" ? "unknown" : decodeType(enc, element).type;
+		return { type: declareVariable(inner, `[${count || 0}]`), next: close !== -1 ? close + 1 : enc.length };
 	}
 
 	if (ch === "b") {
-		// Bitfield: bN
-		let next = pos + 1;
-		while (next < enc.length && enc[next]! >= "0" && enc[next]! <= "9") next++;
-		return { type: "bitfield", next };
+		// Bitfield: b3. The declared type is not recorded.
+		const width = /\d*/.exec(enc.slice(pos + 1))![0];
+		const base = Number(width) > 32 ? "unsigned long long" : "unsigned int";
+		return { type: `${base} : ${width || 0}`, next: pos + 1 + width.length };
 	}
 
 	const mapped = TYPE_MAP[ch!];

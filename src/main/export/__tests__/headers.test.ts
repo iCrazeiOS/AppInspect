@@ -116,6 +116,27 @@ describe("buildHeaders", () => {
 		expect(header).toContain("#import <Foundation/Foundation.h>");
 	});
 
+	it("declares array and bitfield ivars", () => {
+		const files = buildHeaders({
+			classes: [
+				{
+					name: "Packet",
+					methods: [],
+					ivars: [
+						{ name: "_bytes", type: "char[16]", offset: 8 },
+						{ name: "_flag", type: "unsigned int : 1", offset: 24 }
+					]
+				}
+			],
+			protocols: [],
+			protocolDetails: []
+		});
+
+		const header = find(files, "Packet.h");
+		expect(header).toContain("char _bytes[16];");
+		expect(header).toContain("unsigned int _flag : 1;");
+	});
+
 	it("de-duplicates methods and normalises missing prefixes and semicolons", () => {
 		const files = buildHeaders({
 			classes: [

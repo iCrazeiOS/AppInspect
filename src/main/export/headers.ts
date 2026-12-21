@@ -6,6 +6,7 @@
  */
 
 import type { ObjCCategory, ObjCClass, ObjCIvar, ObjCMethod, ObjCProperty, ObjCProtocol } from "../../shared/types";
+import { declareVariable } from "../parser/objc";
 
 export interface HeaderExportInput {
 	classes: ObjCClass[];
@@ -32,10 +33,9 @@ function methodDeclaration(method: ObjCMethod): string | null {
 	return `${declaration.replace(/;\s*$/, "").trim()};`;
 }
 
-/** Join a type and a name with a space unless the type ends in a pointer star. */
+/** Declare `name` with its decoded type, which is empty when the encoding was not recovered. */
 function typedName(type: string, name: string): string {
-	const t = type.trim() || "id";
-	return t.endsWith("*") ? `${t}${name}` : `${t} ${name}`;
+	return declareVariable(type.trim() || "id", name);
 }
 
 /**

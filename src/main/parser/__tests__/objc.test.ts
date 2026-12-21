@@ -7,6 +7,7 @@ import type { Section64, Segment64 } from "../load-commands";
 import {
 	buildMethodSignature,
 	buildMsgSendSelectorMap,
+	declareVariable,
 	decodePropertyAttributes,
 	describeUnnamedMethod,
 	enrichMethodsFromSymbols,
@@ -814,6 +815,36 @@ describe("objc", () => {
 			expect(buildMethodSignature("a:b:c:d:e:", "v88@0:8^AB16jd24D40T56i72")).toBe(
 				"-(void)a:(BOOL *)arg0 b:(_Complex double)arg1 c:(long double)arg2 d:(unsigned __int128)arg3 e:(int)arg4"
 			);
+		});
+	});
+
+	describe("declareVariable", () => {
+		const declare = (encoding: string) => declareVariable(decodePropertyAttributes(`T${encoding}`).type, "v");
+
+		it("places the name inside arrays, bitfields and pointers to arrays", () => {
+			expect(declare("i")).toBe("int v");
+			expect(declare('@"NSString"')).toBe("NSString *v");
+			expect(declare("[2[3i]]")).toBe("int v[2][3]");
+			expect(declare("[5^i]")).toBe("int *v[5]");
+			expect(declare("^[4c]")).toBe("char (*v)[4]");
+			expect(declare("[2^[4c]]")).toBe("char (*v[2])[4]");
+			expect(declare("b3")).toBe("unsigned int v : 3");
+			expect(declare("b40")).toBe("unsigned long long v : 40");
+		});
+
+		it("declares function pointers and opaque anonymous structs as void *", () => {
+			expect(declare("^?")).toBe("void *v");
+			expect(declare("^{?}")).toBe("void *v");
+		});
+
+		it("spells out anonymous structs and unions", () => {
+			expect(declare("^{?=i{?=[4c]^?}}")).toBe("struct { int x0; struct { char x0[4]; void *x1; } x1; } *v");
+			expect(declare("(Value=if)")).toBe("union Value v");
+			expect(declare('{?="a"i"o"@"s"@"NSString"""(?="b"b3"f"f)}')).toBe(
+				"struct { int a; id o; NSString *s; union { unsigned int b : 3; float f; }; } v"
+			);
+			// A vector member has no encoding
+			expect(declare('{?="origin""scale"d}')).toBe("struct { /* origin */ double scale; } v");
 		});
 	});
 
