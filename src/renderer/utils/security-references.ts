@@ -95,7 +95,8 @@ export function matchTreePath(paths: string[], raw: string): string | null {
 
 /** Map a binary-hardening finding message onto the matching Overview row key. */
 export function resolveHardeningTarget(finding: SecurityFinding): NavigationTarget | null {
-	if (finding.category !== "binary-hardening") return null;
+	// The Overview card describes the active binary; only findings outside it name a source.
+	if (finding.category !== "binary-hardening" || finding.source) return null;
 	const message = finding.message.toLowerCase();
 	let key: "pie" | "arc" | "stackCanaries" | "rpath" | undefined;
 	if (message.includes("pie")) key = "pie";
@@ -115,8 +116,11 @@ export function resolveReference(
 	field: ReferenceField,
 	ctx: SecurityReferenceContext
 ): NavigationTarget | null {
+	// Only findings outside the active binary name a source.
+	const inActiveBinary = !finding.source;
 	switch (field) {
 		case "location": {
+			if (!inActiveBinary) return null;
 			const offset = parseLocationOffset(finding.location);
 			return offset === null ? null : { sectionTab: "strings", kind: "string", offset };
 		}
@@ -124,7 +128,7 @@ export function resolveReference(
 			const name = finding.functionName?.trim();
 			// Stripped binaries get synthetic `sub_<hex>` ranges that the Symbols
 			// tab never lists, so only link names that actually exist there.
-			if (!name || SYNTHETIC_FUNCTION_RE.test(name)) return null;
+			if (!inActiveBinary || !name || SYNTHETIC_FUNCTION_RE.test(name)) return null;
 			return { sectionTab: "symbols", kind: "symbol", name };
 		}
 		case "evidence": {
@@ -139,7 +143,7 @@ export function resolveReference(
 					fuse: match[1]
 				};
 			}
-			if (SYMBOL_CATEGORIES.has(finding.category)) {
+			if (inActiveBinary && SYMBOL_CATEGORIES.has(finding.category)) {
 				const name = finding.evidence.trim();
 				return name ? { sectionTab: "symbols", kind: "symbol", name } : null;
 			}

@@ -298,26 +298,25 @@ describe("resolveHardeningTarget", () => {
 });
 
 describe("resolveFindingTargets", () => {
-	it("collects every navigable field", () => {
+	it("links a finding in the active binary to its string and function", () => {
 		const targets = resolveFindingTargets(
-			finding({
-				category: "credential-leak",
-				functionName: "_main",
-				source: "www/app.js",
-				evidence: "token=abc"
-			}),
+			finding({ functionName: "_main", location: "offset=0x20", evidence: "token=abc" }),
 			emptyContext
 		);
-		expect(targets.functionName).toEqual({
-			sectionTab: "symbols",
-			kind: "symbol",
-			name: "_main"
+		expect(targets).toEqual({
+			functionName: { sectionTab: "symbols", kind: "symbol", name: "_main" },
+			location: { sectionTab: "strings", kind: "string", offset: 0x20 }
 		});
-		expect(targets.source).toEqual({
-			sectionTab: "files",
-			kind: "file",
-			path: "www/app.js"
-		});
-		expect(targets.evidence).toBeUndefined();
+	});
+
+	it("does not link a finding in another binary to the active binary's tabs", () => {
+		const ctx = { ...emptyContext, binaries: [{ name: "Foo", type: "framework" }] };
+		const elsewhere = { functionName: "_main", location: "offset=0x20", evidence: "_strcpy", source: "Foo" };
+		expect(resolveFindingTargets(finding({ ...elsewhere, category: "unsafe-api" }), ctx)).toEqual({});
+		expect(
+			resolveHardeningTarget(
+				finding({ category: "binary-hardening", message: "PIE is not enabled", source: "Foo" })
+			)
+		).toBeNull();
 	});
 });
