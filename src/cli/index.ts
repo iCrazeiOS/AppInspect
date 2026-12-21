@@ -189,7 +189,8 @@ async function main(argv: string[]): Promise<number> {
 		: (phase: string, percent: number) => process.stderr.write(`${phase} (${percent}%)\n`);
 
 	const session = new AnalysisSession();
-	if (options.arch) session.setPreferredArch(options.arch);
+	// With --binary, only that binary has to contain the --arch slice, not the main one.
+	if (options.arch && options.binary === undefined) session.setPreferredArch(options.arch);
 	// JSON section filtering is applied after analysis, so only run the parsers
 	// those sections need. SARIF always needs the full security scan.
 	if (options.format === "json" && options.sections) {
@@ -200,6 +201,7 @@ async function main(argv: string[]): Promise<number> {
 	try {
 		result = await session.analyseFile(file, progress);
 		if (options.binary !== undefined) {
+			if (options.arch) session.setPreferredArch(options.arch);
 			result = await session.analyseBinary(options.binary, progress);
 		}
 	} catch (err) {

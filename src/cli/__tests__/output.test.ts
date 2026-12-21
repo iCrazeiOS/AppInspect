@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { buildObjectFile } from "../../main/parser/__tests__/fixtures";
+import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../shared/arch";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-cli-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -68,5 +69,27 @@ describe("CLI output", () => {
 		const text = await new Response(proc.stdout).text();
 		expect(await proc.exited).toBe(3);
 		expect(Object.keys(JSON.parse(text).data)).toEqual(["headers"]);
+	});
+
+	it("applies --arch to the --binary it selects, even when the main binary lacks that slice", async () => {
+		const folder = path.join(dir, "mixed");
+		fs.mkdirSync(folder);
+		const cputypes = [CPU_TYPE_ARM64, CPU_TYPE_X86_64];
+		for (const [index, name] of ["a", "b"].entries()) {
+			const { buffer } = buildObjectFile({ cputype: cputypes[index], cpusubtype: index * 3, sections: [] });
+			fs.writeFileSync(path.join(folder, name), new Uint8Array(buffer));
+		}
+
+		const args = [folder, "--quiet", "--section", "headers", "--binary", "1", "--arch"];
+		const run = (arch: string) =>
+			Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), ...args, arch], {
+				stdout: "pipe",
+				stderr: "pipe"
+			});
+		const found = run("x86_64");
+		expect(JSON.parse(await new Response(found.stdout).text()).data.headers.machO.cputype).toBe(CPU_TYPE_X86_64);
+		const missing = run("armv7");
+		expect(await new Response(missing.stderr).text()).toContain("armv7 not present; binary is x86_64");
+		expect(await missing.exited).toBe(1);
 	});
 });
