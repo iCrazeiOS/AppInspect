@@ -1396,6 +1396,19 @@ function parsePropertyListField(
 	return list ? parsePropertyList(view, list.fileOffset, segments, rebaseMap, le, is64Bit) : [];
 }
 
+/** Resolve a protocol-list pointer field to the names of its protocols, or []. */
+function parseProtocolListField(
+	view: DataView,
+	fieldFileOffset: number,
+	segments: Segment64[],
+	rebaseMap: Map<number, bigint>,
+	le: boolean,
+	is64Bit: boolean
+): string[] {
+	const list = resolveListField(view, fieldFileOffset, segments, rebaseMap, le, is64Bit);
+	return list ? parseProtocolListAt(view, list.fileOffset, segments, rebaseMap, le, is64Bit) : [];
+}
+
 /**
  * Read the class name reachable from a class_t at the given vmaddr
  * (class_t.data → class_ro_t.name). Returns "" when it cannot be resolved.
@@ -1528,39 +1541,16 @@ function parseClass(
 		bindMap
 	);
 
-	// baseMethods pointer within class_ro_t
-	const baseMethodsFieldOffset = roFileOffset + roMethodsOffset;
-	const baseMethodsVmaddr = resolvePointer(view, baseMethodsFieldOffset, rebaseMap, le, segments, is64Bit);
+	const methods = parseMethodListField(view, roFileOffset + roMethodsOffset, segments, rebaseMap, le, is64Bit, true);
 
-	let methods: ObjCMethod[] = [];
-	if (baseMethodsVmaddr !== 0n) {
-		const methodsFileOffset = vmaddrToFileOffset(baseMethodsVmaddr, segments);
-		if (methodsFileOffset !== null) {
-			methods = parseMethodList(
-				view,
-				methodsFileOffset,
-				segments,
-				rebaseMap,
-				le,
-				baseMethodsVmaddr,
-				true,
-				is64Bit
-			);
-		}
-	}
-
-	// baseProtocols pointer within class_ro_t
-	let protocols: string[] = [];
-	const baseProtocolsFieldOffset = roFileOffset + roBaseProtocolsOffset;
-	if (baseProtocolsFieldOffset + ptrSize <= view.byteLength) {
-		const baseProtocolsVmaddr = resolvePointer(view, baseProtocolsFieldOffset, rebaseMap, le, segments, is64Bit);
-		if (baseProtocolsVmaddr !== 0n) {
-			const protocolListFileOffset = vmaddrToFileOffset(baseProtocolsVmaddr, segments);
-			if (protocolListFileOffset !== null) {
-				protocols = parseProtocolListAt(view, protocolListFileOffset, segments, rebaseMap, le, is64Bit);
-			}
-		}
-	}
+	const protocols = parseProtocolListField(
+		view,
+		roFileOffset + roBaseProtocolsOffset,
+		segments,
+		rebaseMap,
+		le,
+		is64Bit
+	);
 
 	// ivars within class_ro_t
 	const ivars = parseIvarListField(view, roFileOffset + roIvarsOffset, segments, rebaseMap, le, is64Bit);
@@ -1591,30 +1581,17 @@ function parseClass(
 			if (metaDataVmaddr !== 0n) {
 				const metaRoOff = vmaddrToFileOffset(metaDataVmaddr, segments);
 				if (metaRoOff !== null && metaRoOff + minRoSize <= view.byteLength) {
-					const metaMethodsVmaddr = resolvePointer(
-						view,
-						metaRoOff + roMethodsOffset,
-						rebaseMap,
-						le,
-						segments,
-						is64Bit
+					methods.push(
+						...parseMethodListField(
+							view,
+							metaRoOff + roMethodsOffset,
+							segments,
+							rebaseMap,
+							le,
+							is64Bit,
+							false
+						)
 					);
-					if (metaMethodsVmaddr !== 0n) {
-						const metaMethodsOff = vmaddrToFileOffset(metaMethodsVmaddr, segments);
-						if (metaMethodsOff !== null) {
-							const classMethods = parseMethodList(
-								view,
-								metaMethodsOff,
-								segments,
-								rebaseMap,
-								le,
-								metaMethodsVmaddr,
-								false,
-								is64Bit
-							);
-							methods.push(...classMethods);
-						}
-					}
 				}
 			}
 		}
@@ -1706,14 +1683,14 @@ function parseCategories(
 			is64Bit
 		);
 
-		let protocols: string[] = [];
-		const protocolsVmaddr = resolvePointer(view, catFileOffset + protocolsOffset, rebaseMap, le, segments, is64Bit);
-		if (protocolsVmaddr !== 0n) {
-			const protocolListFileOffset = vmaddrToFileOffset(protocolsVmaddr, segments);
-			if (protocolListFileOffset !== null) {
-				protocols = parseProtocolListAt(view, protocolListFileOffset, segments, rebaseMap, le, is64Bit);
-			}
-		}
+		const protocols = parseProtocolListField(
+			view,
+			catFileOffset + protocolsOffset,
+			segments,
+			rebaseMap,
+			le,
+			is64Bit
+		);
 
 		categories.push({ name, className: className || "?", methods, properties, protocols });
 	}
@@ -1811,50 +1788,17 @@ function parseProtocolDetail(
 	const name = readString(view, nameFileOffset);
 	if (name.length === 0) return null;
 
-	// Helper to parse a method list pointer
-	const parseMethodsAt = (offset: number, isClassMethod: boolean): ObjCMethod[] => {
-		if (protoFileOffset + offset + ptrSize > view.byteLength) return [];
-		const methodsVmaddr = resolvePointer(view, protoFileOffset + offset, rebaseMap, le, segments, is64Bit);
-		if (methodsVmaddr === 0n) return [];
-		const methodsFileOffset = vmaddrToFileOffset(methodsVmaddr, segments);
-		if (methodsFileOffset === null) return [];
-		return parseMethodList(
-			view,
-			methodsFileOffset,
-			segments,
-			rebaseMap,
-			le,
-			methodsVmaddr,
-			!isClassMethod,
-			is64Bit
-		);
-	};
-
-	// Helper to resolve a protocol_t pointer field to a file offset.
-	const pointerFieldToOffset = (offset: number): number | null => {
-		if (protoFileOffset + offset + ptrSize > view.byteLength) return null;
-		const vmaddr = resolvePointer(view, protoFileOffset + offset, rebaseMap, le, segments, is64Bit);
-		if (vmaddr === 0n) return null;
-		return vmaddrToFileOffset(is64Bit ? vmaddr & POINTER_MASK : vmaddr, segments);
-	};
-
-	const protocolsFileOffset = pointerFieldToOffset(protocolsOffset);
-	const propertiesFileOffset = pointerFieldToOffset(propertiesOffset);
+	const parseMethodsAt = (offset: number, isInstance: boolean): ObjCMethod[] =>
+		parseMethodListField(view, protoFileOffset + offset, segments, rebaseMap, le, is64Bit, isInstance);
 
 	return {
 		name,
-		protocols:
-			protocolsFileOffset !== null
-				? parseProtocolListAt(view, protocolsFileOffset, segments, rebaseMap, le, is64Bit)
-				: [],
-		properties:
-			propertiesFileOffset !== null
-				? parsePropertyList(view, propertiesFileOffset, segments, rebaseMap, le, is64Bit)
-				: [],
-		instanceMethods: parseMethodsAt(instMethodsOffset, false),
-		classMethods: parseMethodsAt(classMethodsOffset, true),
-		optionalInstanceMethods: parseMethodsAt(optInstMethodsOffset, false),
-		optionalClassMethods: parseMethodsAt(optClassMethodsOffset, true)
+		protocols: parseProtocolListField(view, protoFileOffset + protocolsOffset, segments, rebaseMap, le, is64Bit),
+		properties: parsePropertyListField(view, protoFileOffset + propertiesOffset, segments, rebaseMap, le, is64Bit),
+		instanceMethods: parseMethodsAt(instMethodsOffset, true),
+		classMethods: parseMethodsAt(classMethodsOffset, false),
+		optionalInstanceMethods: parseMethodsAt(optInstMethodsOffset, true),
+		optionalClassMethods: parseMethodsAt(optClassMethodsOffset, false)
 	};
 }
 
