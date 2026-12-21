@@ -7,6 +7,7 @@ import { arArchive, buildMachHeader64, buildObjectFile } from "../../parser/__te
 import { getCacheDir } from "../cache";
 import { detectFileType } from "../file-type";
 import { discoverFolderBinaries } from "../folder";
+import { AnalysisSession } from "../session";
 
 const tempDirs: string[] = [];
 const cacheDirs: string[] = [];
@@ -154,6 +155,20 @@ describe("detectFileType", () => {
 		const app = path.join(makeTempDir(), "Example.app");
 		fs.mkdirSync(app);
 		expect(detectFileType(app)).toBe("app");
+	});
+});
+
+describe("analyseFolder", () => {
+	it("scans an unpacked Electron app for secrets", async () => {
+		const root = makeTempDir();
+		const key = "AKIAZ7Q2M4X8P1L5K9R3";
+		write(root, "Contents/MacOS/Demo");
+		write(root, "Contents/Resources/app/package.json", Buffer.from('{"name":"demo","main":"main.js"}'));
+		write(root, "Contents/Resources/app/main.js", Buffer.from(`const key = "${key}";`));
+
+		const { security } = await new AnalysisSession().analyseFile(root, noop);
+		const found = security.findings.filter((f) => f.evidence.includes(key));
+		expect(found.map((f) => f.path)).toEqual(["Contents/Resources/app/main.js"]);
 	});
 });
 

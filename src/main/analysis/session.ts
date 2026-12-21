@@ -1088,7 +1088,8 @@ export class AnalysisSession {
 		appRoot: string,
 		isMacOS: boolean,
 		progressCallback: (phase: string, percent: number) => void,
-		percent: number
+		percent: number,
+		hasBundleScan = true
 	): Promise<ElectronInfo | null> {
 		this.asarArchive = null;
 		this.electronFindings = [];
@@ -1102,12 +1103,15 @@ export class AnalysisSession {
 			if (!info.asarPath) {
 				if (!info.appPath) return info;
 
-				// Unpacked `Resources/app` build. The generic bundle scan already
-				// covers secrets here, so only run the Electron-specific text checks.
+				// Unpacked `Resources/app` build. Any generic bundle scan covers its secrets too.
 				progressCallback("Scanning Electron app directory...", percent);
 				await yieldToEventLoop();
 				const appFiles = readAppDirectoryTextFiles(info.appPath);
-				this.electronFindings = [...this.electronFindings, ...scanElectronText(info, appFiles)];
+				this.electronFindings = [
+					...this.electronFindings,
+					...(hasBundleScan ? [] : scanBundleFileContents(appFiles)),
+					...scanElectronText(info, appFiles)
+				];
 				return info;
 			}
 
@@ -1503,7 +1507,7 @@ export class AnalysisSession {
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const electronInfo = this.needsSection("electron", "security")
-			? await this.loadElectron(folderPath, false, progressCallback, 80)
+			? await this.loadElectron(folderPath, false, progressCallback, 80, false)
 			: null;
 		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, electronInfo);
 
