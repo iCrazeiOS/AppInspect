@@ -314,7 +314,8 @@ export class HexViewer {
 			if (e.key === "Enter") {
 				const raw = gotoInput.value.trim();
 				const offset = raw.startsWith("0x") || raw.startsWith("0X") ? parseInt(raw, 16) : parseInt(raw, 10);
-				if (!Number.isNaN(offset)) this.goToOffset(offset);
+				// Rows are labelled with file offsets, so the input takes one too.
+				if (!Number.isNaN(offset)) this.goToOffset(offset - this.opts.regionOffset);
 			}
 		});
 		gotoWrap.appendChild(gotoInput);
