@@ -339,6 +339,14 @@ export function declareVariable(type: string, name: string): string {
 	return `${base}${base.endsWith("*") || name.startsWith("[") ? "" : " "}${name}${suffix?.[0] ?? ""}`;
 }
 
+/** Type of an object pointer from its quoted encoding: `NSView`, `<A><B>` or `NSView<A>`. */
+function objectType(quoted: string): string {
+	const open = quoted.indexOf("<");
+	if (open === -1) return `${quoted} *`;
+	const protocols = quoted.slice(open).replaceAll("><", ", ");
+	return open === 0 ? `id${protocols}` : `${quoted.slice(0, open)}${protocols} *`;
+}
+
 /** Decode the members of an anonymous struct or union, whose encoding is all that identifies it. */
 function decodeMembers(enc: string, start: number, end: number): string {
 	let members = "";
@@ -405,7 +413,7 @@ function decodeType(enc: string, pos: number, namedMember = false): { type: stri
 			// In `"a"@"b"i` the quotes after @ name the next member, not a class
 			const isClassName = !namedMember || end === enc.length - 1 || '"})'.includes(enc[end + 1]!);
 			if (end !== -1 && isClassName) {
-				return { type: `${enc.slice(pos + 2, end)} *`, next: end + 1 };
+				return { type: objectType(enc.slice(pos + 2, end)), next: end + 1 };
 			}
 		}
 		return { type: "id", next: pos + 1 };

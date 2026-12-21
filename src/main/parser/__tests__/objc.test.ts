@@ -821,9 +821,11 @@ describe("objc", () => {
 	describe("declareVariable", () => {
 		const declare = (encoding: string) => declareVariable(decodePropertyAttributes(`T${encoding}`).type, "v");
 
-		it("places the name inside arrays, bitfields and pointers to arrays", () => {
+		it("places the name according to the type", () => {
 			expect(declare("i")).toBe("int v");
 			expect(declare('@"NSString"')).toBe("NSString *v");
+			expect(declare('@"<NSCopying><NSCoding>"')).toBe("id<NSCopying, NSCoding> v");
+			expect(declare('@"NSView<NSCopying><NSCoding>"')).toBe("NSView<NSCopying, NSCoding> *v");
 			expect(declare("[2[3i]]")).toBe("int v[2][3]");
 			expect(declare("[5^i]")).toBe("int *v[5]");
 			expect(declare("^[4c]")).toBe("char (*v)[4]");
