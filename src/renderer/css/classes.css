@@ -681,6 +681,11 @@
   margin-bottom: 8px;
 }
 
+.cls-sb-hook-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .cls-sb-code {
   font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
   font-size: 12px;

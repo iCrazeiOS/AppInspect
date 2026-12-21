@@ -1472,7 +1472,7 @@ export function renderObjC(
 
 		const inner = openSidebar();
 
-		const sig = selectedMethod.signature;
+		const { selector, signature: sig } = selectedMethod;
 		const className = hookClassName;
 		const parsed = parseMethodSignature(sig);
 
@@ -1511,7 +1511,7 @@ export function renderObjC(
 			const copySelectorBtn = document.createElement("button");
 			copySelectorBtn.className = "cls-sb-btn";
 			copySelectorBtn.textContent = "Copy selector";
-			copySelectorBtn.addEventListener("click", () => copyText(parsed.selector, "Copied selector"));
+			copySelectorBtn.addEventListener("click", () => copyText(selector, "Copied selector"));
 			actions.appendChild(copySelectorBtn);
 
 			// Copy full signature
@@ -1531,7 +1531,16 @@ export function renderObjC(
 			hookLabel.textContent = "Logos hook";
 			hookSection.appendChild(hookLabel);
 
-			const hookCode = generateLogosHook(className, parsed, knownClasses);
+			// A signature that lost an argument (vector types have no encoding) spells another selector
+			const hookCode = parsed.selector === selector ? generateLogosHook(className, parsed, knownClasses) : null;
+			if (!hookCode) {
+				const hint = document.createElement("div");
+				hint.className = "cls-sb-hook-hint";
+				hint.textContent =
+					"Not available: the binary does not record the full type of an argument or return value.";
+				hookSection.appendChild(hint);
+				return;
+			}
 
 			const codeBlock = document.createElement("pre");
 			codeBlock.className = "cls-sb-code";

@@ -82,21 +82,6 @@ const PREFIXED_STRUCTS = new Set([
 	"UIOffset"
 ]);
 
-/**
- * Whether a pointer type refers to an Objective-C object. Decoded signatures spell a C
- * struct pointer (`CGPath *`) and an object (`NSString *`) alike, so only the name can tell:
- * objects are protocols, Swift classes, `knownClasses`, and NS/UI names. Any other
- * name is assumed to be C, because formatting a C pointer with %@ crashes.
- */
-function isObjectPointer(type: string, knownClasses: ReadonlySet<string>): boolean {
-	const match = /^(\w*)(<.+>)? \*$/.exec(type);
-	if (!match) return false;
-	const name = match[1]!;
-	if (!name) return true;
-	if (knownClasses.has(name) || name.startsWith("_Tt")) return true;
-	return /^(NS|UI)[A-Z]/.test(name) && !PREFIXED_STRUCTS.has(name);
-}
-
 const SCALAR_SPECS: Record<string, string> = {
 	id: "%@",
 	char: "%c",
@@ -119,13 +104,49 @@ const STRING_FUNCTIONS: Record<string, string> = {
 	CGRect: "NSStringFromCGRect",
 	CGSize: "NSStringFromCGSize",
 	CGPoint: "NSStringFromCGPoint",
-	_NSRange: "NSStringFromRange"
+	NSRange: "NSStringFromRange"
 };
 
+/** The class in an object pointer type: `NSView *` or `NSView<A, B> *`. */
+const CLASS_POINTER = /^(\w+)(?:<.+>)? \*$/;
+
+/**
+ * Whether a pointer to `name` is an Objective-C object. Decoded signatures spell a C struct
+ * pointer (`CGPath *`) and an object (`NSString *`) alike, so only the name can tell: objects
+ * are Swift classes, `knownClasses`, and NS/UI names. Any other name is assumed to be C,
+ * because formatting a C pointer with %@ crashes.
+ */
+function isClassName(name: string, knownClasses: ReadonlySet<string>): boolean {
+	if (knownClasses.has(name) || name.startsWith("_Tt")) return true;
+	return /^(NS|UI)[A-Z]/.test(name) && !PREFIXED_STRUCTS.has(name);
+}
+
+/**
+ * Spell a decoded type so that a hook compiles without the app's own headers: protocols and
+ * classes outside the SDK become `id`, and pointers to types that may not be declared `void *`.
+ */
+function hookType(decoded: string, knownClasses: ReadonlySet<string>): string {
+	if (decoded.startsWith("id<")) return "id";
+	// An array argument is passed as a pointer
+	if (decoded.endsWith("]")) return "void *";
+	const type = decoded.replace(/\b_NSRange\b/g, "NSRange");
+	const className = CLASS_POINTER.exec(type)?.[1];
+	if (className && isClassName(className, knownClasses)) {
+		return /^(NS|UI)/.test(className) ? `${className} *` : "id";
+	}
+	if (type.endsWith("*")) {
+		const target = type.replace(/[ *]+$/, "");
+		const isDeclared = ["void", "BOOL"].includes(target) || target in SCALAR_SPECS || target in STRING_FUNCTIONS;
+		return isDeclared ? type : "void *";
+	}
+	// Pointers inside a struct body only matter for its layout, and ARC restricts object members
+	return type.replace(/(?<=[{;] )(?:id(?:<[^{};]*>)? |[^{};()]*\*)(?=\w)/g, "void *");
+}
+
 /** NSLog format specifier and argument expression for a value of the given type. */
-function logFormat(type: string, value: string, knownClasses: ReadonlySet<string>): { fmt: string; expr: string } {
-	if (isObjectPointer(type, knownClasses)) return { fmt: "%@", expr: value };
+function logFormat(type: string, value: string): { fmt: string; expr: string } {
 	if (type === "char *") return { fmt: "%s", expr: value };
+	if (/^(NS|UI)\w+ \*$/.test(type) && type !== "NSRange *") return { fmt: "%@", expr: value };
 	if (type.endsWith("*")) return { fmt: "%p", expr: value };
 	if (type === "BOOL") return { fmt: "%@", expr: `${value} ? @"YES" : @"NO"` };
 	if (STRING_FUNCTIONS[type]) return { fmt: "%@", expr: `${STRING_FUNCTIONS[type]}(${value})` };
@@ -134,40 +155,49 @@ function logFormat(type: string, value: string, knownClasses: ReadonlySet<string
 	return { fmt: "%p", expr: `&${value}` };
 }
 
-/** Replace decoded types that cannot appear in hook code, such as an unknown pointer. */
-function sanitizeTypeForHook(type: string, knownClasses: ReadonlySet<string>): string {
-	if (/^(\?|unknown)( \*)?$/.test(type)) return "void *";
-	if (isObjectPointer(type, knownClasses)) return type.startsWith("<") ? "id" : type;
-	// C++ names and other spellings that are not valid here
-	if (type.endsWith("*") && /[^\w *]/.test(type)) return "void *";
-	return type;
-}
-
 // ── Logos hook generation ──
 
-/** `knownClasses` names classes seen in the binary, so pointers to them are logged as objects. */
+/**
+ * Generate a hook that logs a method's arguments and return value, or null when it takes or
+ * returns by value a type that the binary does not describe.
+ * `knownClasses` names classes seen in the binary, so pointers to them are logged as objects.
+ */
 export function generateLogosHook(
 	className: string,
 	parsed: ParsedMethod,
 	knownClasses: ReadonlySet<string> = new Set()
-): string {
+): string | null {
 	const prefix = parsed.isInstance ? "-" : "+";
-	const retType = sanitizeTypeForHook(parsed.returnType, knownClasses);
+	const typedefs: string[] = [];
+	const declaredType = (decoded: string, suffix: string): string => {
+		const type = hookType(decoded, knownClasses);
+		if (!/^(struct|union) \{/.test(type)) return type;
+		// Every spelling of an anonymous struct is a new type, so the hook and %orig have to share a name
+		const name = `${className}_${parsed.selector}_${suffix}`.replace(/\W+/g, "_");
+		typedefs.push(`typedef ${type} ${name};`);
+		return name;
+	};
+	// ARC rejects id * outside parameters
+	const retType = parsed.returnType === "id *" ? "void *" : declaredType(parsed.returnType, "ret");
 	const isVoid = retType === "void";
 	const args = parsed.parts.map((p) => {
-		const type = sanitizeTypeForHook(p.type, knownClasses);
-		return { ...p, type, ...logFormat(type, p.argName, knownClasses) };
+		const type = declaredType(p.type, p.argName);
+		return { ...p, type, ...logFormat(type, p.argName) };
 	});
+	const types = [retType, ...args.map((a) => a.type), ...typedefs];
+	if (types.some((type) => /\bunknown\b|\?|\{ \}|^\d/.test(type))) return null;
 
 	const decl = args.map((a) => `${a.label}:(${a.type})${a.argName}`).join(" ") || parsed.selector;
 	// e.g. "-[Class initWithStyle:%lld reuseIdentifier:%@]"
 	const logSelector = args.map((a) => `${a.label}:${a.fmt}`).join(" ") || parsed.selector;
-	const ret = isVoid ? null : logFormat(retType, "orig", knownClasses);
+	const ret = isVoid ? null : logFormat(retType, "orig");
 
 	const format = `${prefix}[${className} ${logSelector}]${ret ? ` -> ${ret.fmt}` : ""}`;
 	const logArgs = [`@"${format}"`, ...args.map((a) => a.expr), ...(ret ? [ret.expr] : [])];
 
 	return [
+		// Logos inserts its own declarations at the last blank line above the file's first directive
+		...(typedefs.length > 0 ? ["// Keep above the first %hook in the file", ...typedefs, ""] : []),
 		`%hook ${className}`,
 		`${prefix}(${retType})${decl} {`,
 		isVoid ? "    %orig;" : `    ${retType} orig = %orig;`,
