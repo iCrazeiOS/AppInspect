@@ -90,13 +90,7 @@
   font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
 }
 
-.sec-finding-function {
-  font-size: 12px;
-  margin-top: 4px;
-  display: flex;
-  align-items: baseline;
-  gap: 2px;
-}.sec-finding-function-label {
+.sec-finding-function-label {
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -110,13 +104,6 @@
   border-radius: 3px;
   word-break: break-all;
   user-select: text;
-}
-
-.sec-finding-source {
-  font-size: 12px;
-  display: flex;
-  align-items: baseline;
-  gap: 2px;
 }
 
 .sec-no-findings {

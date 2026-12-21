@@ -118,13 +118,6 @@
   color: var(--text);
 }
 
-.ov-hook-classes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex: 1;
-}
-
 .ov-hook-class-tag {
   display: inline-block;
   padding: 2px 8px;
