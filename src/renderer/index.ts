@@ -922,7 +922,6 @@ function switchFileTab(sessionId: string): void {
 		// Restore tab visibility
 		updateTabsForResult(tab.analysisResult);
 		updateExportVisibility(true);
-		updateEncryptionBanner();
 
 		// Rendered sections came back with the tab's parked DOM; only a section
 		// that has never been rendered needs loading.
@@ -937,9 +936,10 @@ function switchFileTab(sessionId: string): void {
 		updateExportVisibility(false);
 	}
 
-	// Drop any spinner left over from a section load or binary switch in the outgoing tab.
+	// Drop anything left over from the outgoing tab: its spinners and encryption warning.
 	updateSectionTabLoading();
 	updateBinarySwitchLoading();
+	updateEncryptionBanner();
 }
 
 function closeFileTab(sessionId: string): void {
@@ -1002,9 +1002,10 @@ async function startAnalysis(filePath: string): Promise<void> {
 	activatePanels(filePath);
 	setActiveTabInBar(filePath);
 	setTabLoading(filePath, true);
-	// Drop any spinner left over from a section load or binary switch in the outgoing tab.
+	// Drop anything left over from the outgoing tab: its spinners and encryption warning.
 	updateSectionTabLoading();
 	updateBinarySwitchLoading();
+	updateEncryptionBanner();
 
 	setGlobalState("loading");
 	setLoadingPhase("Starting analysis...", 0);
