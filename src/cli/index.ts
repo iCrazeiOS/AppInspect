@@ -225,7 +225,12 @@ async function main(argv: string[]): Promise<number> {
 			process.stderr.write(`error: refusing to overwrite existing file: ${options.out}\n`);
 			return 1;
 		}
-		fs.writeFileSync(options.out, text);
+		try {
+			fs.writeFileSync(options.out, text);
+		} catch (err) {
+			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+			return 1;
+		}
 	} else {
 		// Wait until the output is handed off: the caller exits the process
 		// right after, which would otherwise cut a large write to a pipe short.
