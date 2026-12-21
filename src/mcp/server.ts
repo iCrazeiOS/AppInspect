@@ -253,20 +253,29 @@ server.registerTool(
 	{
 		description:
 			"Search across all binaries in the loaded container (main binary, " +
-			"frameworks, extensions) for a query string. Returns matches with " +
-			"binary name and index.",
+			"frameworks, extensions) for a query string. Returns an array of matches with " +
+			"binary name and index, then a second text block with the total match count " +
+			"and the offset and limit used.",
 		inputSchema: {
 			query: z.string().describe("Search query"),
 			section: z.enum(SEARCHABLE_SECTIONS).describe("Section to search (objc matches ObjC class names)"),
 			isRegex: z.boolean().optional().describe("Treat query as regex (default: false)"),
 			caseSensitive: z.boolean().optional().describe("Case-sensitive match (default: false)"),
+			offset: nonNegativeInt.optional().describe("Matches to skip (default: 0)"),
+			limit: nonNegativeInt.optional().describe(`Max matches to return (default: ${DEFAULT_LIMIT})`),
 			path: pathParam
 		}
 	},
-	async ({ query, section, isRegex, caseSensitive, path }) => {
+	async ({ query, section, isRegex, caseSensitive, offset = 0, limit = DEFAULT_LIMIT, path }) => {
 		const session = getSession(path);
 		const results = await session.searchAllBinaries(query, section, noop, isRegex, caseSensitive);
-		return ok(results);
+		const page = results.slice(offset, offset + limit);
+		return {
+			content: [
+				...ok(page).content,
+				...ok({ total: results.length, offset, limit, returned: page.length }).content
+			]
+		};
 	}
 );
 
