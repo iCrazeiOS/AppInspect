@@ -23,6 +23,7 @@ interface SymbolEntry {
 	name: string;
 	demangled?: string;
 	type: "exported" | "imported" | "local";
+	/** Decimal string when too large for a safe integer. */
 	address: string | number;
 }
 
@@ -51,20 +52,12 @@ export function renderSymbols(
 	const entries = (Array.isArray(data) ? data : []) as SymbolEntry[];
 
 	// Convert raw entries to table row format
-	const rows = entries.map((e) => {
-		const addr =
-			typeof e.address === "number"
-				? `0x${(e.address >>> 0).toString(16).padStart(8, "0")}`
-				: typeof e.address === "string" && !e.address.startsWith("0x")
-					? `0x${e.address}`
-					: String(e.address ?? "0x0");
-		return {
-			name: e.demangled ?? e.name ?? "",
-			nameRaw: e.name ?? "",
-			type: e.type ?? "local",
-			addressHex: addr
-		};
-	});
+	const rows = entries.map((e) => ({
+		name: e.demangled ?? e.name ?? "",
+		nameRaw: e.name ?? "",
+		type: e.type ?? "local",
+		addressHex: `0x${BigInt(e.address).toString(16).padStart(8, "0")}`
+	}));
 
 	// ── Wrapper ──
 	const wrapper = document.createElement("div");
