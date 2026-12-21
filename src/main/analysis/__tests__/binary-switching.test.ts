@@ -138,36 +138,55 @@ describe("security findings after a switch", () => {
 	});
 });
 
-describe("tweak filter plists", () => {
-	it("name the target bundles of the tweak they sit beside", async () => {
-		const dir = "tweak/Library/MobileSubstrate/DynamicLibraries";
-		for (const name of ["First", "Second"]) {
-			write(`${dir}/${name}.dylib`, machO(name));
-			write(
-				`${dir}/${name}.plist`,
-				`<plist version="1.0"><dict><key>Filter</key><dict><key>Bundles</key><array><string>com.example.${name}</string></array></dict></dict></plist>`
-			);
-		}
-		execFileSync("tar", ["cf", "data.tar", "-C", "tweak", "."], { cwd: root });
+describe("DEB packages", () => {
+	/** Run `check` on a session that has opened a DEB of the files under `dir`. */
+	async function withDeb(dir: string, check: (session: AnalysisSession) => Promise<void>): Promise<void> {
+		const tarPath = path.join(root, `${dir}.tar`);
+		execFileSync("tar", ["cf", tarPath, "-C", path.join(root, dir), "."]);
 		const debPath = write(
-			"tweak.deb",
+			`${dir}.deb`,
 			arArchive([
 				{ name: "debian-binary", data: "2.0\n" },
-				{ name: "data.tar", data: fs.readFileSync(path.join(root, "data.tar")) }
+				{ name: "data.tar", data: fs.readFileSync(tarPath) }
 			])
 		);
-
 		try {
 			const session = new AnalysisSession();
-			const { overview } = await session.analyseFile(debPath, noop);
-			for (const index of [0, 1, 0]) {
-				const { hooks } = await session.analyseBinary(index, noop);
-				const tweak = path.basename(overview.ipa.binaries[index]!.name, ".dylib");
-				expect(hooks.targetBundles).toEqual([`com.example.${tweak}`]);
-			}
+			await session.analyseFile(debPath, noop);
+			await check(session);
 		} finally {
 			fs.rmSync(getCacheDir(debPath), { recursive: true, force: true });
 		}
+	}
+	const TWEAK_DIR = "Library/MobileSubstrate/DynamicLibraries";
+
+	it("name the target bundles from the filter plist beside each tweak", async () => {
+		for (const name of ["First", "Second"]) {
+			write(`filters/${TWEAK_DIR}/${name}.dylib`, machO(name));
+			write(
+				`filters/${TWEAK_DIR}/${name}.plist`,
+				`<plist version="1.0"><dict><key>Filter</key><dict><key>Bundles</key><array><string>com.example.${name}</string></array></dict></dict></plist>`
+			);
+		}
+		await withDeb("filters", async (session) => {
+			const { binaries } = session.getResult()!.overview.ipa;
+			for (const index of [0, 1, 0]) {
+				const { hooks } = await session.analyseBinary(index, noop);
+				expect(hooks.targetBundles).toEqual([`com.example.${path.basename(binaries[index]!.name, ".dylib")}`]);
+			}
+		});
+	});
+
+	it("have their packaged files scanned for secrets and debug artifacts", async () => {
+		write(`leaky/${TWEAK_DIR}/Tweak.dylib`, machO("tweak"));
+		write("leaky/Library/PreferenceBundles/Prefs.bundle/config.json", '{"key":"AKIAX5E4B6C8D1F3S7Q2"}');
+		write("leaky/Library/PreferenceBundles/Prefs.bundle/main.js.map", "{}");
+		await withDeb("leaky", async (session) => {
+			expect(session.getResult()!.security.findings.map((f) => f.source)).toEqual([
+				"Library/PreferenceBundles/Prefs.bundle/config.json",
+				"Library/PreferenceBundles/Prefs.bundle/main.js.map"
+			]);
+		});
 	});
 });
 

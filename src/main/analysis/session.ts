@@ -954,8 +954,17 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
-		// Step 3: Merge all security findings
-		const debMergedSecurity = await this.mergeSecurity(binaryResult, [], progressCallback);
+		// Step 3: Scan packaged files and merge all security findings
+		let packageFindings: SecurityFinding[] = [];
+		if (this.needsSection("security")) {
+			progressCallback("Scanning package files...", 80);
+			await yieldToEventLoop();
+			packageFindings = [
+				...scanBundleFileContents(readBundleFiles(extraction.dataDir)),
+				...findBundleDebugArtifacts(extraction.dataDir)
+			];
+		}
+		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback);
 
 		// Step 3b: Extract localisation strings
 		let localisationStrings: LocalisationString[] = [];
