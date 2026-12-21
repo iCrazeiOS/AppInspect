@@ -112,6 +112,44 @@ describe("buildPaginatedResult symbols", () => {
 	});
 });
 
+describe("buildPaginatedResult secondary lists", () => {
+	const objc = {
+		classes: [{ name: "UIThing", methods: [] }],
+		categories: [
+			{ name: "Extras", className: "UIThing", methods: [], properties: [], protocols: [] },
+			{ name: "Other", className: "NSObject", methods: [], properties: [], protocols: [] }
+		],
+		protocols: ["A", "B", "ThingDelegate"],
+		protocolDetails: ["A", "B", "ThingDelegate"].map((name) => ({ name }))
+	};
+
+	it("pages every list and keeps going past the end of the main one", () => {
+		const page = buildPaginatedResult(objc, "objc", undefined, 2, 2);
+		expect(page).toMatchObject({
+			total: 1,
+			returned: 0,
+			totals: { classes: 1, categories: 2, protocols: 3, protocolDetails: 3 },
+			classes: [],
+			categories: [],
+			protocols: ["ThingDelegate"],
+			protocolDetails: [{ name: "ThingDelegate" }]
+		});
+	});
+
+	it("filters every list", () => {
+		const page = buildPaginatedResult(objc, "objc", "thing");
+		expect(page.totals).toEqual({ classes: 1, categories: 1, protocols: 1, protocolDetails: 1 });
+		const strings = {
+			binary: [{ value: "hello" }],
+			localisation: [
+				{ key: "greeting", value: "Hello" },
+				{ key: "bye", value: "Bye" }
+			]
+		};
+		expect(buildPaginatedResult(strings, "strings", "hello").totals).toEqual({ binary: 1, localisation: 1 });
+	});
+});
+
 describe("parseHexPattern", () => {
 	it("parses spaced hex", () => {
 		expect(parseHexPattern("de ad")).toEqual([0xde, 0xad]);

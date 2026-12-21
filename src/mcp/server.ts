@@ -33,9 +33,9 @@ import {
 	DEFAULT_LIMIT,
 	DETAIL_SECTION_NAMES,
 	getSectionData,
+	isPaginatedSection,
 	nonNegativeInt,
 	ok,
-	PAGINATED_SECTIONS,
 	parseHexPattern
 } from "./format";
 
@@ -192,7 +192,10 @@ server.registerTool(
 	{
 		description:
 			"Get detailed data for a specific analysis section. Use filter, offset, " +
-			"and limit for large sections (strings, symbols, objc, swift, libraries). " +
+			"and limit for large sections (strings, symbols, objc, swift, libraries): they " +
+			"apply to every list in the section (e.g. objc classes, categories and " +
+			"protocols), and `totals` gives the matches per list, so raise offset until it " +
+			"passes the largest. Swift conformances cover the returned types only. " +
 			"Sections: strings (embedded binary strings + localisation), " +
 			"headers (Mach-O header + load commands), libraries (linked dylibs/" +
 			"frameworks), symbols (exported/imported/local), objc (ObjC classes " +
@@ -216,13 +219,19 @@ server.registerTool(
 				.optional()
 				.describe(
 					"Case-insensitive substring filter on primary field: " +
-						"value (strings), name or demangled name (symbols), name (objc/libraries), " +
-						"fullName, method name or method symbol (swift types)"
+						"value (strings), key or value (localisation), name or demangled name (symbols), " +
+						"name (objc/libraries; categories also match their class name), " +
+						"fullName, method name or method symbol (swift types), fullName (swift protocols)"
 				),
-			offset: nonNegativeInt.optional().describe("Items to skip (default: 0). Array sections only."),
+			offset: nonNegativeInt
+				.optional()
+				.describe("Items to skip in each list (default: 0). strings/symbols/objc/swift/libraries only."),
 			limit: nonNegativeInt
 				.optional()
-				.describe(`Max items to return (default: ${DEFAULT_LIMIT}). Array sections only.`),
+				.describe(
+					`Max items to return from each list (default: ${DEFAULT_LIMIT}). ` +
+						"strings/symbols/objc/swift/libraries only."
+				),
 			binary: binaryParam,
 			path: pathParam
 		}
@@ -231,7 +240,7 @@ server.registerTool(
 		const cached = await resolveResult(path, binary);
 		const data = getSectionData(cached, section);
 
-		if (PAGINATED_SECTIONS.has(section)) {
+		if (isPaginatedSection(section)) {
 			return ok(buildPaginatedResult(data, section, filter, offset, limit));
 		}
 

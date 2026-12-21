@@ -10,7 +10,17 @@ import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { bigintReplacer } from "../shared/json";
-import type { AnalysisResult, LibraryGraphData, LibraryGraphNode, SwiftMetadata } from "../shared/types";
+import type {
+	AnalysisResult,
+	LibraryGraphData,
+	LibraryGraphNode,
+	LinkedLibrary,
+	LocalisationString,
+	ObjCMetadata,
+	StringEntry,
+	SwiftMetadata,
+	SymbolEntry
+} from "../shared/types";
 
 export const DEFAULT_LIMIT = 200;
 
@@ -24,8 +34,14 @@ export const DETAIL_SECTION_NAMES = SECTION_NAMES.filter(
 	(section): section is DetailSectionName => section !== "overview"
 );
 
-/** Sections that return filterable/paginatable arrays */
-export const PAGINATED_SECTIONS = new Set<DetailSectionName>(["strings", "symbols", "objc", "swift", "libraries"]);
+const PAGINATED_SECTIONS = ["strings", "symbols", "objc", "swift", "libraries"] as const;
+
+type PaginatedSectionName = (typeof PAGINATED_SECTIONS)[number];
+
+/** True for sections made of lists that filter, offset and limit apply to. */
+export function isPaginatedSection(section: DetailSectionName): section is PaginatedSectionName {
+	return (PAGINATED_SECTIONS as readonly string[]).includes(section);
+}
 
 // ── Section data helpers ─────────────────────────────────────────────
 
@@ -68,88 +84,74 @@ export function getSectionData(cached: AnalysisResult, section: DetailSectionNam
 	}
 }
 
-/** Extract the filterable array from a section's data */
-function getArray(data: unknown, section: DetailSectionName): unknown[] {
-	if (section === "strings") return (data as { binary: unknown[] }).binary;
-	if (section === "objc") return (data as { classes: unknown[] }).classes;
-	return data as unknown[];
-}
-
-/** Fields the filter matches per section */
-function filterFields(section: DetailSectionName): string[] {
-	if (section === "strings") return ["value"];
-	if (section === "symbols") return ["name", "demangled"];
-	return ["name"];
-}
-
+/**
+ * Filter every list in a section and take the same offset/limit window from each.
+ * `total` and `returned` describe the section's main list; `totals` counts the matches in each.
+ */
 export function buildPaginatedResult(
 	data: unknown,
-	section: DetailSectionName,
+	section: PaginatedSectionName,
 	filter?: string,
 	offset = 0,
 	limit = DEFAULT_LIMIT
-): unknown {
-	if (section === "swift") {
-		const swift = data as SwiftMetadata;
-		const lower = filter?.toLowerCase();
-		const types = lower
-			? swift.types.filter(
-					(t) =>
-						t.fullName.toLowerCase().includes(lower) ||
-						(t.methods?.some(
-							(m) => m.name.toLowerCase().includes(lower) || m.symbol?.toLowerCase().includes(lower)
-						) ??
-							false)
-				)
-			: swift.types;
-		const total = types.length;
-		const sliced = types.slice(offset, offset + limit);
-		const returnedNames = new Set(sliced.map((t) => t.fullName));
-		const conformances = swift.conformances.filter((c) => returnedNames.has(c.typeName)).slice(0, 5000);
-		return {
-			total,
-			offset,
-			limit,
-			returned: sliced.length,
-			types: sliced,
-			protocols: swift.protocols.slice(0, 2000),
-			protocolTotal: swift.protocols.length,
-			conformances,
-			conformanceTotal: swift.conformances.length,
-			unresolvedConformances: swift.unresolvedConformances,
-			present: swift.present
-		};
+): Record<string, unknown> {
+	const lower = filter?.toLowerCase();
+	const totals: Record<string, number> = {};
+	const page = <T>(key: string, items: T[], fields: (item: T) => (string | undefined)[]): T[] => {
+		const matching = lower
+			? items.filter((item) => fields(item).some((value) => value?.toLowerCase().includes(lower)))
+			: items;
+		totals[key] = matching.length;
+		return matching.slice(offset, offset + limit);
+	};
+	const result = (key: string, lists: Record<string, unknown[]>) => ({
+		total: totals[key],
+		offset,
+		limit,
+		returned: lists[key]!.length,
+		totals,
+		...lists
+	});
+
+	switch (section) {
+		case "strings": {
+			const { binary, localisation } = data as { binary: StringEntry[]; localisation: LocalisationString[] };
+			return result("binary", {
+				binary: page("binary", binary, (s) => [s.value]),
+				localisation: page("localisation", localisation, (s) => [s.key, s.value])
+			});
+		}
+		case "objc": {
+			const objc = data as ObjCMetadata;
+			return result("classes", {
+				classes: page("classes", objc.classes, (c) => [c.name]),
+				categories: page("categories", objc.categories, (c) => [c.name, c.className]),
+				protocols: page("protocols", objc.protocols, (name) => [name]),
+				protocolDetails: page("protocolDetails", objc.protocolDetails, (p) => [p.name])
+			});
+		}
+		case "swift": {
+			const swift = data as SwiftMetadata;
+			const types = page("types", swift.types, (t) => [
+				t.fullName,
+				...(t.methods ?? []).flatMap((m) => [m.name, m.symbol])
+			]);
+			const protocols = page("protocols", swift.protocols, (p) => [p.fullName]);
+			const returnedNames = new Set(types.map((t) => t.fullName));
+			return {
+				...result("types", { types, protocols }),
+				protocolTotal: swift.protocols.length,
+				conformances: swift.conformances.filter((c) => returnedNames.has(c.typeName)),
+				conformanceTotal: swift.conformances.length,
+				unresolvedConformances: swift.unresolvedConformances,
+				present: swift.present
+			};
+		}
+		case "symbols":
+			return result("data", { data: page("data", data as SymbolEntry[], (s) => [s.name, s.demangled]) });
+		case "libraries":
+			return result("data", { data: page("data", data as LinkedLibrary[], (l) => [l.name]) });
 	}
-
-	const array = getArray(data, section);
-
-	let filtered = array;
-	if (filter) {
-		const lower = filter.toLowerCase();
-		const fields = filterFields(section);
-		filtered = array.filter((item) =>
-			fields.some((field) => (item as Record<string, string | undefined>)[field]?.toLowerCase().includes(lower))
-		);
-	}
-
-	const total = filtered.length;
-	const sliced = filtered.slice(offset, offset + limit);
-
-	const result: Record<string, unknown> = { total, offset, limit, returned: sliced.length };
-
-	if (section === "strings") {
-		result.binary = sliced;
-		result.localisation = (data as { localisation: unknown[] }).localisation;
-	} else if (section === "objc") {
-		result.classes = sliced;
-		result.categories = (data as { categories: unknown[] }).categories ?? [];
-		result.protocols = (data as { protocols: unknown[] }).protocols;
-		result.protocolDetails = (data as { protocolDetails?: unknown[] }).protocolDetails ?? [];
-	} else {
-		result.data = sliced;
-	}
-
-	return result;
 }
 
 // ── Library graph ────────────────────────────────────────────────────
