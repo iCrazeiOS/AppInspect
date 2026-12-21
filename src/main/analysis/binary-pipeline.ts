@@ -168,6 +168,32 @@ export async function analyseBinaryFile(
 	let fatSliceOffset = 0;
 	let fatSliceSize: number | undefined;
 
+	const result = (): BinaryAnalysisResult => ({
+		header,
+		fatArchs,
+		loadCommands: sharedLoadCommands,
+		libraries,
+		buildVersion,
+		encryptionInfo,
+		strings,
+		symbols,
+		classes,
+		categories,
+		protocols,
+		protocolDetails,
+		swift,
+		entitlements,
+		entitlementsRaw,
+		uuid,
+		teamId,
+		security: { findings, hardening },
+		hooks,
+		size,
+		errors,
+		fatSliceOffset,
+		fatSliceSize
+	});
+
 	// Step 4: Read binary
 	progressCallback("Reading binary...", basePercent);
 	await yieldToEventLoop();
@@ -178,31 +204,7 @@ export async function analyseBinaryFile(
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		errors.push(`Failed to read binary: ${msg}`);
-		return {
-			header,
-			fatArchs,
-			loadCommands: sharedLoadCommands,
-			libraries,
-			buildVersion,
-			encryptionInfo,
-			strings,
-			symbols,
-			classes,
-			categories,
-			protocols,
-			protocolDetails,
-			swift,
-			entitlements,
-			entitlementsRaw,
-			uuid,
-			teamId,
-			security: { findings, hardening },
-			hooks,
-			size,
-			errors,
-			fatSliceOffset,
-			fatSliceSize
-		};
+		return result();
 	}
 
 	// Step 5: Parse fat header / select arm64 slice / parse Mach-O header
@@ -288,31 +290,7 @@ export async function analyseBinaryFile(
 	if (archError) throw new Error(archError);
 
 	if (!machoFile) {
-		return {
-			header,
-			fatArchs,
-			loadCommands: sharedLoadCommands,
-			libraries,
-			buildVersion,
-			encryptionInfo,
-			strings,
-			symbols,
-			classes,
-			categories,
-			protocols,
-			protocolDetails,
-			swift,
-			entitlements,
-			entitlementsRaw,
-			uuid,
-			teamId,
-			security: { findings, hardening },
-			hooks,
-			size,
-			errors,
-			fatSliceOffset,
-			fatSliceSize
-		};
+		return result();
 	}
 
 	// Step 6: Parse load commands
@@ -351,31 +329,7 @@ export async function analyseBinaryFile(
 	}
 
 	if (!lcResult) {
-		return {
-			header,
-			fatArchs,
-			loadCommands: sharedLoadCommands,
-			libraries,
-			buildVersion,
-			encryptionInfo,
-			strings,
-			symbols,
-			classes,
-			categories,
-			protocols,
-			protocolDetails,
-			swift,
-			entitlements,
-			entitlementsRaw,
-			uuid,
-			teamId,
-			security: { findings, hardening },
-			hooks,
-			size,
-			errors,
-			fatSliceOffset,
-			fatSliceSize
-		};
+		return result();
 	}
 
 	// FairPlay encrypts the __TEXT payload, which holds every string, class name,
@@ -732,31 +686,7 @@ export async function analyseBinaryFile(
 		hooks = detectHooks(symbols, classes, strings);
 	}
 
-	return {
-		header,
-		fatArchs,
-		loadCommands: sharedLoadCommands,
-		libraries,
-		buildVersion,
-		encryptionInfo,
-		strings,
-		symbols,
-		classes,
-		categories,
-		protocols,
-		protocolDetails,
-		swift,
-		entitlements,
-		entitlementsRaw,
-		uuid,
-		teamId,
-		security: { findings, hardening },
-		hooks,
-		size,
-		errors,
-		fatSliceOffset,
-		fatSliceSize
-	};
+	return result();
 }
 
 // ── Result builder ────────────────────────────────────────────────
