@@ -15,6 +15,8 @@ import {
 	LC_SEGMENT_64,
 	LC_SYMTAB,
 	LC_UUID,
+	LC_VERSION_MIN_IPHONEOS,
+	LC_VERSION_MIN_MACOSX,
 	parseLoadCommands,
 	readCString,
 	readVersion
@@ -496,6 +498,19 @@ describe("parseLoadCommands", () => {
 		const result = parse([uuid]);
 
 		expect(result.uuid).toBe("ABCDEF01-2345-6789-FEDC-BA9876543210");
+	});
+
+	it("reads platform and versions from LC_VERSION_MIN commands", () => {
+		const versionMin = (cmd: number) => {
+			const command = buildGenericCommand(cmd, 16);
+			const view = new DataView(command);
+			view.setUint32(8, 0x000a0d00, true);
+			view.setUint32(12, 0x000e0201, true);
+			return parse([command]).buildVersion;
+		};
+
+		expect(versionMin(LC_VERSION_MIN_MACOSX)).toMatchObject({ platform: 1, minos: "10.13.0", sdk: "14.2.1" });
+		expect(versionMin(LC_VERSION_MIN_IPHONEOS)).toMatchObject({ platform: 2 });
 	});
 
 	it("parses LC_SYMTAB", () => {

@@ -21,11 +21,15 @@ export const LC_CODE_SIGNATURE = 0x1d;
 export const LC_SEGMENT_64 = 0x19;
 export const LC_LAZY_LOAD_DYLIB = 0x20;
 export const LC_DYLD_INFO = 0x22;
+export const LC_VERSION_MIN_MACOSX = 0x24;
+export const LC_VERSION_MIN_IPHONEOS = 0x25;
 export const LC_FUNCTION_STARTS = 0x26;
 export const LC_SOURCE_VERSION = 0x2a;
 export const LC_LINKER_OPTION = 0x2d;
 export const LC_ENCRYPTION_INFO = 0x21;
 export const LC_ENCRYPTION_INFO_64 = 0x2c;
+export const LC_VERSION_MIN_TVOS = 0x2f;
+export const LC_VERSION_MIN_WATCHOS = 0x30;
 export const LC_BUILD_VERSION = 0x32;
 export const LC_MAIN = 0x80000028;
 export const LC_LOAD_WEAK_DYLIB = 0x80000018;
@@ -35,6 +39,14 @@ export const LC_DYLD_INFO_ONLY = 0x80000022;
 export const LC_LOAD_UPWARD_DYLIB = 0x80000023;
 export const LC_DYLD_CHAINED_FIXUPS = 0x80000034;
 export const LC_DYLD_EXPORTS_TRIE = 0x80000033;
+
+/** LC_BUILD_VERSION platform for each of the single-platform commands it replaced. */
+const VERSION_MIN_PLATFORMS: Record<number, number> = {
+	[LC_VERSION_MIN_MACOSX]: 1,
+	[LC_VERSION_MIN_IPHONEOS]: 2,
+	[LC_VERSION_MIN_TVOS]: 3,
+	[LC_VERSION_MIN_WATCHOS]: 4
+};
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -565,6 +577,23 @@ export function parseLoadCommands(
 					minos: readVersion(view.getUint32(cursor + 12, le)),
 					sdk: readVersion(view.getUint32(cursor + 16, le)),
 					ntools: view.getUint32(cursor + 20, le)
+				};
+				result.buildVersion = bv;
+				parsed = bv;
+				break;
+			}
+
+			case LC_VERSION_MIN_MACOSX:
+			case LC_VERSION_MIN_IPHONEOS:
+			case LC_VERSION_MIN_TVOS:
+			case LC_VERSION_MIN_WATCHOS: {
+				const bv: BuildVersionCommand = {
+					cmd,
+					cmdsize,
+					platform: VERSION_MIN_PLATFORMS[cmd]!,
+					minos: readVersion(view.getUint32(cursor + 8, le)),
+					sdk: readVersion(view.getUint32(cursor + 12, le)),
+					ntools: 0
 				};
 				result.buildVersion = bv;
 				parsed = bv;
