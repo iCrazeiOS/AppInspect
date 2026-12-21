@@ -6,7 +6,7 @@ Desktop binary analysis tool for iOS/macOS apps. Built with Electron + TypeScrip
 
 ```bash
 bun install          # Install deps (also sets up Husky hooks via prepare)
-bun run build        # Build all targets (main, preload, renderer, css, mcp)
+bun run build        # Build all targets (main, preload, renderer, css, mcp, cli)
 bun run start        # Build + launch Electron
 bun run typecheck    # tsc --noEmit
 bun test             # Run all tests (bun:test)
@@ -23,7 +23,8 @@ Three Electron processes with strict context isolation:
 - **Renderer** (`src/renderer/`) — vanilla TypeScript DOM manipulation, no framework
 - **Preload** (`src/preload/`) — typed `window.api` bridge via contextBridge
 - **MCP** (`src/mcp/`) — standalone MCP server for AI agents (runs under Bun, no Electron). **Important:** After running `bun run build:mcp`, you must restart Claude Code (or the MCP client) to pick up changes — the server process keeps running old code until restarted. If MCP tool results don't reflect your code changes, this is likely why.
-- **Shared** (`src/shared/`) — types shared across all processes (`types.ts`, `ipc-types.ts`)
+- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF (runs under Bun, no Electron)
+- **Shared** (`src/shared/`) — types (`types.ts`, `ipc-types.ts`) and helpers shared across all processes
 
 IPC: renderer invokes main via typed channels defined in `src/shared/ipc-types.ts`. Main sends progress/completion/error events back. Invoke channels are typed in `InvokeChannelMap`; event payloads are `ProgressPayload`, `AnalysisCompletePayload` and `AnalysisErrorPayload`.
 
@@ -31,13 +32,13 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 
 ### Analysis pipeline
 
-`src/main/analysis/orchestrator.ts` runs a multi-step pipeline: extract container → discover binaries → parse Mach-O headers → load commands → chained fixups → strings → symbols → ObjC metadata → code signature → security scan → hook detection → framework detection → bundle file scan → file tree + localisation.
+`AnalysisSession` (`src/main/analysis/session.ts`) drives one loaded container: extract → discover binaries → analyse the main binary → framework detection → bundle file scan → localisation → file tree. `binary-pipeline.ts` analyses each binary: Mach-O header → load commands → fixups → strings → symbols → ObjC metadata → Swift metadata → size breakdown → code signature → security scan → hook detection. `orchestrator.ts` only re-exports the API used by the IPC handlers, MCP server and CLI.
 
-Each step yields to the event loop (`setImmediate`) and reports progress via callback.
+The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
 
 ### Parsers (`src/main/parser/`)
 
-Each parser is a self-contained module: `macho.ts`, `load-commands.ts`, `symbols.ts`, `strings.ts`, `objc.ts`, `codesign.ts`, `chained-fixups.ts`, `plist.ts`, `xrefs.ts`. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
+One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts`, `objc.ts`, `swift.ts`, `codesign.ts`, `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
 
 ### Caching
 
@@ -87,7 +88,7 @@ Strict mode enabled. Key flags: `noUncheckedIndexedAccess`, `noFallthroughCasesI
 
 Framework: `bun:test` (`describe`, `it`, `expect`). Tests live in `__tests__/` directories next to the code they test.
 
-`bunfig.toml` sets `[test] root = "src"`. Without it `bun test` walks the whole tree and also picks up the compiled `*.test.js` files that `bun run build` leaves in `dist/` — stale copies that keep passing long after their TypeScript sources have changed.
+`bunfig.toml` sets `[test] root = "src"`. Without it `bun test` walks the whole tree and also picks up any compiled `*.test.js` files in `dist/` (e.g. from running `tsc` without `--noEmit`) — stale copies that keep passing long after their TypeScript sources have changed.
 
 - `src/main/parser/__tests__/` — parser unit tests (fixtures in `fixtures.ts`)
 - `src/main/analysis/__tests__/` — security scan tests
