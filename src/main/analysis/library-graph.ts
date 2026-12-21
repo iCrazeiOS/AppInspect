@@ -89,6 +89,13 @@ export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPrefe
 	}
 }
 
+/** Whether `libName` refers to `binary`: same file name, and in a framework of that name or not. */
+function isLinkTarget(binary: BinaryInfo, libName: string): boolean {
+	const fileName = path.posix.basename(libName);
+	const framework = `${fileName}.framework`;
+	return path.basename(binary.path) === fileName && binary.path.includes(framework) === libName.includes(framework);
+}
+
 /**
  * Build a dependency graph across all binaries in the container. For each
  * binary, parses only its load commands (lightweight) to extract linked
@@ -126,7 +133,7 @@ export function buildLibraryGraph(
 		nodes.set(binId, { id: binId, label: bin.name, type: "binary", binaryType });
 
 		for (const lib of libs) {
-			const matchedBinary = binaries.find((b) => b !== bin && lib.name.includes(path.basename(b.name)));
+			const matchedBinary = binaries.find((b) => b !== bin && isLinkTarget(b, lib.name));
 
 			if (matchedBinary) {
 				edges.push({ source: binId, target: nodeId(matchedBinary), weak: lib.weak });
