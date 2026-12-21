@@ -231,21 +231,21 @@ export function renderPlist(container: HTMLElement, data: unknown, sessionId: st
 	treeContainer.className = "plist-tree";
 	container.appendChild(treeContainer);
 
-	const tree = new JsonTree({ sessionId, tabId: "plist" });
+	const tree = new JsonTree({ sessionId, tabId: "infoplist" });
 	tree.mount(treeContainer);
 	tree.setData(plist);
 
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-		saveSearchState(sessionId, "plist", term, isRegex, caseSensitive);
+		saveSearchState(sessionId, "infoplist", term, isRegex, caseSensitive);
 		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
 		const matchCount = tree.filter(matches);
 		searchBar.updateCount(matches ? matchCount : tree.totalNodes, tree.totalNodes);
 	});
 	searchBar.mount(searchWrap);
-	registerSearchBar(sessionId, "plist", searchBar);
+	registerSearchBar(sessionId, "infoplist", searchBar);
 
 	// Restore saved search state
-	const savedState = getSearchState(sessionId, "plist");
+	const savedState = getSearchState(sessionId, "infoplist");
 	if (savedState?.term || savedState?.caseSensitive) {
 		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
