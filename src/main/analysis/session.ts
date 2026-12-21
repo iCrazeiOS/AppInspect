@@ -23,6 +23,7 @@ import type {
 	AnalysisResult,
 	AsarEntry,
 	ElectronInfo,
+	Entitlement,
 	FileEntry,
 	FilePreviewContent,
 	HookInfo,
@@ -115,6 +116,8 @@ export class AnalysisSession {
 	private containerFindings: SecurityFinding[] = [];
 	/** Tagged findings of every scanned binary by index; empty unless `scanAllBinaries` is on. */
 	private binaryFindings = new Map<number, SecurityFinding[]>();
+	/** The provisioning profile's entitlements, when an IPA's main binary carries none itself. */
+	private provisionedEntitlements: Entitlement[] | null = null;
 	/** Architecture slice requested for every binary parsed in this session. */
 	private preferredArch: ArchPreference | null = null;
 	/** Sections the caller will read; null means run the full analysis. */
@@ -599,12 +602,11 @@ export class AnalysisSession {
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// If code-signature entitlements were empty, try mobileprovision
-		let finalEntitlements = binaryResult.entitlements;
-		if (this.needsSection("entitlements") && finalEntitlements.length === 0) {
+		if (this.needsSection("entitlements") && binaryResult.entitlements.length === 0) {
 			try {
 				const mpResult = parseMobileprovision(appBundlePath);
 				if (mpResult?.ok && mpResult.data.Entitlements) {
-					finalEntitlements = convertEntitlements(mpResult.data.Entitlements);
+					this.provisionedEntitlements = convertEntitlements(mpResult.data.Entitlements);
 				}
 			} catch {
 				// Non-critical
@@ -684,7 +686,7 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings,
-				entitlements: finalEntitlements,
+				entitlements: this.provisionedEntitlements ?? undefined,
 				infoPlist: infoPlistData,
 				security: mergedSecurity,
 				files
@@ -783,12 +785,11 @@ export class AnalysisSession {
 			binaryResult,
 			{
 				...base.overview,
-				...binaryOverviewFields(binaryResult),
-				teamId: binaryResult.teamId ?? base.overview.teamId
+				...binaryOverviewFields(binaryResult)
 			},
 			{
 				localisationStrings: base.localisationStrings,
-				entitlements: binaryResult.entitlements.length > 0 ? binaryResult.entitlements : base.entitlements,
+				entitlements: (binaryIndex === 0 && this.provisionedEntitlements) || undefined,
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,
@@ -1197,9 +1198,6 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
-		// Entitlements from code signature
-		const finalEntitlements = binaryResult.entitlements;
-
 		// Detect app frameworks
 		const bundleRoot = isMacOS ? path.join(bundlePath, "Contents") : bundlePath;
 		const libNames = binaryResult.libraries.map((l) => l.name);
@@ -1285,7 +1283,6 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings,
-				entitlements: finalEntitlements,
 				infoPlist: infoPlistData,
 				security: mergedSecurity,
 				files,
@@ -1457,7 +1454,6 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings,
-				entitlements: binaryResult.entitlements,
 				infoPlist: infoPlistData,
 				security: mergedSecurity,
 				files

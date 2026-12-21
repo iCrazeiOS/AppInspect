@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { zipSync } from "fflate";
 import { CPU_TYPE_X86_64 } from "../../../shared/arch";
 import type { AnalysisResult } from "../../../shared/types";
 import { arArchive, buildObjectFile } from "../../parser/__tests__/fixtures";
@@ -166,6 +167,30 @@ describe("tweak filter plists", () => {
 			}
 		} finally {
 			fs.rmSync(getCacheDir(debPath), { recursive: true, force: true });
+		}
+	});
+});
+
+describe("entitlements after a switch", () => {
+	it("come from the active binary, with the provisioning profile standing in for the main one only", async () => {
+		const profile =
+			'<?xml version="1.0"?><plist version="1.0"><dict><key>Entitlements</key><dict><key>get-task-allow</key><true/></dict></dict></plist>';
+		const ipaPath = write(
+			"Unsigned.ipa",
+			zipSync({
+				"Payload/App.app/App": machO("main binary"),
+				"Payload/App.app/embedded.mobileprovision": new TextEncoder().encode(profile),
+				"Payload/App.app/Frameworks/Kit.framework/Kit": machO("framework")
+			})
+		);
+		try {
+			const session = new AnalysisSession();
+			const fromProfile = [{ key: "get-task-allow", value: true }];
+			expect((await session.analyseFile(ipaPath, noop)).entitlements).toEqual(fromProfile);
+			expect((await session.analyseBinary(1, noop)).entitlements).toEqual([]);
+			expect((await session.analyseBinary(0, noop)).entitlements).toEqual(fromProfile);
+		} finally {
+			fs.rmSync(getCacheDir(ipaPath), { recursive: true, force: true });
 		}
 	});
 });
