@@ -159,17 +159,6 @@ function protocolNameFromSymbol(symbol: string): string | null {
 	return name.length > 0 ? name : null;
 }
 
-/** Cheap prefix test before invoking the Swift demangler on a symbol. */
-function looksLikeSwiftSymbol(name: string): boolean {
-	return (
-		name.startsWith("_$s") ||
-		name.startsWith("_$S") ||
-		name.startsWith("$s") ||
-		name.startsWith("$S") ||
-		name.startsWith("_T")
-	);
-}
-
 /** Mangled type names are plain identifier-ish strings in __TEXT.__const. */
 function isMangledTypeName(value: string): boolean {
 	if (value.length === 0 || value.length > 512) return false;
@@ -368,15 +357,7 @@ class SwiftMetadataReader {
 	private demangledSymbolName(symbol: SwiftSymbol | undefined): string | undefined {
 		if (!symbol) return undefined;
 		if (symbol.demangled) return symbol.demangled;
-		return looksLikeSwiftSymbol(symbol.name) ? (demangleSwiftSymbol(symbol.name) ?? undefined) : undefined;
-	}
-
-	private demangleMangledType(body: string): string | undefined {
-		const cached = this.demangleCache.get(body);
-		if (cached !== undefined) return cached ?? undefined;
-		const demangled = demangleSwiftSymbol(`$s${body}`);
-		this.demangleCache.set(body, demangled);
-		return demangled ?? undefined;
+		return demangleSwiftSymbol(symbol.name) ?? undefined;
 	}
 
 	// ── Symbol and metadata indexes ──────────────────────────────────
@@ -880,9 +861,7 @@ class SwiftMetadataReader {
 					mangledName: true
 				};
 				if (body) {
-					const demangled = this.demangleMangledType(body);
-					if (demangled) entry.name = demangled;
-					else entry.name = body;
+					entry.name = this.demangleType(body) ?? body;
 				}
 				if (kind) entry.kind = kind;
 				entries.push(entry);
@@ -1171,7 +1150,7 @@ class SwiftMetadataReader {
 			return this.fileOffsetForVmaddr(base + BigInt(this.int32(offsetField)));
 		}
 
-		const pointerSize = this.is64Bit ? 8 : 4;
+		const pointerSize = this.pointerSize();
 		if (kindOffset + 1 + pointerSize > this.view.byteLength) return null;
 		return this.fileOffsetForVmaddr(this.readPointer(kindOffset + 1));
 	}
@@ -1186,7 +1165,7 @@ class SwiftMetadataReader {
 			return target === null ? null : this.contextFragment(target);
 		}
 
-		const pointerSize = this.is64Bit ? 8 : 4;
+		const pointerSize = this.pointerSize();
 		if (slotOffset + pointerSize > this.view.byteLength) return null;
 		const pointer = this.readPointer(slotOffset);
 		if (pointer === 0n) return null;
@@ -1484,11 +1463,7 @@ class SwiftMetadataReader {
 				if (descriptorOffset === null || !isTypeContextKind(this.descriptorKind(descriptorOffset))) {
 					descriptorOffset = this.relativeTarget(entry, true);
 				}
-				if (descriptorOffset === null || !isTypeContextKind(this.descriptorKind(descriptorOffset))) {
-					continue;
-				}
-
-				if (this.typeByDescriptor.has(descriptorOffset)) continue;
+				if (descriptorOffset === null || this.typeByDescriptor.has(descriptorOffset)) continue;
 
 				const kind = typeKindFor(this.descriptorKind(descriptorOffset));
 				if (!kind) continue;
