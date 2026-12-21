@@ -128,7 +128,8 @@ function findBinariesRecursive(dir: string, results: DEBBinaryInfo[], rootDir: s
 		// Also skips symlinks, which Dirent reports as neither directory nor file
 		if (!entry.isFile()) continue;
 
-		const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
+		// Leading slash as when installed: rootless packages nest the same layout under /var/jb
+		const relPath = `/${path.relative(rootDir, fullPath).replace(/\\/g, "/")}`;
 
 		// Classify by location
 		if (entry.name.endsWith(".dylib")) {

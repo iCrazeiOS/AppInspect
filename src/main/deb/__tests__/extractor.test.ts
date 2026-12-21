@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { buildMachHeader64 } from "../../parser/__tests__/fixtures";
 import { extractDEB } from "../extractor";
 
 const AR_MAGIC = "!<arch>\n";
@@ -132,5 +133,30 @@ describe("extractDEB – well-formed archive", () => {
 		expect(result.success).toBe(true);
 		if (!result.success) return;
 		expect(fs.existsSync(path.join(result.dataDir, "usr", "lib", "test.txt"))).toBe(true);
+	});
+});
+
+describe("extractDEB – binary discovery", () => {
+	async function discover(paths: string[]): Promise<string[]> {
+		const base = makeTempDir("discovery");
+		const debPath = path.join(base, "package.deb");
+		const macho = Buffer.from(buildMachHeader64());
+		fs.writeFileSync(
+			debPath,
+			buildAr([
+				{ name: "debian-binary", data: Buffer.from("2.0\n", "ascii") },
+				{ name: "data.tar", data: buildTar(paths.map((name) => ({ name, data: macho }))) }
+			])
+		);
+		const result = await extractDEB(debPath, path.join(base, "dest"));
+		if (!result.success) throw new Error(result.error);
+		return result.binaries.map((b) => `${b.type} ${path.relative(result.dataDir, b.path).replace(/\\/g, "/")}`);
+	}
+
+	it("finds command-line tools in rootful and rootless layouts", async () => {
+		expect(await discover(["./usr/bin/tool", "./var/jb/usr/libexec/daemon"])).toEqual([
+			"executable usr/bin/tool",
+			"executable var/jb/usr/libexec/daemon"
+		]);
 	});
 });
