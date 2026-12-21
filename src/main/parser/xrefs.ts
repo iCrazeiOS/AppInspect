@@ -682,7 +682,8 @@ function scanARM32(ctx: XrefContext): void {
 
 	// Track register values for MOVW+MOVT pairs
 	const movwCache = new Map<number, { lo16: number; byteIdx: number }>();
-	const regCache = new Map<number, { addr: bigint; byteIdx: number }>();
+	const pairCache = new Map<number, { value: number; byteIdx: number; pc: bigint }>();
+	const absolutePairs = new Set<{ value: number; pc: bigint }>();
 	const MAX_GAP_BYTES = 32; // Allow up to 32 bytes between related instructions
 
 	// THUMB-2 uses 16-bit and 32-bit instructions mixed
@@ -707,7 +708,6 @@ function scanARM32(ctx: XrefContext): void {
 			// Try THUMB-2 LDR.W [PC, #imm]
 			const ldrPC = decodeThumb2_LDR_PC(hw1, hw2, pc);
 			if (ldrPC) {
-				regCache.set(ldrPC.rd, { addr: ldrPC.target, byteIdx: pos });
 				recordXrefForTarget(ctx, ldrPC.target, pc);
 				pos += 4;
 				continue;
@@ -726,9 +726,9 @@ function scanARM32(ctx: XrefContext): void {
 			if (movt) {
 				const cached = movwCache.get(movt.rd);
 				if (cached && pos - cached.byteIdx <= MAX_GAP_BYTES) {
-					const fullAddr = BigInt((movt.imm16 << 16) | cached.lo16);
-					regCache.set(movt.rd, { addr: fullAddr, byteIdx: pos });
-					recordXrefForTarget(ctx, fullAddr, pc);
+					const pair = { value: ((movt.imm16 << 16) | cached.lo16) >>> 0, byteIdx: pos, pc };
+					pairCache.set(movt.rd, pair);
+					absolutePairs.add(pair);
 				}
 				pos += 4;
 				continue;
@@ -743,15 +743,26 @@ function scanARM32(ctx: XrefContext): void {
 		// Try THUMB-16 LDR Rt, [PC, #imm8]
 		const ldr16 = decodeThumb16_LDR_PC(hw1, pc);
 		if (ldr16) {
-			regCache.set(ldr16.rd, { addr: ldr16.target, byteIdx: pos });
 			recordXrefForTarget(ctx, ldr16.target, pc);
 			pos += 2;
 			continue;
 		}
 
+		// ADD Rd, PC turns a MOVW+MOVT offset into an address (position-independent code)
+		if ((hw1 & 0xff78) === 0x4478) {
+			const rd = (hw1 & 0x7) | ((hw1 >>> 4) & 0x8);
+			const pair = pairCache.get(rd);
+			if (pair && pos - pair.byteIdx <= MAX_GAP_BYTES) {
+				absolutePairs.delete(pair);
+				recordXrefForTarget(ctx, BigInt((pair.value + Number(pc) + 4) >>> 0), pc);
+			}
+		}
+
 		// Unknown 16-bit instruction, skip it
 		pos += 2;
 	}
+
+	for (const { value, pc } of absolutePairs) recordXrefForTarget(ctx, BigInt(value), pc);
 }
 
 // ── x86 32-bit scanner ───────────────────────────────────────────────
@@ -880,7 +891,9 @@ export function buildStringXrefMap(
 	cputype: number = CPU_TYPE_ARM64,
 	is64Bit: boolean = true
 ): Map<number, string[]> {
-	const ctx = createXrefContext(buffer, segments, functionStarts, symbols, littleEndian, rebaseMap, is64Bit);
+	// The low bit of a 32-bit ARM function start marks Thumb code
+	const starts = cputype === CPU_TYPE_ARM ? functionStarts.map((start) => start & ~1n) : functionStarts;
+	const ctx = createXrefContext(buffer, segments, starts, symbols, littleEndian, rebaseMap, is64Bit);
 	if (!ctx) return new Map();
 
 	// Dispatch to architecture-specific scanner
