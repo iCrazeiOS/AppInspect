@@ -51,6 +51,7 @@ import type { ChainedFixupsResult } from "./chained-fixups";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
 import { demangleSwiftSymbol } from "./swift-demangle";
+import { expandSymbolicReferences, SYMBOLIC_REFERENCE } from "./swift-symbolic-mangling";
 
 type BindMap = ChainedFixupsResult["bindMap"];
 
@@ -1118,39 +1119,27 @@ class SwiftMetadataReader {
 	private parseSymbolicMangling(blobOffset: number): string | null {
 		if (blobOffset < 0 || blobOffset >= this.view.byteLength) return null;
 		const limit = Math.min(this.view.byteLength, blobOffset + MAX_SYMBOLIC_BLOB_LENGTH);
-		let body = "";
-		let references = 0;
+		let mangling = "";
+		const fragments: string[] = [];
 
 		for (let offset = blobOffset; offset < limit; ) {
 			const byte = this.view.getUint8(offset);
-			if (byte === 0) return body.length > 0 ? body : null;
+			if (byte === 0) return expandSymbolicReferences(mangling, fragments) || null;
 			if (byte === 0xff) {
 				offset++;
-				continue;
-			}
-
-			if (byte >= 0x01 && byte <= 0x17) {
-				if (offset + 5 > limit || ++references > MAX_SYMBOLIC_REFERENCES) return null;
+			} else if (byte < 0x20) {
+				const size = 1 + (byte <= 0x17 ? 4 : this.pointerSize());
+				if (offset + size > limit || fragments.length === MAX_SYMBOLIC_REFERENCES) return null;
 				const fragment = this.resolveSymbolicReference(byte, offset);
 				if (fragment === null) return null;
-				body += fragment;
-				offset += 5;
-			} else if (byte >= 0x18 && byte <= 0x1f) {
-				const pointerSize = this.is64Bit ? 8 : 4;
-				if (offset + 1 + pointerSize > limit || ++references > MAX_SYMBOLIC_REFERENCES) {
-					return null;
-				}
-				const fragment = this.resolveSymbolicReference(byte, offset);
-				if (fragment === null) return null;
-				body += fragment;
-				offset += 1 + pointerSize;
+				mangling += SYMBOLIC_REFERENCE;
+				fragments.push(fragment);
+				offset += size;
 			} else {
-				if (byte < 0x20 || byte > 0x7e) return null;
-				body += String.fromCharCode(byte);
+				if (byte > 0x7e) return null;
+				mangling += String.fromCharCode(byte);
 				offset++;
 			}
-
-			if (body.length > MAX_SYMBOLIC_BLOB_LENGTH) return null;
 		}
 
 		return null;

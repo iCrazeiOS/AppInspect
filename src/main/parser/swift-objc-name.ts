@@ -98,7 +98,8 @@ function decodePunycode(input: string): string | null {
 	return String.fromCodePoint(...out.map((c) => (c >= 0xd800 && c < 0xd880 ? c - 0xd800 : c)));
 }
 
-class Reader {
+/** Cursor over a Swift mangling, resolving the word substitutions in its identifiers. */
+export class SwiftManglingReader {
 	pos = 0;
 	readonly words: string[] = [];
 	readonly substitutions: PathNode[] = [];
@@ -120,6 +121,14 @@ class Reader {
 	nextIf(prefix: string): boolean {
 		if (!this.text.startsWith(prefix, this.pos)) return false;
 		this.pos += prefix.length;
+		return true;
+	}
+
+	/** Consume a sticky pattern at the cursor. */
+	match(pattern: RegExp): boolean {
+		pattern.lastIndex = this.pos;
+		if (!pattern.test(this.text)) return false;
+		this.pos = pattern.lastIndex;
 		return true;
 	}
 
@@ -185,7 +194,7 @@ function parseClassPath(symbol: string): PathNode | null {
 	const start = symbol.indexOf("$s");
 	if (start < 0 || start > 1 || !symbol.endsWith("CN")) return null;
 	// Keep the final `C` (the class's own kind), drop the metadata suffix `N`
-	const reader = new Reader(symbol.slice(start + 2, -1));
+	const reader = new SwiftManglingReader(symbol.slice(start + 2, -1));
 	const stack: PathNode[] = [];
 	const isContext = (node: PathNode | undefined) => node !== undefined && !(node.type === "legacy" && node.isType);
 	while (!reader.done) {
