@@ -16,7 +16,7 @@ import type {
 	StringEntry,
 	SymbolEntry
 } from "../../shared/types";
-import type { LoadCommandsResult, Section64, Segment64 } from "../parser/load-commands";
+import { LC_ID_DYLIB, type LoadCommandsResult, type Section64, type Segment64 } from "../parser/load-commands";
 import type { StringEntry as ParserStringEntry } from "../parser/strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 
@@ -144,7 +144,13 @@ export function convertLoadCommands(lcResult: LoadCommandsResult): SharedLoadCom
 	for (const lc of lcResult.loadCommands) {
 		const cmd = lc.cmd;
 		// Skip commands we already converted above
-		if ("segname" in lc || "name" in lc || "symoff" in lc || "cryptoff" in lc || "platform" in lc) {
+		if (
+			"segname" in lc ||
+			("name" in lc && cmd !== LC_ID_DYLIB) ||
+			"symoff" in lc ||
+			"cryptoff" in lc ||
+			"platform" in lc
+		) {
 			continue;
 		}
 
@@ -218,7 +224,7 @@ export function convertLoadCommands(lcResult: LoadCommandsResult): SharedLoadCom
 		}
 
 		// LC_ID_DYLIB (dylib identifying itself - has name but wasn't added to libraries)
-		if ("name" in lc && "currentVersion" in lc && "compatVersion" in lc && cmd === 0xd) {
+		if ("name" in lc && "currentVersion" in lc && "compatVersion" in lc && cmd === LC_ID_DYLIB) {
 			result.push({
 				type: "id_dylib",
 				cmd,
