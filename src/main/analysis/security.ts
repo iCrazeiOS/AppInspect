@@ -163,7 +163,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "OpenAI API Key",
-		pattern: /sk-[A-Za-z0-9]{20,}/,
+		pattern: /sk-[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/,
 		message: "OpenAI API key found in binary strings",
 		maxEvidence: 64
 	},

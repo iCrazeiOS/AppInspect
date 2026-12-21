@@ -393,6 +393,15 @@ describe("expanded credential patterns", () => {
 		expect(credentialFindings([`sk_test_${fill(24)}`]).filter((f) => f.message.includes("Stripe"))).toEqual([]);
 	});
 
+	it("detects OpenAI project and service account keys", () => {
+		const openAi = (text: string) => credentialFindings([text]).filter((f) => f.message.includes("OpenAI"));
+		for (const kind of ["", "proj-", "svcacct-"]) {
+			expect(openAi(`sk-${kind}${fill(30)}`), kind).toHaveLength(1);
+		}
+		expect(openAi(`sk-ant-api03-${fill(12)}-${fill(12)}`)).toEqual([]);
+		expect(openAi("disk-admin-volume-settings-panel-title")).toEqual([]);
+	});
+
 	it("detects a SendGrid API key", () => {
 		const token = `SG.${fill(22)}.${fill(43, "wXyZ0aBcD")}`;
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("SendGrid"));
