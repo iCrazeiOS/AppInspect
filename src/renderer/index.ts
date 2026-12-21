@@ -159,8 +159,8 @@ function jumpToSectionTab(index: number): void {
 
 // ── Focus tab content ──
 
-/** When true, the next tab render should auto-focus the main interactive element. */
-let pendingContentFocus = false;
+/** Section tab whose main interactive element should be focused once it renders. */
+let pendingContentFocus: string | null = null;
 
 /** Try to focus the primary interactive element in a tab panel. Returns true if found. */
 function focusTabContent(tabId: string): boolean {
@@ -207,11 +207,10 @@ $<HTMLElement>("#sidebar").addEventListener("keydown", (e: KeyboardEvent) => {
 		const tabId = (target as HTMLButtonElement).dataset.tab;
 		if (!tabId) return;
 		switchSectionTab(tabId);
-		// Try focusing immediately (already-loaded tab); if not ready, set pending flag
+		// Try focusing immediately (already-loaded tab); if still loading, focus when it renders
 		requestAnimationFrame(() => {
-			if (!focusTabContent(tabId)) {
-				pendingContentFocus = true;
-			}
+			const loaded = getActiveFileTab()?.loadedSectionTabs.has(tabId);
+			pendingContentFocus = focusTabContent(tabId) || loaded ? null : tabId;
 		});
 		return;
 	}
@@ -583,8 +582,8 @@ async function loadTabData(tabId: string): Promise<void> {
 			}
 
 			// Auto-focus content if Enter was pressed on the sidebar tab
-			if (pendingContentFocus) {
-				pendingContentFocus = false;
+			if (pendingContentFocus === tabId) {
+				pendingContentFocus = null;
 				focusTabContent(tabId);
 			}
 		}
