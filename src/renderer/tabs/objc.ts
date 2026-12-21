@@ -297,23 +297,25 @@ export function renderObjC(
 	backBtn.addEventListener("click", goBack);
 	forwardBtn.addEventListener("click", goForward);
 
-	// Mouse button 4/5 for back/forward
-	container.addEventListener("mouseup", (e) => {
-		if (e.button === 3) {
-			// Mouse back button
-			e.preventDefault();
-			goBack();
-		} else if (e.button === 4) {
-			// Mouse forward button
-			e.preventDefault();
-			goForward();
-		}
-	});
-
 	// Three-panel layout wrapper
 	const wrapper = document.createElement("div");
 	wrapper.className = "cls-panels";
 	container.appendChild(wrapper);
+
+	// Mouse button 4/5 for back/forward. The container outlives this render, so it must not hold the listener.
+	for (const target of [statsBar, wrapper]) {
+		target.addEventListener("mouseup", (e) => {
+			if (e.button === 3) {
+				// Mouse back button
+				e.preventDefault();
+				goBack();
+			} else if (e.button === 4) {
+				// Mouse forward button
+				e.preventDefault();
+				goForward();
+			}
+		});
+	}
 
 	// ── Left panel ──
 	const leftPanel = document.createElement("div");
