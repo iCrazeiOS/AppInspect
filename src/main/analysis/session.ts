@@ -97,6 +97,8 @@ export class AnalysisSession {
 	private filePath: string = "";
 	/** Position in `binaries`. Names repeat (an app and its framework), so they cannot identify a binary. */
 	private activeBinaryIndex: number = 0;
+	/** Number of the latest `analyseBinary` call. */
+	private switchRequest: number = 0;
 	private fatSliceOffset: number = 0;
 	private fatSliceSize: number | undefined;
 	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
@@ -701,7 +703,10 @@ export class AnalysisSession {
 
 	// ── Re-analyse a different binary ─────────────────────────────────
 
-	/** Switch to a different binary within the loaded container and re-analyse it. */
+	/**
+	 * Switch to a different binary within the loaded container and re-analyse it.
+	 * The previous binary stays active until the analysis succeeds.
+	 */
 	async analyseBinary(
 		binaryIndex: number,
 		progressCallback: (phase: string, percent: number) => void,
@@ -717,20 +722,25 @@ export class AnalysisSession {
 		}
 
 		const binary = this.binaries[binaryIndex]!;
-		this.activeBinaryIndex = binaryIndex;
+		const request = ++this.switchRequest;
+		const arch = cpuType === undefined ? this.preferredArch : { cpuType, cpuSubtype };
 		const binaryResult = await analyseBinaryFile(
 			binary.path,
 			progressCallback,
 			0,
-			cpuType ?? this.preferredArch?.cpuType,
-			cpuSubtype ?? this.preferredArch?.cpuSubtype,
+			arch?.cpuType,
+			arch?.cpuSubtype,
 			this.scanOptions()
 		);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
-
 		const result = this.composeBinaryResult(binaryResult);
-		this.result = result;
+
+		// A later switch started meanwhile decides the active binary
+		if (request === this.switchRequest) {
+			this.activeBinaryIndex = binaryIndex;
+			this.fatSliceOffset = binaryResult.fatSliceOffset;
+			this.fatSliceSize = binaryResult.fatSliceSize;
+			this.result = result;
+		}
 		return result;
 	}
 

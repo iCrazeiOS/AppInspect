@@ -396,8 +396,9 @@ server.registerTool(
 	async ({ binaryIndex, arch, path }) => {
 		const session = getSession(path);
 		const preference = resolveArch(arch);
+		const result = await session.analyseBinary(binaryIndex, noop, preference?.cpuType, preference?.cpuSubtype);
+		// Only once the binary turned out to have the slice: later calls parse every binary with it
 		if (preference) session.setPreferredArch(preference);
-		const result = await session.analyseBinary(binaryIndex, noop);
 		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
 	}
 );

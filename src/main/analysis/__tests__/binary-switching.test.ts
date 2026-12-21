@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { CPU_TYPE_X86_64 } from "../../../shared/arch";
+import type { AnalysisResult } from "../../../shared/types";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
 import { AnalysisSession } from "../session";
 
@@ -43,5 +45,42 @@ describe("binaries that share a name", () => {
 
 		const graph = await session.getLibraryGraph();
 		expect(graph.nodes.map((n) => n.id)).toEqual([mainPath, frameworkPath]);
+	});
+});
+
+describe("analyseBinary", () => {
+	async function openApp(): Promise<AnalysisSession> {
+		write("App.app/App", machO("main binary"));
+		write("App.app/Frameworks/Kit.framework/Kit", machO("framework"));
+		const session = new AnalysisSession();
+		await session.analyseFile(path.join(root, "App.app"), noop);
+		return session;
+	}
+	const strings = (result: AnalysisResult) => result.strings.map((s) => s.value);
+
+	it("keeps the previous binary active when the new one lacks the architecture", async () => {
+		const session = await openApp();
+		await expect(session.analyseBinary(1, noop, CPU_TYPE_X86_64)).rejects.toThrow("not present");
+		expect(session.getActiveBinaryIndex()).toBe(0);
+		expect(strings((await session.resolveBinary(1)).result)).toEqual(["framework"]);
+	});
+
+	it("reads from the previous binary until the switch completes", async () => {
+		const session = await openApp();
+		const pending = session.analyseBinary(1, noop);
+		expect(session.getActiveBinaryIndex()).toBe(0);
+		await pending;
+		expect(session.getActiveBinaryIndex()).toBe(1);
+	});
+
+	it("lands on the binary requested last when switches overlap", async () => {
+		const session = await openApp();
+		let latest: Promise<unknown> | undefined;
+		await session.analyseBinary(1, () => {
+			latest ??= session.analyseBinary(0, noop);
+		});
+		await latest;
+		expect(session.getActiveBinaryIndex()).toBe(0);
+		expect(strings(session.getResult()!)).toEqual(["main binary"]);
 	});
 });
