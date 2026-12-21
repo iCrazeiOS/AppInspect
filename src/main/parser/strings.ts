@@ -131,32 +131,16 @@ function parseUTF16Strings(
 	minLen: number
 ): Array<{ value: string; offset: number }> {
 	const results: Array<{ value: string; offset: number }> = [];
-	const end = sectionOffset + sectionSize;
+	const decoder = new TextDecoder(littleEndian ? "utf-16le" : "utf-16be");
+	const end = sectionOffset + sectionSize - (sectionSize % 2);
 
 	let start = sectionOffset;
-	const codes: number[] = [];
-
-	for (let i = sectionOffset; i + 1 < end; i += 2) {
-		const codeUnit = view.getUint16(i, littleEndian);
-		if (codeUnit === 0) {
-			if (codes.length >= minLen) {
-				results.push({
-					value: String.fromCharCode(...codes),
-					offset: start
-				});
-			}
-			codes.length = 0;
-			start = i + 2;
-		} else {
-			codes.push(codeUnit);
+	for (let i = sectionOffset; i <= end; i += 2) {
+		if (i < end && view.getUint16(i, littleEndian) !== 0) continue;
+		if ((i - start) / 2 >= minLen) {
+			results.push({ value: decoder.decode(new Uint8Array(view.buffer, start, i - start)), offset: start });
 		}
-	}
-	// Trailing non-terminated string
-	if (codes.length >= minLen) {
-		results.push({
-			value: String.fromCharCode(...codes),
-			offset: start
-		});
+		start = i + 2;
 	}
 
 	return results;

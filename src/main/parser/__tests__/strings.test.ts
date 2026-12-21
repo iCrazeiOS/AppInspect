@@ -206,6 +206,17 @@ describe("strings", () => {
 	});
 
 	describe("__ustring (UTF-16) extraction", () => {
+		it("extracts strings longer than the engine's argument limit", () => {
+			const text = "é".repeat(1_000_000);
+			const buf = new ArrayBuffer(64 + text.length * 2 + 2);
+			const size = writeUTF16LE(new DataView(buf), 64, text);
+			const sect = makeSection("__TEXT", "__ustring", 64, size);
+			const seg = makeSegment("__TEXT", 0x100000000n, BigInt(buf.byteLength), 0n, BigInt(buf.byteLength), [sect]);
+
+			const result = extractStrings(buf, [seg], new Map(), true);
+			expect(result.map((entry) => entry.value === text)).toEqual([true]);
+		});
+
 		it("extracts UTF-16LE encoded strings", () => {
 			const sectionOffset = 64;
 			const bufSize = 512;
