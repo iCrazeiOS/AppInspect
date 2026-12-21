@@ -8,7 +8,7 @@
 import type { HookInfo, ObjCClass, StringEntry, SymbolEntry } from "../../shared/types";
 
 /** Known hook framework symbols → framework name */
-export const HOOK_SYMBOLS: Record<string, string> = {
+const HOOK_SYMBOLS: Record<string, string> = {
 	"_MSHookMessageEx": "Substrate",
 	"_MSHookFunction": "Substrate",
 	"_MSHookClassPair": "Substrate",
@@ -29,7 +29,7 @@ export const HOOK_SYMBOLS: Record<string, string> = {
 };
 
 /** System class prefixes (unlikely to be defined by a tweak) */
-export const SYSTEM_CLASS_PREFIXES = [
+const SYSTEM_CLASS_PREFIXES = [
 	"UI",
 	"NS",
 	"CA",

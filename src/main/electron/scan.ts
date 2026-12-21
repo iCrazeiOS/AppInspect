@@ -640,7 +640,7 @@ function pathDepth(filePath: string): number {
 }
 
 /** Flag missing or weak CSP meta tags in shipped HTML. */
-export function checkContentSecurityPolicy(files: BundleFileEntry[]): SecurityFinding[] {
+function checkContentSecurityPolicy(files: BundleFileEntry[]): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const htmlFiles = files
 		.filter((file) => isHtmlPath(file.relativePath))

@@ -22,7 +22,7 @@ const ML_MODEL_EXTENSIONS = new Set([".mlmodelc", ".mlpackage", ".mlmodel"]);
  */
 const NOT_EMBEDDED_NAMES = new Set([".DS_Store", "CVS", ".svn", ".git", ".hg", "Headers", "PrivateHeaders", "Modules"]);
 
-export function isStrippedWhenEmbedded(name: string): boolean {
+function isStrippedWhenEmbedded(name: string): boolean {
 	return NOT_EMBEDDED_NAMES.has(name) || name.toLowerCase().endsWith(".tbd");
 }
 

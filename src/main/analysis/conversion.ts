@@ -38,7 +38,7 @@ function decodeSourceVersion(version: bigint): string {
 	return `${a}`;
 }
 
-export function convertSection(s: Section64): Section {
+function convertSection(s: Section64): Section {
 	return {
 		sectname: s.sectname,
 		segname: s.segname,
@@ -55,7 +55,7 @@ export function convertSection(s: Section64): Section {
 	};
 }
 
-export function convertSegment(s: Segment64): Segment {
+function convertSegment(s: Segment64): Segment {
 	return {
 		name: s.segname,
 		vmaddr: s.vmaddr,
