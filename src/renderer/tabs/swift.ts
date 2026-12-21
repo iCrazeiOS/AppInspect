@@ -38,37 +38,16 @@ const BUFFER = 20;
 /** Type name queued by a cross-binary click on a different binary. */
 let pendingSwiftSelect: string | null = null;
 
-const KIND_LABEL: Record<SwiftTypeKind, string> = {
-	class: "class",
-	struct: "struct",
-	enum: "enum"
-};
-
 const KIND_BADGE: Record<SwiftTypeKind, string> = {
 	class: "C",
 	struct: "S",
 	enum: "E"
 };
 
-const METHOD_KIND_LABEL: Record<string, string> = {
-	init: "init",
-	getter: "getter",
-	setter: "setter",
-	modify: "modify",
-	read: "read"
-};
-
 const REQUIREMENT_KIND_LABEL: Record<string, string> = {
 	"base-protocol": "base protocol",
-	method: "method",
-	init: "init",
-	getter: "getter",
-	setter: "setter",
-	read: "read",
-	modify: "modify",
 	"associated-type": "associated type",
-	"associated-conformance": "associated conformance",
-	unknown: "unknown"
+	"associated-conformance": "associated conformance"
 };
 
 type KindFilter = SwiftTypeKind | "all";
@@ -425,7 +404,7 @@ export function renderSwift(
 
 		if (method.slot !== undefined) appendBadge(row, `vtable ${method.slot}`);
 		if (method.kind && method.kind !== "method") {
-			appendBadge(row, METHOD_KIND_LABEL[method.kind] ?? method.kind);
+			appendBadge(row, method.kind);
 		}
 		if (method.static) appendBadge(row, "static");
 		if (method.async) appendBadge(row, "async");
@@ -915,7 +894,7 @@ export function renderSwift(
 
 		const meta = document.createElement("div");
 		meta.className = "cls-detail-count";
-		const parts = [KIND_LABEL[type.kind], type.module || "(no module)"];
+		const parts = [type.kind, type.module || "(no module)"];
 		if (type.generic) parts.push("generic");
 		if (type.instanceSize !== undefined) parts.push(`${formatSize(type.instanceSize)} instance`);
 		if (type.classSize !== undefined) parts.push(`${formatSize(type.classSize)} class object`);

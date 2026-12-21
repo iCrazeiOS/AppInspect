@@ -9,8 +9,6 @@ import type { NavigationTarget } from "../navigation";
 export interface SecurityReferenceContext {
 	/** Container binaries in selector order (overview.ipa.binaries). */
 	binaries: Array<{ name: string; type: string }>;
-	/** Index of the binary whose findings are currently shown. */
-	currentBinaryIndex: number;
 	/** True when the result has an Electron tab (result.electron != null). */
 	hasElectron: boolean;
 	/** Fuse names from result.electron.fuses (empty when no Electron data). */

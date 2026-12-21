@@ -548,7 +548,7 @@ async function loadTabData(tabId: string): Promise<void> {
 						renderSymbols(panel, sectionData.data, binCount, sid);
 						break;
 					case "security":
-						renderSecurity(panel, sectionData.data, sid, tab.analysisResult, tab.currentBinaryIndex);
+						renderSecurity(panel, sectionData.data, sid, tab.analysisResult);
 						break;
 					case "files":
 						renderFiles(panel, sectionData.data, sid);

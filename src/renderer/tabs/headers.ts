@@ -151,9 +151,8 @@ function buildSegmentTree(loadCommands: LoadCommand[]): HTMLElement {
 			for (const sec of s.sections) {
 				const secRow = el("div", "hdr-sec-row");
 				secRow.appendChild(el("span", "hdr-sec-name", `${sec.segname},${sec.sectname}`));
-				const sizeVal = typeof sec.size === "string" ? Number(sec.size) : Number(sec.size);
 				secRow.appendChild(
-					el("span", "hdr-sec-detail", `${formatSize(sizeVal)} | offset ${hexStr(sec.offset)}`)
+					el("span", "hdr-sec-detail", `${formatSize(Number(sec.size))} | offset ${hexStr(sec.offset)}`)
 				);
 				sectionsWrap.appendChild(secRow);
 			}

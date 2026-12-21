@@ -100,8 +100,7 @@ export function renderSecurity(
 	container: HTMLElement,
 	{ findings, hardening }: SecuritySectionData["data"],
 	sessionId: string = "",
-	result?: AnalysisResult | null,
-	currentBinaryIndex: number = 0
+	result?: AnalysisResult | null
 ): void {
 	container.innerHTML = "";
 
@@ -111,7 +110,6 @@ export function renderSecurity(
 				name: binary.name,
 				type: binary.type
 			})) ?? [],
-		currentBinaryIndex,
 		hasElectron: result?.electron != null,
 		fuseNames: result?.electron?.fuses?.map((fuse) => fuse.name) ?? []
 	};
@@ -183,7 +181,6 @@ export function renderSecurity(
 	filterLabel.textContent = "Filter:";
 	filterRow.appendChild(filterLabel);
 
-	const filterButtons: Record<string, HTMLButtonElement> = {};
 	for (const sev of ["critical", "warning", "info"] as const) {
 		const btn = document.createElement("button");
 		btn.className = `sec-filter-btn sec-filter-btn--${sev}${
@@ -201,7 +198,6 @@ export function renderSecurity(
 			setTabState(sessionId, "security", "filters", [...activeFilters]);
 			renderFindings();
 		});
-		filterButtons[sev] = btn;
 		filterRow.appendChild(btn);
 	}
 	root.appendChild(filterRow);

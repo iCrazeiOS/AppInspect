@@ -224,8 +224,7 @@ export function renderLibraries(
 		const rows = data!.map((lib) => ({
 			name: lib.name.includes("@rpath") ? `\u26A0 ${lib.name}` : lib.name,
 			currentVersion: lib.currentVersion ?? "",
-			type: lib.weak ? "weak" : "strong",
-			_rawName: lib.name
+			type: lib.weak ? "weak" : "strong"
 		}));
 
 		table.setData(rows);

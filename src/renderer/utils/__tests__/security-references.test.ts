@@ -23,7 +23,6 @@ function finding(partial: Partial<SecurityFinding>): SecurityFinding {
 
 const emptyContext: SecurityReferenceContext = {
 	binaries: [],
-	currentBinaryIndex: 0,
 	hasElectron: false,
 	fuseNames: []
 };
