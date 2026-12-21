@@ -7,7 +7,7 @@
 
 // ── Method signature parsing helpers ──
 
-export interface ParsedMethod {
+interface ParsedMethod {
 	isInstance: boolean;
 	returnType: string;
 	selector: string;
@@ -53,139 +53,109 @@ export function parseMethodSignature(sig: string): ParsedMethod | null {
 
 // ── Type formatting helpers ──
 
-export function formatSpecForType(type: string): string {
-	const raw = type.trim();
-	const isPointer = raw.endsWith("*");
-	const t = raw.replace(/\s*\*\s*$/, "").trim();
-	// void * is a pointer, plain void is no-value
-	if (t === "void" && isPointer) return "%p";
-	if (t === "void") return "";
-	if (
-		t === "id" ||
-		t === "NSString" ||
-		t === "NSArray" ||
-		t === "NSDictionary" ||
-		t === "NSNumber" ||
-		t === "NSData" ||
-		t === "NSError" ||
-		t === "NSObject" ||
-		t === "NSURL" ||
-		t === "NSSet" ||
-		t === "NSDate" ||
-		isPointer
-	)
-		return "%@";
-	if (t === "BOOL" || t === "bool") return "%@";
-	if (
-		t === "int" ||
-		t === "NSInteger" ||
-		t === "NSUInteger" ||
-		t === "unsigned int" ||
-		t === "uint32_t" ||
-		t === "int32_t"
-	)
-		return "%d";
-	if (t === "long" || t === "unsigned long") return "%ld";
-	if (t === "long long" || t === "unsigned long long" || t === "int64_t" || t === "uint64_t") return "%lld";
-	if (t === "float") return "%f";
-	if (t === "double" || t === "CGFloat") return "%f";
-	if (t === "char" || t === "unsigned char") return "%c";
-	if (t === "SEL") return "%@";
-	if (t === "Class") return "%@";
-	if (t === "CGRect") return "%@";
-	if (t === "CGSize") return "%@";
-	if (t === "CGPoint") return "%@";
-	return "%p"; // fallback
+/** NS/UI-prefixed C structs, which the class name pattern would otherwise match. */
+const PREFIXED_STRUCTS = new Set([
+	"NSAffineTransformStruct",
+	"NSDecimal",
+	"NSDirectionalEdgeInsets",
+	"NSEdgeInsets",
+	"UIEdgeInsets",
+	"UIFloatRange",
+	"UIOffset"
+]);
+
+/**
+ * Whether a pointer type refers to an Objective-C object. Decoded signatures spell a C
+ * struct pointer (`CGPath *`) and an object (`NSString *`) alike, so only the name can tell:
+ * objects are protocols, Swift classes, `knownClasses`, and NS/UI names. Any other
+ * name is assumed to be C, because formatting a C pointer with %@ crashes.
+ */
+function isObjectPointer(type: string, knownClasses: ReadonlySet<string>): boolean {
+	const match = /^(\w*)(<.+>)? \*$/.exec(type);
+	if (!match) return false;
+	const name = match[1]!;
+	if (!name) return true;
+	if (knownClasses.has(name) || name.startsWith("_Tt")) return true;
+	return /^(NS|UI)[A-Z]/.test(name) && !PREFIXED_STRUCTS.has(name);
 }
 
-export function argFormatExpr(argName: string, type: string): string {
-	const t = type.replace(/\s*\*\s*$/, "").trim();
-	if (t === "BOOL" || t === "bool") return `${argName} ? @"YES" : @"NO"`;
-	if (t === "SEL") return `NSStringFromSelector(${argName})`;
-	if (t === "Class") return `NSStringFromClass(${argName})`;
-	if (t === "CGRect") return `NSStringFromCGRect(${argName})`;
-	if (t === "CGSize") return `NSStringFromCGSize(${argName})`;
-	if (t === "CGPoint") return `NSStringFromCGPoint(${argName})`;
-	return argName;
+const SCALAR_SPECS: Record<string, string> = {
+	id: "%@",
+	char: "%c",
+	"unsigned char": "%c",
+	short: "%d",
+	"unsigned short": "%d",
+	int: "%d",
+	"unsigned int": "%d",
+	long: "%ld",
+	"unsigned long": "%ld",
+	"long long": "%lld",
+	"unsigned long long": "%lld",
+	float: "%f",
+	double: "%f"
+};
+
+const STRING_FUNCTIONS: Record<string, string> = {
+	SEL: "NSStringFromSelector",
+	Class: "NSStringFromClass",
+	CGRect: "NSStringFromCGRect",
+	CGSize: "NSStringFromCGSize",
+	CGPoint: "NSStringFromCGPoint",
+	_NSRange: "NSStringFromRange"
+};
+
+/** NSLog format specifier and argument expression for a value of the given type. */
+function logFormat(type: string, value: string, knownClasses: ReadonlySet<string>): { fmt: string; expr: string } {
+	if (isObjectPointer(type, knownClasses)) return { fmt: "%@", expr: value };
+	if (type === "char *") return { fmt: "%s", expr: value };
+	if (type.endsWith("*")) return { fmt: "%p", expr: value };
+	if (type === "BOOL") return { fmt: "%@", expr: `${value} ? @"YES" : @"NO"` };
+	if (STRING_FUNCTIONS[type]) return { fmt: "%@", expr: `${STRING_FUNCTIONS[type]}(${value})` };
+	if (SCALAR_SPECS[type]) return { fmt: SCALAR_SPECS[type], expr: value };
+	// Another struct: passing it by value would misalign the arguments after it.
+	return { fmt: "%p", expr: `&${value}` };
 }
 
-export function returnFormatExpr(type: string): { fmt: string; expr: string } {
-	const t = type.replace(/\s*\*\s*$/, "").trim();
-	if (t === "void") return { fmt: "", expr: "" };
-	const spec = formatSpecForType(type);
-	if (t === "BOOL" || t === "bool") return { fmt: "%@", expr: 'orig ? @"YES" : @"NO"' };
-	if (t === "SEL") return { fmt: "%@", expr: "NSStringFromSelector(orig)" };
-	if (t === "Class") return { fmt: "%@", expr: "NSStringFromClass(orig)" };
-	if (t === "CGRect") return { fmt: "%@", expr: "NSStringFromCGRect(orig)" };
-	if (t === "CGSize") return { fmt: "%@", expr: "NSStringFromCGSize(orig)" };
-	if (t === "CGPoint") return { fmt: "%@", expr: "NSStringFromCGPoint(orig)" };
-	return { fmt: spec, expr: "orig" };
-}
-
-/** Sanitize types that can't appear in hook code (e.g. "? *", unknown struct pointers) */
-export function sanitizeTypeForHook(type: string): string {
-	const t = type.trim();
-	// "? *" or just "?" — unknown type pointer
-	if (t === "?" || t === "? *") return "void *";
-	// Unknown struct/class pointer types (contains non-ObjC chars) — use void *
-	if (t.endsWith("*") && /[^a-zA-Z0-9_ *]/.test(t.replace(/\s*\*\s*$/, ""))) return "void *";
-	return t;
+/** Replace decoded types that cannot appear in hook code, such as an unknown pointer. */
+function sanitizeTypeForHook(type: string, knownClasses: ReadonlySet<string>): string {
+	if (/^(\?|unknown)( \*)?$/.test(type)) return "void *";
+	if (isObjectPointer(type, knownClasses)) return type.startsWith("<") ? "id" : type;
+	// C++ names and other spellings that are not valid here
+	if (type.endsWith("*") && /[^\w *]/.test(type)) return "void *";
+	return type;
 }
 
 // ── Logos hook generation ──
 
-export function generateLogosHook(className: string, parsed: ParsedMethod): string {
+/** `knownClasses` names classes seen in the binary, so pointers to them are logged as objects. */
+export function generateLogosHook(
+	className: string,
+	parsed: ParsedMethod,
+	knownClasses: ReadonlySet<string> = new Set()
+): string {
 	const prefix = parsed.isInstance ? "-" : "+";
-	const retType = sanitizeTypeForHook(parsed.returnType);
+	const retType = sanitizeTypeForHook(parsed.returnType, knownClasses);
 	const isVoid = retType === "void";
+	const args = parsed.parts.map((p) => {
+		const type = sanitizeTypeForHook(p.type, knownClasses);
+		return { ...p, type, ...logFormat(type, p.argName, knownClasses) };
+	});
 
-	// Build method declaration with sanitized types
-	let decl: string;
-	if (parsed.parts.length === 0) {
-		decl = `(${retType})${parsed.selector}`;
-	} else {
-		const argParts = parsed.parts.map((p) => `${p.label}:(${sanitizeTypeForHook(p.type)})${p.argName}`);
-		decl = `(${retType})${argParts.join(" ")}`;
-	}
-
-	// Build NSLog format string — interleave labels with format specifiers
-	// Use sanitized types for format specifiers and arg expressions
-	const argFmts = parsed.parts.map((p) => formatSpecForType(sanitizeTypeForHook(p.type)));
-	const argExprs = parsed.parts.map((p) => argFormatExpr(p.argName, sanitizeTypeForHook(p.type)));
-
+	const decl = args.map((a) => `${a.label}:(${a.type})${a.argName}`).join(" ") || parsed.selector;
 	// e.g. "-[Class initWithStyle:%lld reuseIdentifier:%@]"
-	let logSelector: string;
-	if (parsed.parts.length === 0) {
-		logSelector = parsed.selector;
-	} else {
-		logSelector = parsed.parts.map((p, i) => `${p.label}:${argFmts[i]}`).join(" ");
-	}
-	const logMethod = `${prefix}[${className} ${logSelector}]`;
+	const logSelector = args.map((a) => `${a.label}:${a.fmt}`).join(" ") || parsed.selector;
+	const ret = isVoid ? null : logFormat(retType, "orig", knownClasses);
 
-	const lines: string[] = [];
-	lines.push(`%hook ${className}`);
-	lines.push(`${prefix}${decl} {`);
+	const format = `${prefix}[${className} ${logSelector}]${ret ? ` -> ${ret.fmt}` : ""}`;
+	const logArgs = [`@"${format}"`, ...args.map((a) => a.expr), ...(ret ? [ret.expr] : [])];
 
-	if (isVoid) {
-		lines.push(`    %orig;`);
-		if (parsed.parts.length > 0) {
-			lines.push(`    NSLog(@"${logMethod}", ${argExprs.join(", ")});`);
-		} else {
-			lines.push(`    NSLog(@"${logMethod}");`);
-		}
-	} else {
-		lines.push(`    ${retType} orig = %orig;`);
-		const retFmt = returnFormatExpr(retType);
-		if (parsed.parts.length > 0) {
-			lines.push(`    NSLog(@"${logMethod} -> ${retFmt.fmt}", ${argExprs.join(", ")}, ${retFmt.expr});`);
-		} else {
-			lines.push(`    NSLog(@"${logMethod} -> ${retFmt.fmt}", ${retFmt.expr});`);
-		}
-		lines.push(`    return orig;`);
-	}
-
-	lines.push(`}`);
-	lines.push(`%end`);
-
-	return lines.join("\n");
+	return [
+		`%hook ${className}`,
+		`${prefix}(${retType})${decl} {`,
+		isVoid ? "    %orig;" : `    ${retType} orig = %orig;`,
+		`    NSLog(${logArgs.join(", ")});`,
+		...(isVoid ? [] : ["    return orig;"]),
+		"}",
+		"%end"
+	].join("\n");
 }

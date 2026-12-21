@@ -131,6 +131,7 @@ export function renderObjC(
 	const allCategories = [...(objcData.categories ?? [])].sort((a, b) =>
 		`${a.className}+${a.name}`.localeCompare(`${b.className}+${b.name}`)
 	);
+	const knownClasses = new Set([...allClasses.map((c) => c.name), ...allCategories.map((c) => c.className)]);
 	const allProtocols = [...(objcData.protocols ?? [])].sort((a, b) => a.localeCompare(b));
 	const protocolDetailsMap = new Map<string, ObjCProtocol>();
 	for (const p of objcData.protocolDetails ?? []) {
@@ -1530,7 +1531,7 @@ export function renderObjC(
 			hookLabel.textContent = "Logos hook";
 			hookSection.appendChild(hookLabel);
 
-			const hookCode = generateLogosHook(className, parsed);
+			const hookCode = generateLogosHook(className, parsed, knownClasses);
 
 			const codeBlock = document.createElement("pre");
 			codeBlock.className = "cls-sb-code";
