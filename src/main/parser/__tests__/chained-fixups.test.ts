@@ -695,6 +695,22 @@ describe("chained-fixups", () => {
 			expect(buildFixupMap(buf, 256, 512, segments, true).rebaseMap.get(segOffset)).toBe(0xddddn);
 		});
 
+		it("walks a chain once when many page starts lead into it", () => {
+			const dataOffset = 0x4000;
+			const segmentSize = 0x80000;
+			const buf = new ArrayBuffer(dataOffset + segmentSize);
+			const pages = Array.from({ length: 5000 }, () => ({ startOffset: 0 }));
+			const segmentFixups = [{ segmentOffset: dataOffset, pageSize: 0, pages }];
+			const starts = buildFixupFixture({ dataOffset: 256, segmentFixups, totalSegCount: 1, segSlots: [0] });
+			new Uint8Array(buf).set(new Uint8Array(starts, 0, dataOffset));
+			const view = new DataView(buf);
+			for (let o = dataOffset; o < buf.byteLength; o += 8) view.setBigUint64(o, encodeRebase(1n, 0n, 2), true);
+
+			const segment = dummySegment("__TEXT", BigInt(dataOffset));
+			const { rebaseMap } = buildFixupMap(buf, 256, dataOffset - 256, [segment], true);
+			expect(rebaseMap.size).toBe(segmentSize / 8);
+		});
+
 		it("returns empty maps gracefully for malformed data (bad version)", () => {
 			const buf = new ArrayBuffer(512);
 			const view = new DataView(buf);

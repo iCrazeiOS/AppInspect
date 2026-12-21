@@ -209,6 +209,8 @@ function walkChain(
 		if (currentOffset + 8 > view.byteLength) {
 			break;
 		}
+		// Chains can only meet when page starts are malformed; the rest is already in the maps
+		if (rebaseMap.has(currentOffset) || bindMap.has(currentOffset)) break;
 
 		const raw = view.getBigUint64(currentOffset, le);
 		const bind = (raw >> 63n) & 1n;
@@ -277,6 +279,7 @@ function walkChainArm64e(
 	while (iterations < maxIterations) {
 		iterations++;
 		if (currentOffset + 8 > view.byteLength) break;
+		if (rebaseMap.has(currentOffset) || bindMap.has(currentOffset)) break;
 
 		const raw = view.getBigUint64(currentOffset, le);
 		const bind = (raw >> 62n) & 1n;
