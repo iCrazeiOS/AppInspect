@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Section64, Segment64 } from "../load-commands";
 import {
+	buildMethodSignature,
 	buildMsgSendSelectorMap,
 	describeUnnamedMethod,
 	enrichMethodsFromSymbols,
@@ -795,6 +796,16 @@ describe("objc", () => {
 			expect(categoryOn("_$s3Kit6ConfigCN")).toBe("_TtC3Kit6Config");
 			// Struct metadata is not a class
 			expect(categoryOn("_$s3Kit6HolderVN")).toBe("?");
+		});
+	});
+
+	describe("buildMethodSignature", () => {
+		it("reads a block as a single argument", () => {
+			// - (void)load:(void (^)(int))cb count:(int)n name:(NSString *)s
+			const expected = "-(void)load:(id)arg0 count:(int)arg1 name:(id)arg2";
+			expect(buildMethodSignature("load:count:name:", "v36@0:8@?16i24@28")).toBe(expected);
+			// Protocols can record the block's own signature
+			expect(buildMethodSignature("load:count:name:", "v36@0:8@?<v@?@?<v@?>i>16i24@28")).toBe(expected);
 		});
 	});
 

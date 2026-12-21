@@ -303,7 +303,7 @@ const TYPE_MAP: Record<string, string> = {
 
 /**
  * Find the matching closing delimiter for nested bracket-like pairs.
- * Handles {}, (), and [] with proper nesting.
+ * Handles {}, (), [] and <> with proper nesting.
  */
 function findMatchingClose(enc: string, pos: number, open: string, close: string): number {
 	let depth = 1;
@@ -337,6 +337,11 @@ function decodeType(enc: string, pos: number): { type: string; next: number } {
 	}
 
 	if (ch === "@") {
+		// Block: @?, or @?<...> when the block's own signature is recorded
+		if (enc[pos + 1] === "?") {
+			const close = enc[pos + 2] === "<" ? findMatchingClose(enc, pos + 2, "<", ">") : -1;
+			return { type: "id", next: close !== -1 ? close + 1 : pos + 2 };
+		}
 		// Check for @"ClassName"
 		if (pos + 1 < enc.length && enc[pos + 1] === '"') {
 			const end = enc.indexOf('"', pos + 2);
@@ -576,6 +581,7 @@ function countArgsFromEncoding(enc: string): number {
 			pos = skipNestedEncoding(enc, pos, "[", "]");
 		} else if (ch === "@" && pos + 1 < enc.length && enc[pos + 1] === "?") {
 			pos += 2;
+			if (enc[pos] === "<") pos = skipNestedEncoding(enc, pos, "<", ">");
 		} else if (ch === "@" && pos + 1 < enc.length && enc[pos + 1] === '"') {
 			const c = enc.indexOf('"', pos + 2);
 			pos = c !== -1 ? c + 1 : pos + 1;
