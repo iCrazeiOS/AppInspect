@@ -1028,6 +1028,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 		setTabLoading(filePath, false);
 
 		tab.currentArchIndex = analysedArchIndex(result);
+		checkEncryptionBanner(tab, result);
 
 		// Only update UI if this tab is still active
 		if (activeFileTabId === filePath) {
@@ -1055,7 +1056,6 @@ async function startAnalysis(filePath: string): Promise<void> {
 				restoreScroll(tab, "overview");
 			}
 
-			checkEncryptionBanner(tab, result);
 			updateTabsForResult(result);
 			updateExportVisibility(true);
 			switchSectionTab("overview");
