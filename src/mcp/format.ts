@@ -137,11 +137,12 @@ export function buildPaginatedResult(
 				...(t.methods ?? []).flatMap((m) => [m.name, m.symbol])
 			]);
 			const protocols = page("protocols", swift.protocols, (p) => [p.fullName]);
-			const returnedNames = new Set(types.map((t) => t.fullName));
+			// Private and local types can share a full name
+			const returnedTypes = new Set(types.map((t) => t.descriptorAddress));
 			return {
 				...result("types", { types, protocols }),
 				protocolTotal: swift.protocols.length,
-				conformances: swift.conformances.filter((c) => returnedNames.has(c.typeName)),
+				conformances: swift.conformances.filter((c) => returnedTypes.has(c.typeDescriptorAddress)),
 				conformanceTotal: swift.conformances.length,
 				unresolvedConformances: swift.unresolvedConformances,
 				present: swift.present
