@@ -296,10 +296,16 @@ const TYPE_MAP: Record<string, string> = {
 	Q: "unsigned long long",
 	f: "float",
 	d: "double",
+	D: "long double",
+	t: "__int128",
+	T: "unsigned __int128",
 	B: "BOOL",
 	"*": "char *",
 	"?": "unknown"
 };
+
+/** r(const) n(in) N(inout) o(out) O(bycopy) R(byref) V(oneway) A(_Atomic), dropped from decoded types. */
+const TYPE_QUALIFIERS = "rnNoORVA";
 
 /**
  * Find the matching closing delimiter for nested bracket-like pairs.
@@ -325,8 +331,7 @@ function decodeType(enc: string, pos: number): { type: string; next: number } {
 
 	let ch = enc[pos];
 
-	// Skip qualifiers: r(const) n(in) N(inout) o(out) O(bycopy) R(byref) V(oneway)
-	while (pos < enc.length && "rnNoORV".includes(enc[pos]!)) {
+	while (pos < enc.length && TYPE_QUALIFIERS.includes(enc[pos]!)) {
 		pos++;
 		ch = enc[pos]!;
 	}
@@ -334,6 +339,11 @@ function decodeType(enc: string, pos: number): { type: string; next: number } {
 	if (ch === "^") {
 		const inner = decodeType(enc, pos + 1);
 		return { type: `${inner.type} *`, next: inner.next };
+	}
+
+	if (ch === "j") {
+		const inner = decodeType(enc, pos + 1);
+		return { type: `_Complex ${inner.type}`, next: inner.next };
 	}
 
 	if (ch === "@") {
@@ -568,7 +578,7 @@ function countArgsFromEncoding(enc: string): number {
 			continue;
 		}
 		// Skip qualifiers
-		if ("rnNoORV".includes(ch)) {
+		if (TYPE_QUALIFIERS.includes(ch)) {
 			pos++;
 			continue;
 		}
@@ -585,10 +595,10 @@ function countArgsFromEncoding(enc: string): number {
 		} else if (ch === "@" && pos + 1 < enc.length && enc[pos + 1] === '"') {
 			const c = enc.indexOf('"', pos + 2);
 			pos = c !== -1 ? c + 1 : pos + 1;
-		} else if (ch === "^") {
+		} else if (ch === "^" || ch === "j") {
 			pos++;
 			continue;
-		} // pointer prefix, next char is the type
+		} // pointer or _Complex prefix, next char is the type
 		else {
 			pos++;
 		}

@@ -807,6 +807,13 @@ describe("objc", () => {
 			// Protocols can record the block's own signature
 			expect(buildMethodSignature("load:count:name:", "v36@0:8@?<v@?@?<v@?>i>16i24@28")).toBe(expected);
 		});
+
+		it("decodes _Atomic, _Complex and extended scalar types", () => {
+			// _Atomic(BOOL) *, _Complex double, long double, unsigned __int128, then an int
+			expect(buildMethodSignature("a:b:c:d:e:", "v88@0:8^AB16jd24D40T56i72")).toBe(
+				"-(void)a:(BOOL *)arg0 b:(_Complex double)arg1 c:(long double)arg2 d:(unsigned __int128)arg3 e:(int)arg4"
+			);
+		});
 	});
 
 	describe("describeUnnamedMethod", () => {
