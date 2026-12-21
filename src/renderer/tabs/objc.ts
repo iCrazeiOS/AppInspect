@@ -844,8 +844,7 @@ export function renderObjC(
 			if (methods.length === 0) return;
 			const groupHeader = document.createElement("li");
 			groupHeader.className = "cls-proto-method-group";
-			const singularTitle = title.replace(/ Methods$/, " Method");
-			groupHeader.textContent = `${plural(methods.length, singularTitle, title)} (${methods.length})`;
+			groupHeader.textContent = `${plural(methods.length, title)} (${methods.length})`;
 			methodList.appendChild(groupHeader);
 
 			for (const m of methods) {
@@ -866,10 +865,10 @@ export function renderObjC(
 			}
 		};
 
-		addMethodGroup("Required instance methods", selectedProtocol.instanceMethods, false);
-		addMethodGroup("Required class methods", selectedProtocol.classMethods, true);
-		addMethodGroup("Optional instance methods", selectedProtocol.optionalInstanceMethods, false);
-		addMethodGroup("Optional class methods", selectedProtocol.optionalClassMethods, true);
+		addMethodGroup("Required instance method", selectedProtocol.instanceMethods, false);
+		addMethodGroup("Required class method", selectedProtocol.classMethods, true);
+		addMethodGroup("Optional instance method", selectedProtocol.optionalInstanceMethods, false);
+		addMethodGroup("Optional class method", selectedProtocol.optionalClassMethods, true);
 		methodSearchBar.updateCount(shown, total);
 
 		if (shown === 0 && !hasProtocols) {
@@ -1075,6 +1074,7 @@ export function renderObjC(
 	function appendMemberGroup(
 		list: HTMLUListElement,
 		title: string,
+		singular: string,
 		entries: {
 			text: string;
 			title: string;
@@ -1088,7 +1088,7 @@ export function renderObjC(
 		groupHeader.className = "cls-member-group";
 		const setLabel = () => {
 			const arrow = collapsedGroups.has(title) ? "▶" : "▼";
-			groupHeader.textContent = `${arrow} ${title} (${entries.length})`;
+			groupHeader.textContent = `${arrow} ${plural(entries.length, singular, title)} (${entries.length})`;
 		};
 		setLabel();
 		list.appendChild(groupHeader);
@@ -1187,10 +1187,10 @@ export function renderObjC(
 		const instanceEntries = instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 		const classEntries = classMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 
-		appendMemberGroup(list, "Properties", propEntries);
-		appendMemberGroup(list, "Instance variables", ivarEntries);
-		appendMemberGroup(list, "Instance methods", instanceEntries);
-		appendMemberGroup(list, "Class methods", classEntries);
+		appendMemberGroup(list, "Properties", "Property", propEntries);
+		appendMemberGroup(list, "Instance variables", "Instance variable", ivarEntries);
+		appendMemberGroup(list, "Instance methods", "Instance method", instanceEntries);
+		appendMemberGroup(list, "Class methods", "Class method", classEntries);
 
 		const shown = propEntries.length + ivarEntries.length + instanceEntries.length + classEntries.length;
 		methodSearchBar.updateCount(shown, total);
@@ -1266,9 +1266,9 @@ export function renderObjC(
 		const instanceEntries = instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 		const classEntries = classMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 
-		appendMemberGroup(list, "Properties", propEntries);
-		appendMemberGroup(list, "Instance methods", instanceEntries);
-		appendMemberGroup(list, "Class methods", classEntries);
+		appendMemberGroup(list, "Properties", "Property", propEntries);
+		appendMemberGroup(list, "Instance methods", "Instance method", instanceEntries);
+		appendMemberGroup(list, "Class methods", "Class method", classEntries);
 
 		const shown = propEntries.length + instanceEntries.length + classEntries.length;
 		methodSearchBar.updateCount(shown, cat.properties.length + cat.methods.length);
