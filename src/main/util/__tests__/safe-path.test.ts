@@ -118,6 +118,25 @@ describe("removeEscapingSymlinks", () => {
 		expect(fs.existsSync(path.join(root, "Payload", "real.txt"))).toBe(true);
 	});
 
+	it("terminates on links to an ancestor and still removes escapes reached through links", () => {
+		if (process.platform === "win32") return;
+
+		const root = makeTempDir("cycle");
+		tempDirs.push(root);
+
+		const bin = path.join(root, "usr", "bin");
+		fs.mkdirSync(bin, { recursive: true });
+		fs.symlinkSync(".", path.join(bin, "X11"));
+		fs.symlinkSync("../..", path.join(bin, "top"));
+		fs.symlinkSync("usr/bin", path.join(root, "bin"));
+		fs.symlinkSync(os.homedir(), path.join(bin, "escape"));
+		fs.symlinkSync("bin/X11/escape", path.join(root, "indirect"));
+
+		expect(removeEscapingSymlinks(root)).toBe(2);
+		expect(fs.readdirSync(root).sort()).toEqual(["bin", "usr"]);
+		expect(fs.readdirSync(bin).sort()).toEqual(["X11", "top"]);
+	});
+
 	it("returns 0 for an empty tree", () => {
 		const root = makeTempDir("empty");
 		tempDirs.push(root);

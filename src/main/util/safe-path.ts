@@ -48,7 +48,9 @@ export function isInsideAny(roots: readonly string[], target: string): boolean {
  * Walk an extracted tree and delete every symlink whose target resolves
  * outside `root` (broken links included). Neutralises archive-supplied links
  * so no later read can follow them out of the extraction directory, while
- * keeping the (otherwise valid) tree available for analysis.
+ * keeping the (otherwise valid) tree available for analysis. In-tree links are
+ * not followed: the walk reaches their targets anyway, and a link to one of its
+ * own ancestors would never end.
  * Returns the number of symlinks removed.
  */
 export function removeEscapingSymlinks(root: string): number {
@@ -88,14 +90,6 @@ export function removeEscapingSymlinks(root: string): number {
 						removed++;
 					} catch {
 						/* best-effort; keep the walk going */
-					}
-				} else {
-					// In-tree link: descend if it points at a directory, so links
-					// inside symlinked directories are checked too.
-					try {
-						if (fs.statSync(target).isDirectory()) stack.push(target);
-					} catch {
-						/* vanished mid-walk; ignore */
 					}
 				}
 			} else if (entry.isDirectory()) {
