@@ -2,9 +2,15 @@
  * Tests for SARIF export (sarif.ts).
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../../shared/arch";
 import type { AnalysisResult, BinaryHardening, MachOHeader, SecurityFinding } from "../../../shared/types";
+import { AnalysisSession } from "../../analysis/orchestrator";
 import { EMPTY_SIZE_BREAKDOWN } from "../../analysis/size-breakdown";
+import { buildFatHeader, buildObjectFile } from "../../parser/__tests__/fixtures";
 import { exportSarif, findingsAtOrAbove } from "../sarif";
 
 const HEADER: MachOHeader = {
@@ -289,6 +295,60 @@ describe("sarif artifact locations", () => {
 		const [extension] = locations(result);
 		expect(extension.artifactLocation.uri).toBe("PlugIns/Ex.appex/Ex");
 		expect(extension.region.byteOffset).toBe(0x1234);
+	});
+});
+
+describe("sarif offsets in fat binaries", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-sarif-"));
+	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	const SECRET = "AKIAIOSFODNN7EXAMPLQ";
+	const slices = [
+		{ cputype: CPU_TYPE_ARM64, cpusubtype: 0 },
+		{ cputype: CPU_TYPE_X86_64, cpusubtype: CPU_SUBTYPE_X86_64_ALL }
+	].map(({ cputype, cpusubtype }, index) => ({
+		cputype,
+		cpusubtype,
+		offset: 4096 * (index + 1),
+		data: new Uint8Array(
+			buildObjectFile({
+				cputype,
+				cpusubtype,
+				sections: [
+					{
+						segname: "__TEXT",
+						sectname: "__cstring",
+						data: new TextEncoder().encode(`${"pad ".repeat(index)}\0${SECRET}\0`)
+					}
+				]
+			}).buffer
+		)
+	}));
+	const file = Buffer.alloc(12288);
+	file.set(
+		new Uint8Array(
+			buildFatHeader(
+				slices.map((s) => ({
+					cputype: s.cputype,
+					cpusubtype: s.cpusubtype,
+					offset: s.offset,
+					size: s.data.length,
+					align: 12
+				}))
+			)
+		)
+	);
+	for (const slice of slices) file.set(slice.data, slice.offset);
+	const fatPath = path.join(dir, "fat.o");
+	fs.writeFileSync(fatPath, file);
+
+	it.each(slices)("points into the file, not the analysed slice (cputype $cputype)", async ({ cputype }) => {
+		const session = new AnalysisSession();
+		session.setPreferredArch({ cpuType: cputype });
+		const log = JSON.parse(exportSarif(await session.analyseFile(fatPath, () => {})));
+		const { region } = log.runs[0].results[0].locations[0].physicalLocation;
+		expect(region.snippet.text).toBe(SECRET);
+		expect(file.toString("latin1", region.byteOffset, region.byteOffset + SECRET.length)).toBe(SECRET);
 	});
 });
 

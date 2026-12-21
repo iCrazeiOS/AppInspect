@@ -640,6 +640,12 @@ export async function analyseBinaryFile(
 		}
 	}
 
+	if (fatSliceOffset > 0) {
+		for (const finding of findings) {
+			if (finding.location) finding.sliceOffset = fatSliceOffset;
+		}
+	}
+
 	// Step 12b: Enrich findings with function names (only if there are
 	// string-based findings that benefit from attribution)
 	const stringFindings = findings.filter(

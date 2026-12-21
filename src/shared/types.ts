@@ -337,6 +337,8 @@ export interface SecurityFinding {
 	message: string;
 	evidence: string;
 	location?: string;
+	/** File offset of the fat slice that `location` is relative to; absent for thin binaries */
+	sliceOffset?: number;
 	functionName?: string;
 	/** Source binary or file name (for multi-binary / bundle file scanning) */
 	source?: string;

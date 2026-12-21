@@ -122,7 +122,7 @@ function buildLocation(finding: SecurityFinding, result: AnalysisResult, binaryP
 
 	const match = artifact.binary ? finding.location?.match(OFFSET_RE) : null;
 	if (match) {
-		const region: SarifRegion = { byteOffset: Number.parseInt(match[1]!, 16) };
+		const region: SarifRegion = { byteOffset: (finding.sliceOffset ?? 0) + Number.parseInt(match[1]!, 16) };
 		if (finding.evidence && finding.evidence.length <= MAX_SNIPPET_LENGTH) {
 			region.snippet = { text: finding.evidence };
 		}
