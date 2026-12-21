@@ -552,6 +552,18 @@ describe("extractSwiftMetadata", () => {
 		expect(result.conformances.map((c) => c.typeDescriptorAddress)).toEqual(["0x100000120"]);
 	});
 
+	it("links a private nested type to the type it is declared in", () => {
+		const { buffer, segments } = buildFixture();
+		const ANONYMOUS = 0x1e0;
+		new DataView(buffer).setUint32(ANONYMOUS, 2, true);
+		writeRelative(buffer, ANONYMOUS + 4, ADDRESS_DESC);
+		writeRelative(buffer, PERSON_DESC + 4, ANONYMOUS);
+
+		const { types } = extractSwiftMetadata(buffer, segments, true, true);
+		expect(types.find((type) => type.name === "Person")?.parentAddress).toBe("0x100000180");
+		expect(types.find((type) => type.name === "Address")?.parentAddress).toBeUndefined();
+	});
+
 	it("lists an imported C type once", () => {
 		const { buffer, segments } = buildFixture();
 		writeCString(buffer, 0x500, "__C");

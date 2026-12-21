@@ -1004,7 +1004,9 @@ export function renderSwift(
 		const prefix = `${type.fullName}.`;
 		const nested = allTypes.filter(
 			(candidate) =>
-				candidate.fullName.startsWith(prefix) && !candidate.fullName.slice(prefix.length).includes(".")
+				candidate.fullName.startsWith(prefix) &&
+				!candidate.fullName.slice(prefix.length).includes(".") &&
+				(!candidate.parentAddress || candidate.parentAddress === type.descriptorAddress)
 		);
 		if (nested.length > 0) {
 			const nestedTitle = document.createElement("div");

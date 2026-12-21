@@ -1437,6 +1437,16 @@ class SwiftMetadataReader {
 		const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
 		if (descriptorAddress) type.descriptorAddress = descriptorAddress;
 
+		let parentOffset = this.relativeTarget(descriptorOffset + 4, true);
+		// A private type has an anonymous context between it and its parent
+		if (parentOffset !== null && this.descriptorKind(parentOffset) === CONTEXT_KIND_ANONYMOUS) {
+			parentOffset = this.relativeTarget(parentOffset + 4, true);
+		}
+		if (parentOffset !== null && isTypeContextKind(this.descriptorKind(parentOffset))) {
+			const parentAddress = this.vmaddrForOffset(parentOffset);
+			if (parentAddress) type.parentAddress = parentAddress;
+		}
+
 		if (kind === "class") {
 			const superclass = this.typeAtPointer(descriptorOffset + 20);
 			if (superclass) type.superclass = superclass;

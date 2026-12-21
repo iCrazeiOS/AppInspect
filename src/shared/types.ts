@@ -572,6 +572,8 @@ export interface SwiftType {
 	methods?: SwiftMethod[];
 	/** Address of the nominal type descriptor, e.g. "0x1000014A8". */
 	descriptorAddress?: string;
+	/** Descriptor of the type this one is declared in; absent for types nested through an extension. */
+	parentAddress?: string;
 	/** Address point of the runtime metadata (the class object for classes). */
 	metadataAddress?: string;
 	/** Instance size in bytes for classes, when metadata is available. */
