@@ -412,7 +412,8 @@ body.platform-darwin .app-title-row {
   text-align: left;
 }
 
-.tab-btn:hover:not(.tab-btn--disabled) {
+.tab-btn:hover:not(.tab-btn--disabled),
+.tab-btn:not(.active):has(+ .export-tab-btn:hover) {
   background-color: var(--accent-muted);
   color: var(--text);
 }
@@ -469,7 +470,7 @@ body.platform-darwin .app-title-row {
 }
 
 /* ── Per-tab export button ── */
-.tab-btn {
+.tab-row {
   position: relative;
 }
 
@@ -478,7 +479,7 @@ body.platform-darwin .app-title-row {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  display: inline-flex !important; /* Override .hidden */
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
@@ -490,28 +491,33 @@ body.platform-darwin .app-title-row {
   color: var(--text-muted);
   font-size: 11px;
   cursor: pointer;
+  visibility: hidden;
   opacity: 0;
-  pointer-events: none;
   transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
 .export-tab-btn.export-active {
-  pointer-events: auto;
+  visibility: visible;
 }
 
-.tab-btn:hover .export-tab-btn.export-active {
+.tab-btn.hidden + .export-tab-btn {
+  display: none;
+}
+
+.tab-row:hover .export-tab-btn,
+.export-tab-btn:focus-visible {
   opacity: 1;
 }
 
-.export-tab-btn:hover {
-  opacity: 1 !important;
+.export-tab-btn:hover,
+.export-tab-btn:focus-visible {
   background-color: var(--accent-light);
   color: var(--accent);
   border-color: var(--accent);
 }
 
 .export-tab-btn:active {
-  transform: scale(0.92);
+  transform: translateY(-50%) scale(0.92);
 }
 
 /* ── Main content ── */

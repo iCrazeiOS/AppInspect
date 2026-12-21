@@ -1227,8 +1227,7 @@ async function handleExportTab(tabName: string): Promise<void> {
 $<HTMLButtonElement>("#btn-export-all").addEventListener("click", handleExportAll);
 
 exportTabBtns.forEach((btn) => {
-	btn.addEventListener("click", (e) => {
-		e.stopPropagation();
+	btn.addEventListener("click", () => {
 		const tabName = btn.dataset.exportTab;
 		if (tabName) {
 			handleExportTab(tabName);

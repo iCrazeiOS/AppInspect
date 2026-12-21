@@ -62,65 +62,93 @@
           </div>
         </div>
         <nav class="sidebar-nav">
-          <button class="tab-btn active" data-tab="overview">
-            <span class="tab-label">Overview</span>
-            <button class="export-tab-btn hidden" data-export-tab="overview" title="Export Overview as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="strings">
-            <span class="tab-label">Strings</span>
-            <button class="export-tab-btn hidden" data-export-tab="strings" title="Export Strings as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="headers">
-            <span class="tab-label">Headers</span>
-            <button class="export-tab-btn hidden" data-export-tab="headers" title="Export Headers as JSON">&#x2B07;</button>
-          </button>
+          <div class="tab-row">
+            <button class="tab-btn active" data-tab="overview">
+              <span class="tab-label">Overview</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="overview" title="Export Overview as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="strings">
+              <span class="tab-label">Strings</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="strings" title="Export Strings as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="headers">
+              <span class="tab-label">Headers</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="headers" title="Export Headers as JSON">&#x2B07;</button>
+          </div>
           <button class="tab-btn" data-tab="hex">
             <span class="tab-label">Hex</span>
           </button>
-          <button class="tab-btn" data-tab="libraries">
-            <span class="tab-label">Libraries</span>
-            <button class="export-tab-btn hidden" data-export-tab="libraries" title="Export Libraries as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="symbols">
-            <span class="tab-label">Symbols</span>
-            <button class="export-tab-btn hidden" data-export-tab="symbols" title="Export Symbols as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="objc">
-            <span class="tab-label">Objective-C</span>
-            <button class="export-tab-btn hidden" data-export-tab="objc" title="Export Objective-C as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="swift">
-            <span class="tab-label">Swift</span>
-            <button class="export-tab-btn hidden" data-export-tab="swift" title="Export Swift as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="entitlements">
-            <span class="tab-label">Entitlements</span>
-            <button class="export-tab-btn hidden" data-export-tab="entitlements" title="Export Entitlements as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="infoplist" id="tab-btn-infoplist">
-            <span class="tab-label">Info.plist</span>
-            <button class="export-tab-btn hidden" data-export-tab="infoPlist" title="Export Info.plist as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn hidden" data-tab="electron" id="tab-btn-electron">
-            <span class="tab-label">Electron</span>
-            <button class="export-tab-btn hidden" data-export-tab="electron" title="Export Electron as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn hidden" data-tab="hooks" id="tab-btn-hooks">
-            <span class="tab-label">Hooks</span>
-            <button class="export-tab-btn hidden" data-export-tab="hooks" title="Export Hooks as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="security">
-            <span class="tab-label">Security</span>
-            <button class="export-tab-btn hidden" data-export-tab="security" title="Export Security as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="files" id="tab-btn-files">
-            <span class="tab-label">Files</span>
-            <button class="export-tab-btn hidden" data-export-tab="files" title="Export Files as JSON">&#x2B07;</button>
-          </button>
-          <button class="tab-btn" data-tab="size">
-            <span class="tab-label">Size</span>
-            <button class="export-tab-btn hidden" data-export-tab="size" title="Export Size as JSON">&#x2B07;</button>
-          </button>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="libraries">
+              <span class="tab-label">Libraries</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="libraries" title="Export Libraries as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="symbols">
+              <span class="tab-label">Symbols</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="symbols" title="Export Symbols as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="objc">
+              <span class="tab-label">Objective-C</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="objc" title="Export Objective-C as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="swift">
+              <span class="tab-label">Swift</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="swift" title="Export Swift as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="entitlements">
+              <span class="tab-label">Entitlements</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="entitlements" title="Export Entitlements as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="infoplist" id="tab-btn-infoplist">
+              <span class="tab-label">Info.plist</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="infoPlist" title="Export Info.plist as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn hidden" data-tab="electron" id="tab-btn-electron">
+              <span class="tab-label">Electron</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="electron" title="Export Electron as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn hidden" data-tab="hooks" id="tab-btn-hooks">
+              <span class="tab-label">Hooks</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="hooks" title="Export Hooks as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="security">
+              <span class="tab-label">Security</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="security" title="Export Security as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="files" id="tab-btn-files">
+              <span class="tab-label">Files</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="files" title="Export Files as JSON">&#x2B07;</button>
+          </div>
+          <div class="tab-row">
+            <button class="tab-btn" data-tab="size">
+              <span class="tab-label">Size</span>
+            </button>
+            <button class="export-tab-btn" data-export-tab="size" title="Export Size as JSON">&#x2B07;</button>
+          </div>
         </nav>
         <div class="sidebar-footer hidden" id="sidebar-footer">
           <button id="btn-export-all" class="btn-export-all">Export all</button>
