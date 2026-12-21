@@ -9,6 +9,12 @@ import type { SectionName } from "../../shared/ipc-types";
 import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 
+/** Result fields that belong to a section but are stored beside it */
+const COMPANION_FIELDS: Partial<Record<SectionName, keyof AnalysisResult>> = {
+	strings: "localisationStrings",
+	entitlements: "entitlementsRaw"
+};
+
 /**
  * App version for the export wrapper: the bundle's short version string, then
  * its build number, then a DEB package version.
@@ -44,7 +50,9 @@ export function exportAnalysis(result: AnalysisResult, sections?: SectionName[])
 		// Export only requested sections
 		data = {};
 		for (const section of sections) {
-			if (Object.hasOwn(result, section)) data[section] = result[section];
+			data[section] = result[section];
+			const companion = COMPANION_FIELDS[section];
+			if (companion) data[companion] = result[companion];
 		}
 	}
 

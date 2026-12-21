@@ -120,6 +120,19 @@ describe("json export", () => {
 		expect(filtered.data).not.toHaveProperty("infoPlist");
 	});
 
+	it("exports localisation with strings and the raw plist with entitlements", () => {
+		const result = makeResult();
+		result.localisationStrings = [
+			{ key: "hello", value: "Hello", file: "en.lproj/Localizable.strings", language: "en" }
+		];
+		result.entitlementsRaw = "<plist/>";
+
+		const { data } = JSON.parse(exportAnalysis(result, ["strings", "entitlements"]));
+		expect(data.localisationStrings).toHaveLength(1);
+		expect(data.entitlementsRaw).toBe("<plist/>");
+		expect(Object.keys(JSON.parse(exportAnalysis(result, ["symbols"])).data)).toEqual(["symbols"]);
+	});
+
 	it("exports the objc section as a single consolidated key", () => {
 		const filtered = JSON.parse(exportAnalysis(makeResult(), ["objc"]));
 		expect(filtered.data).toHaveProperty("objc");

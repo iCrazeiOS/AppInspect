@@ -644,7 +644,7 @@ export class AnalysisSession {
 
 		// Step 14b: Extract localisation strings from .lproj directories
 		let localisationStrings: LocalisationString[] = [];
-		if (!this.requestedSections) {
+		if (this.needsSection("strings")) {
 			try {
 				localisationStrings = extractLocalisationStrings(appBundlePath);
 			} catch (err) {
@@ -968,7 +968,7 @@ export class AnalysisSession {
 
 		// Step 3b: Extract localisation strings
 		let localisationStrings: LocalisationString[] = [];
-		if (!this.requestedSections) {
+		if (this.needsSection("strings")) {
 			try {
 				localisationStrings = extractLocalisationStrings(extraction.dataDir);
 			} catch {
@@ -1246,7 +1246,7 @@ export class AnalysisSession {
 
 		// Extract localisation strings from .lproj directories
 		let localisationStrings: LocalisationString[] = [];
-		if (!this.requestedSections) {
+		if (this.needsSection("strings")) {
 			try {
 				localisationStrings = extractLocalisationStrings(bundleRoot);
 			} catch {
@@ -1430,7 +1430,7 @@ export class AnalysisSession {
 		}
 
 		let localisationStrings: LocalisationString[] = [];
-		if (!this.requestedSections) {
+		if (this.needsSection("strings")) {
 			try {
 				localisationStrings = extractLocalisationStrings(libraryDir);
 			} catch {
@@ -1512,7 +1512,7 @@ export class AnalysisSession {
 		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, electronInfo);
 
 		let localisationStrings: LocalisationString[] = [];
-		if (!this.requestedSections) {
+		if (this.needsSection("strings")) {
 			try {
 				localisationStrings = extractLocalisationStrings(folderPath);
 			} catch {

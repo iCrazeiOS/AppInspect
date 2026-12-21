@@ -5,10 +5,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { SectionName } from "../../../shared/ipc-types";
 import { AnalysisSession } from "../orchestrator";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-scan-scope-test");
 const TEST_FILE = path.join(TMP_DIR, "scoped.bin");
+const APP_DIR = path.join(TMP_DIR, "Scoped.app");
 const STRINGS = "scopedString\0";
 const HEADER_SIZE = 32;
 const SEG_SIZE = 72;
@@ -74,6 +76,14 @@ function buildBinary(): Uint8Array {
 beforeAll(() => {
 	mkdirSync(TMP_DIR, { recursive: true });
 	writeFileSync(TEST_FILE, buildBinary());
+
+	mkdirSync(path.join(APP_DIR, "en.lproj"), { recursive: true });
+	writeFileSync(path.join(APP_DIR, "Scoped"), buildBinary());
+	writeFileSync(
+		path.join(APP_DIR, "Info.plist"),
+		`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Scoped</string><key>CFBundleShortVersionString</key><string>1.2</string></dict></plist>`
+	);
+	writeFileSync(path.join(APP_DIR, "en.lproj", "Localizable.strings"), '"hello" = "Hello";');
 });
 
 afterAll(() => {
@@ -99,6 +109,17 @@ describe("section-scoped analysis", () => {
 		expect(result.objc.classes).toEqual([]);
 		expect(result.swift.present).toBe(false);
 		expect(result.security.findings).toEqual([]);
+	});
+
+	it("extracts localisation strings with the strings section only", async () => {
+		const keys = async (section: SectionName) => {
+			const session = new AnalysisSession();
+			session.setRequestedSections([section]);
+			const result = await session.analyseFile(APP_DIR, () => {});
+			return result.localisationStrings.map((s) => s.key);
+		};
+		expect(await keys("strings")).toEqual(["hello"]);
+		expect(await keys("headers")).toEqual([]);
 	});
 
 	it("runs the security and codesign passes a hardening overview depends on", async () => {
