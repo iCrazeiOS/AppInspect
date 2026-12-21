@@ -1,11 +1,13 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CPU_TYPE_X86_64 } from "../../../shared/arch";
 import type { AnalysisResult } from "../../../shared/types";
-import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import { arArchive, buildObjectFile } from "../../parser/__tests__/fixtures";
 import * as settings from "../../settings";
+import { getCacheDir } from "../cache";
 import { AnalysisSession } from "../session";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-switching-"));
@@ -132,5 +134,38 @@ describe("security findings after a switch", () => {
 			path: "Leaky"
 		});
 		expect((await session.analyseBinary(0, noop)).security).toEqual(initial);
+	});
+});
+
+describe("tweak filter plists", () => {
+	it("name the target bundles of the tweak they sit beside", async () => {
+		const dir = "tweak/Library/MobileSubstrate/DynamicLibraries";
+		for (const name of ["First", "Second"]) {
+			write(`${dir}/${name}.dylib`, machO(name));
+			write(
+				`${dir}/${name}.plist`,
+				`<plist version="1.0"><dict><key>Filter</key><dict><key>Bundles</key><array><string>com.example.${name}</string></array></dict></dict></plist>`
+			);
+		}
+		execFileSync("tar", ["cf", "data.tar", "-C", "tweak", "."], { cwd: root });
+		const debPath = write(
+			"tweak.deb",
+			arArchive([
+				{ name: "debian-binary", data: "2.0\n" },
+				{ name: "data.tar", data: fs.readFileSync(path.join(root, "data.tar")) }
+			])
+		);
+
+		try {
+			const session = new AnalysisSession();
+			const { overview } = await session.analyseFile(debPath, noop);
+			for (const index of [0, 1, 0]) {
+				const { hooks } = await session.analyseBinary(index, noop);
+				const tweak = path.basename(overview.ipa.binaries[index]!.name, ".dylib");
+				expect(hooks.targetBundles).toEqual([`com.example.${tweak}`]);
+			}
+		} finally {
+			fs.rmSync(getCacheDir(debPath), { recursive: true, force: true });
+		}
 	});
 });

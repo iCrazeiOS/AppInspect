@@ -786,6 +786,7 @@ export function buildAnalysisResult(
 		localisationStrings?: LocalisationString[];
 		entitlements?: Entitlement[];
 		infoPlist?: Record<string, PlistValue>;
+		hooks?: HookInfo;
 		security?: AnalysisResult["security"];
 		files?: FileEntry[];
 		electron?: ElectronInfo | null;
@@ -814,7 +815,7 @@ export function buildAnalysisResult(
 		entitlementsRaw: br.entitlementsRaw,
 		infoPlist: opts.infoPlist ?? {},
 		security: { ...security, findings: dedupeAndCapFindings(security.findings) },
-		hooks: br.hooks,
+		hooks: opts.hooks ?? br.hooks,
 		size: br.size,
 		files: opts.files ?? [],
 		electron: opts.electron ?? null

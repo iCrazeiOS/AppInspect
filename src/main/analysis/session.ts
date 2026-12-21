@@ -25,6 +25,7 @@ import type {
 	ElectronInfo,
 	FileEntry,
 	FilePreviewContent,
+	HookInfo,
 	LibraryGraphData,
 	LocalisationString,
 	PlistValue,
@@ -791,6 +792,10 @@ export class AnalysisSession {
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,
+				hooks:
+					base.overview.sourceType === "deb"
+						? this.tweakHooks(this.binaries[binaryIndex]!, binaryResult)
+						: undefined,
 				security: this.securityFor(binaryIndex, binaryResult, base.electron)
 			}
 		);
@@ -900,6 +905,19 @@ export class AnalysisSession {
 		return result;
 	}
 
+	/** Hooks of a packaged binary, with the target bundles its tweak filter plist names. */
+	private tweakHooks(binary: BinaryInfo, { hooks }: BinaryAnalysisResult): HookInfo {
+		if (!this.needsSection("hooks")) return hooks;
+		try {
+			const filterPath = path.join(path.dirname(binary.path), `${path.basename(binary.path, ".dylib")}.plist`);
+			const filter = parsePlistBuffer(fs.readFileSync(filterPath)).Filter as Record<string, unknown> | undefined;
+			return Array.isArray(filter?.Bundles) ? { ...hooks, targetBundles: filter.Bundles } : hooks;
+		} catch {
+			// Not a tweak, or its filter plist can't be parsed
+			return hooks;
+		}
+	}
+
 	// ── Analyse DEB package ──────────────────────────────────────────
 
 	/** Analyse a DEB package — extract, parse control metadata, and analyse binaries. */
@@ -970,34 +988,11 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings,
+				hooks: this.tweakHooks(mainBinary, binaryResult),
 				security: debMergedSecurity,
 				files
 			}
 		);
-
-		// Enrich hooks with tweak filter plist data (target bundles)
-		if (this.needsSection("hooks")) {
-			try {
-				const mainBinaryName = path.basename(mainBinary.path, ".dylib");
-				// Look for filter plist next to the dylib
-				const filterPlistPath = path.join(path.dirname(mainBinary.path), `${mainBinaryName}.plist`);
-				if (fs.existsSync(filterPlistPath)) {
-					const filterBuf = fs.readFileSync(filterPlistPath);
-					try {
-						const filterDict = parsePlistBuffer(filterBuf);
-						const filter = filterDict.Filter as Record<string, unknown> | undefined;
-						const bundles = filter?.Bundles as string[] | undefined;
-						if (bundles && bundles.length > 0) {
-							result.hooks.targetBundles = bundles;
-						}
-					} catch {
-						// Non-critical — skip if filter plist can't be parsed
-					}
-				}
-			} catch {
-				// Non-critical
-			}
-		}
 
 		this.result = result;
 		progressCallback("Analysis complete", 100);
