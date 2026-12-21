@@ -136,8 +136,49 @@ function addBinary(info: BinaryInfo, binaries: BinaryInfo[], seenRealPaths: Set<
 }
 
 /**
+ * Mach-O executable of a nested bundle, flat or with a macOS `Contents/`. Info.plist
+ * names it; the folder name is the fallback. The plist is untrusted, so a name that
+ * leaves the bundle is ignored.
+ */
+function findBundleExecutable(bundleDir: string): string | null {
+	const contentsDir = path.join(bundleDir, "Contents");
+	const isNested = fs.existsSync(contentsDir);
+	const execName = readCFBundleExecutable(path.join(isNested ? contentsDir : bundleDir, "Info.plist"));
+	const folderName = path.basename(bundleDir, path.extname(bundleDir));
+
+	for (const name of [execName, folderName]) {
+		if (name === null) continue;
+		for (const relPath of isNested ? [path.join("Contents", "MacOS", name), name] : [name]) {
+			const candidate = safeJoin(bundleDir, relPath);
+			if (candidate !== null && isMachOFile(candidate)) return candidate;
+		}
+	}
+	return null;
+}
+
+/** Add the plug-ins and app extensions (including ExtensionKit ones) under a bundle's contents directory. */
+function addExtensions(contentsDir: string, binaries: BinaryInfo[], seenRealPaths: Set<string>): void {
+	for (const dirName of ["PlugIns", "Extensions"]) {
+		const extensionsDir = path.join(contentsDir, dirName);
+		let entries: fs.Dirent[];
+		try {
+			entries = fs.readdirSync(extensionsDir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory() || !/\.(?:appex|bundle)$/.test(entry.name)) continue;
+			const executable = findBundleExecutable(path.join(extensionsDir, entry.name));
+			if (!executable) continue;
+			const name = path.basename(entry.name, path.extname(entry.name));
+			addBinary({ name, path: executable, type: "extension" }, binaries, seenRealPaths);
+		}
+	}
+}
+
+/**
  * Discover binaries in an app bundle: the main executable,
- * frameworks in Frameworks/, and app extensions in PlugIns/.
+ * frameworks in Frameworks/, and app extensions in PlugIns/ and Extensions/.
  */
 export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 	const binaries: BinaryInfo[] = [];
@@ -220,30 +261,7 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 		}
 	}
 
-	// Discover app extensions in PlugIns/
-	const plugInsDir = path.join(appBundlePath, "PlugIns");
-	if (fs.existsSync(plugInsDir)) {
-		try {
-			const entries = fs.readdirSync(plugInsDir, { withFileTypes: true });
-			for (const entry of entries) {
-				if (entry.isDirectory() && entry.name.endsWith(".appex")) {
-					const extensionName = path.basename(entry.name, ".appex");
-					const extensionPath = path.join(plugInsDir, entry.name);
-					addBinary(
-						{
-							name: extensionName,
-							path: extensionPath,
-							type: "extension"
-						},
-						binaries,
-						seenRealPaths
-					);
-				}
-			}
-		} catch {
-			// Ignore errors reading plugins directory
-		}
-	}
+	addExtensions(appBundlePath, binaries, seenRealPaths);
 
 	return binaries;
 }
@@ -337,7 +355,7 @@ function readCFBundleExecutable(plistPath: string): string | null {
 
 /**
  * Discover binaries in a macOS .app bundle.
- * macOS layout: Contents/MacOS/<binary>, Contents/Frameworks/, Contents/PlugIns/
+ * macOS layout: Contents/MacOS/<binary>, Contents/Frameworks/, Contents/PlugIns/, Contents/Extensions/
  */
 export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 	const binaries: BinaryInfo[] = [];
@@ -441,34 +459,7 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 		}
 	}
 
-	// PlugIns in Contents/PlugIns/
-	const plugInsDir = path.join(contentsDir, "PlugIns");
-	if (fs.existsSync(plugInsDir)) {
-		try {
-			const entries = fs.readdirSync(plugInsDir, { withFileTypes: true });
-			for (const entry of entries) {
-				if (entry.isDirectory() && (entry.name.endsWith(".appex") || entry.name.endsWith(".bundle"))) {
-					const ext = path.extname(entry.name);
-					const extName = path.basename(entry.name, ext);
-					const pluginDir = path.join(plugInsDir, entry.name);
-					// Read the plugin's own CFBundleExecutable, or fall back to folder name
-					const pluginExec =
-						readCFBundleExecutable(path.join(pluginDir, "Contents", "Info.plist")) ?? extName;
-					// CFBundleExecutable is attacker-supplied, so keep both candidates
-					// inside the plugin bundle rather than letting `..` escape the .app.
-					// Extension binary may be in Contents/MacOS/ or flat
-					const nestedPath = safeJoin(pluginDir, path.join("Contents", "MacOS", pluginExec));
-					const flatPath = safeJoin(pluginDir, pluginExec);
-					const extBinaryPath = nestedPath && fs.existsSync(nestedPath) ? nestedPath : flatPath;
-					if (extBinaryPath && fs.existsSync(extBinaryPath) && isMachOFile(extBinaryPath)) {
-						addBinary({ name: extName, path: extBinaryPath, type: "extension" }, binaries, seenRealPaths);
-					}
-				}
-			}
-		} catch {
-			/* ignore */
-		}
-	}
+	addExtensions(contentsDir, binaries, seenRealPaths);
 
 	return binaries;
 }

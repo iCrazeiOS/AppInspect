@@ -172,6 +172,38 @@ describe("discoverBinaries", () => {
 		expect(binaries.length).toBe(2);
 	});
 
+	it("should resolve app extensions to their executables", () => {
+		const tmpDir = makeTempDir("extensions");
+		tempDirs.push(tmpDir);
+
+		const appBundle = path.join(tmpDir, "TestApp.app");
+		const write = (relPath: string, data: string | Uint8Array): string => {
+			const full = path.join(appBundle, relPath);
+			fs.mkdirSync(path.dirname(full), { recursive: true });
+			fs.writeFileSync(full, data);
+			return full;
+		};
+		const machO = new Uint8Array([0xfe, 0xed, 0xfa, 0xce]);
+		const plist = (exec: string): string =>
+			`<plist version="1.0"><dict><key>CFBundleExecutable</key><string>${exec}</string></dict></plist>`;
+		write("TestApp", machO);
+		write("PlugIns/Named.appex/Info.plist", plist("Renamed"));
+		const named = write("PlugIns/Named.appex/Renamed", machO);
+		const noPlist = write("PlugIns/NoPlist.appex/NoPlist", machO);
+		write("PlugIns/Escaping.appex/Info.plist", plist("../../TestApp"));
+		const escaping = write("PlugIns/Escaping.appex/Escaping", machO);
+		write("PlugIns/Empty.appex/Info.plist", plist("Missing"));
+		const extensionKit = write("Extensions/Kit.appex/Kit", machO);
+
+		const extensions = discoverBinaries(appBundle).filter((b) => b.type === "extension");
+		expect(Object.fromEntries(extensions.map((b) => [b.name, b.path]))).toEqual({
+			Named: named,
+			NoPlist: noPlist,
+			Escaping: escaping,
+			Kit: extensionKit
+		});
+	});
+
 	it("should return an empty list for a directory with no binaries", () => {
 		const tmpDir = makeTempDir("nobinaries");
 		tempDirs.push(tmpDir);
