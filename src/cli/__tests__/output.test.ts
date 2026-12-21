@@ -92,4 +92,23 @@ describe("CLI output", () => {
 		expect(await new Response(missing.stderr).text()).toContain("armv7 not present; binary is x86_64");
 		expect(await missing.exited).toBe(1);
 	});
+
+	it("reports the app version whichever sections are exported", async () => {
+		const app = path.join(dir, "Versioned.app");
+		fs.mkdirSync(app);
+		fs.writeFileSync(path.join(app, "Versioned"), new Uint8Array(buildObjectFile({ sections: [] }).buffer));
+		fs.writeFileSync(
+			path.join(app, "Info.plist"),
+			`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Versioned</string><key>CFBundleShortVersionString</key><string>1.2</string></dict></plist>`
+		);
+
+		const args = [app, "--quiet", "--section", "headers"];
+		const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), ...args], {
+			stdout: "pipe",
+			stderr: "ignore"
+		});
+		const { version, data } = JSON.parse(await new Response(proc.stdout).text());
+		expect(version).toBe("1.2");
+		expect(Object.keys(data)).toEqual(["headers"]);
+	});
 });
