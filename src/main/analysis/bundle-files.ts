@@ -13,7 +13,7 @@ import { parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
 import { withoutAsar } from "../util/no-asar";
 import type { BundleFileEntry } from "./security";
-import { isScannableExtension } from "./security";
+import { isScannableFile } from "./security";
 
 function getBundleSizeLimits(): { maxTotal: number; maxSingle: number } {
 	const settings = loadSettings();
@@ -82,8 +82,7 @@ function readFiles(appBundlePath: string): BundleFileEntry[] {
 
 			if (!entry.isFile()) continue;
 
-			const ext = path.extname(entry.name);
-			if (!isScannableExtension(ext)) continue;
+			if (!isScannableFile(entry.name)) continue;
 
 			try {
 				const stat = fs.statSync(fullPath);

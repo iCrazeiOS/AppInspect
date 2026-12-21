@@ -7,6 +7,8 @@
  * No ML, no network requests — regex patterns only.
  */
 
+import * as path from "node:path";
+
 import { formatCount } from "../../shared/format";
 import type { BinaryHardening, EncryptionInfo, SecurityFinding, StringEntry, SymbolEntry } from "../../shared/types";
 import { LC_RPATH } from "../parser/load-commands";
@@ -321,6 +323,7 @@ const SCANNABLE_EXTENSIONS = new Set([
 	".cjs",
 	".txt",
 	".strings",
+	".plist",
 	".config",
 	".cfg",
 	".ini",
@@ -330,11 +333,9 @@ const SCANNABLE_EXTENSIONS = new Set([
 	".p8"
 ]);
 
-/**
- * Check if a file extension is scannable for secrets.
- */
-export function isScannableExtension(ext: string): boolean {
-	return SCANNABLE_EXTENSIONS.has(ext.toLowerCase());
+/** Whether to scan a bundled file for secrets, by name: a scannable extension or a dotenv file (`.env.production`). */
+export function isScannableFile(fileName: string): boolean {
+	return SCANNABLE_EXTENSIONS.has(path.extname(fileName).toLowerCase()) || /^\.env(\.|$)/i.test(fileName);
 }
 
 /**

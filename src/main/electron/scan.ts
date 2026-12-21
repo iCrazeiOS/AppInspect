@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { formatCount, plural } from "../../shared/format";
 import type { ElectronFuseState, ElectronInfo, SecurityFinding } from "../../shared/types";
 import type { BundleFileEntry } from "../analysis/security";
-import { isScannableExtension } from "../analysis/security";
+import { isScannableFile } from "../analysis/security";
 import { loadSettings } from "../settings";
 import type { AsarArchive } from "./asar";
 import { readAsarFile } from "./asar";
@@ -758,7 +758,7 @@ export function readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits)
 		if (record.size === 0 || record.size > maxFileSize) continue;
 		// Source maps are huge and already reported as shipped source maps
 		if (record.path.toLowerCase().endsWith(".map")) continue;
-		if (!isScannableExtension(path.extname(record.path))) continue;
+		if (!isScannableFile(path.basename(record.path))) continue;
 
 		const result = readAsarFile(archive, record.path, maxFileSize);
 		if (!result.ok) continue;
@@ -844,7 +844,7 @@ export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimit
 			// Symlinks are skipped: their targets may live outside the bundle
 			if (!entry.isFile()) continue;
 			if (entry.name.toLowerCase().endsWith(".map")) continue;
-			if (!isScannableExtension(path.extname(entry.name))) continue;
+			if (!isScannableFile(entry.name)) continue;
 
 			try {
 				const stat = fs.statSync(fullPath);

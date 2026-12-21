@@ -4,7 +4,7 @@ import {
 	adjustElectronHardeningFindings,
 	dedupeAndCapFindings,
 	getBinaryHardening,
-	isScannableExtension,
+	isScannableFile,
 	MAX_FINDINGS_PER_CATEGORY,
 	runSecurityScan,
 	type SecurityScanParams,
@@ -326,19 +326,29 @@ describe("Security Scan Engine", () => {
 	});
 });
 
-describe("scannable extensions", () => {
+describe("isScannableFile", () => {
 	it("treats modern module extensions as scannable", () => {
-		expect(isScannableExtension(".mjs")).toBe(true);
-		expect(isScannableExtension(".cjs")).toBe(true);
+		expect(isScannableFile("file.mjs")).toBe(true);
+		expect(isScannableFile("file.cjs")).toBe(true);
 	});
 
 	it("treats key material extensions as scannable, but not certificates", () => {
-		expect(isScannableExtension(".pem")).toBe(true);
-		expect(isScannableExtension(".key")).toBe(true);
-		expect(isScannableExtension(".p8")).toBe(true);
-		expect(isScannableExtension(".p12")).toBe(false);
-		expect(isScannableExtension(".crt")).toBe(false);
-		expect(isScannableExtension(".cer")).toBe(false);
+		expect(isScannableFile("file.pem")).toBe(true);
+		expect(isScannableFile("file.key")).toBe(true);
+		expect(isScannableFile("file.p8")).toBe(true);
+		expect(isScannableFile("file.p12")).toBe(false);
+		expect(isScannableFile("file.crt")).toBe(false);
+		expect(isScannableFile("file.cer")).toBe(false);
+	});
+
+	it("accepts plists such as GoogleService-Info.plist", () => {
+		expect(isScannableFile("GoogleService-Info.plist")).toBe(true);
+	});
+
+	it("accepts dotenv files, whose name has no extension", () => {
+		expect(isScannableFile(".env")).toBe(true);
+		expect(isScannableFile(".env.production")).toBe(true);
+		expect(isScannableFile(".environment")).toBe(false);
 	});
 });
 
