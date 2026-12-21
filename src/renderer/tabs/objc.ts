@@ -191,6 +191,10 @@ export function renderObjC(
 	const stats = document.createElement("div");
 	stats.className = "cls-stats";
 	const totalMethods = allClasses.reduce((s, c) => s + c.methods.length, 0);
+	const totalMembers = allClasses.reduce(
+		(s, c) => s + c.methods.length + (c.properties?.length ?? 0) + (c.ivars?.length ?? 0),
+		0
+	);
 	const statParts = [
 		formatCount(allClasses.length, "class", "classes"),
 		...(allCategories.length > 0 ? [formatCount(allCategories.length, "category", "categories")] : []),
@@ -1283,7 +1287,7 @@ export function renderObjC(
 		countEl.className = "cls-detail-count";
 		countEl.textContent = `${formatCount(filtered.length, "result")} across all classes`;
 		detailHeader.appendChild(countEl);
-		methodSearchBar.updateCount(filtered.length, totalMethods);
+		methodSearchBar.updateCount(filtered.length, totalMembers);
 
 		if (filtered.length === 0) {
 			const hint = document.createElement("div");
