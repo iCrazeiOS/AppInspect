@@ -439,10 +439,8 @@ export async function analyseBinaryFile(
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
-			const encrypted = encryptionInfo !== null && encryptionInfo.cryptid !== 0;
 			const rawStrings = extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, {
-				cputype: machoFile.header.cputype,
-				skipSmallStrings: encrypted
+				cputype: machoFile.header.cputype
 			});
 			strings = convertStrings(rawStrings);
 		} catch (err) {

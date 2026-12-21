@@ -236,8 +236,6 @@ function parseCFStrings(
 export interface ExtractStringsOptions {
 	/** CPU type used to pick the code scanner; defaults to ARM64. */
 	cputype?: number;
-	/** Skip inline Swift strings (an encrypted image hides them as ciphertext). */
-	skipSmallStrings?: boolean;
 }
 
 /**
@@ -324,11 +322,8 @@ export function extractStrings(
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
-	if (!options.skipSmallStrings) {
-		const hits = scanSwiftSmallStrings(buffer, segments, options.cputype ?? CPU_TYPE_ARM64, is64Bit, true);
-		for (const hit of hits) {
-			addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
-		}
+	for (const hit of scanSwiftSmallStrings(buffer, segments, options.cputype ?? CPU_TYPE_ARM64, is64Bit)) {
+		addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
 	}
 
 	return Array.from(dedup.values());

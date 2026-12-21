@@ -57,13 +57,12 @@ export function decodeSmallString64(bytes: Uint8Array, offset: number): string |
 	return value;
 }
 
-/** Scan constant sections and (optionally) code immediates. */
+/** Scan constant sections and code immediates. */
 export function scanSwiftSmallStrings(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	cputype: number,
-	is64Bit: boolean,
-	scanCode: boolean
+	is64Bit: boolean
 ): SmallStringHit[] {
 	if (!is64Bit) return [];
 	const bytes = new Uint8Array(buffer);
@@ -71,18 +70,16 @@ export function scanSwiftSmallStrings(
 
 	scanConstantSections(bytes, segments, hits);
 
-	if (scanCode) {
-		const text = findTextSection(segments);
-		if (text) {
-			const start = vmaddrToFileOffset(text.addr, segments) ?? text.offset;
-			const end = Math.min(start + Number(text.size), bytes.length);
-			if (start >= 0 && start < end) {
-				const view = new DataView(buffer);
-				if (cputype === CPU_TYPE_ARM64) {
-					scanArm64(view, start, end, hits);
-				} else if (cputype === CPU_TYPE_X86_64) {
-					scanX86_64(view, bytes, start, end, hits);
-				}
+	const text = findTextSection(segments);
+	if (text) {
+		const start = vmaddrToFileOffset(text.addr, segments) ?? text.offset;
+		const end = Math.min(start + Number(text.size), bytes.length);
+		if (start >= 0 && start < end) {
+			const view = new DataView(buffer);
+			if (cputype === CPU_TYPE_ARM64) {
+				scanArm64(view, start, end, hits);
+			} else if (cputype === CPU_TYPE_X86_64) {
+				scanX86_64(view, bytes, start, end, hits);
 			}
 		}
 	}
@@ -159,7 +156,7 @@ function scanArm64(view: DataView, start: number, end: number, hits: SmallString
 		const insn = view.getUint32(off, true);
 
 		// BL, RET and unconditional B end the current basic block.
-		if ((insn & 0xfc000000) === 0x94000000 || insn === 0xd65f03c0 || (insn & 0x7c000000) === 0x14000000) {
+		if (insn === 0xd65f03c0 || (insn & 0x7c000000) === 0x14000000) {
 			regs.clear();
 			prev = null;
 			continue;
