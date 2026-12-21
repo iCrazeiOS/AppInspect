@@ -18,7 +18,6 @@ import type { FileTabState } from "./file-tabs";
 import {
 	activeFileTabId,
 	createFileTab,
-	fileTabs,
 	getActiveFileTab,
 	getFileTab,
 	getOpenFileTabs,
@@ -992,16 +991,21 @@ window.api.onOpenFolder(() => handleOpenFolder());
 
 // ── Analysis ──
 async function startAnalysis(filePath: string): Promise<void> {
-	// If already open, just switch to it
-	if (fileTabs.has(filePath)) {
+	let tab = getFileTab(filePath);
+	if (tab && tab.appState !== "error") {
+		// Already open, just switch to it
 		switchFileTab(filePath);
 		return;
 	}
 
-	// Create file tab
-	const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
-	const tab = createFileTab(filePath, fileName);
-	addFileTabToBar(filePath, fileName);
+	if (tab) {
+		// The last attempt failed: try again in the same tab
+		tab.appState = "loading";
+	} else {
+		const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
+		tab = createFileTab(filePath, fileName);
+		addFileTabToBar(filePath, fileName);
+	}
 	saveActiveScroll();
 	activatePanels(filePath);
 	setActiveTabInBar(filePath);

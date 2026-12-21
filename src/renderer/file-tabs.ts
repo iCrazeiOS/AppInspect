@@ -28,7 +28,7 @@ export interface FileTabState {
 	parked: boolean;
 }
 
-export const fileTabs = new Map<string, FileTabState>();
+const fileTabs = new Map<string, FileTabState>();
 export let activeFileTabId: string | null = null;
 
 export function getActiveFileTab(): FileTabState | null {
