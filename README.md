@@ -244,7 +244,7 @@ bun run cli -- /path/App.ipa --binary 1 --arch arm64e --sarif  # both are compos
 | `--out <path>` | Write output to a file (overwrites an existing file; default: stdout) |
 | `--no-clobber` | Refuse to overwrite an existing `--out` file (exits 1) |
 | `--pretty` / `--no-pretty` | Pretty-print or minify JSON (default: pretty) |
-| `--fail-on <level>` | Exit 3 when a finding at/above this severity exists: `critical`, `warning`, `info`, or `none` (default: `none`) |
+| `--fail-on <level>` | Exit 3 when a finding at/above this severity exists, whatever `--section` selects: `critical`, `warning`, `info`, or `none` (default: `none`) |
 | `--quiet` | Suppress progress output on stderr |
 | `--version` / `--help` | Print version / usage |
 

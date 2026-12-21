@@ -193,7 +193,8 @@ async function main(argv: string[]): Promise<number> {
 	// JSON section filtering is applied after analysis, so only run the parsers
 	// those sections need. SARIF always needs the full security scan.
 	if (options.format === "json" && options.sections) {
-		session.setRequestedSections(options.sections);
+		// --fail-on judges the full security scan, whatever is being printed.
+		session.setRequestedSections(options.failOn === "none" ? options.sections : [...options.sections, "security"]);
 	}
 	let result: AnalysisResult;
 	try {

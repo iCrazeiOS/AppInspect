@@ -46,4 +46,27 @@ describe("CLI output", () => {
 		expect(text.trimEnd()).not.toContain("\n");
 		expect(JSON.parse(text).version).toBe("2.1.0");
 	});
+
+	it("applies --fail-on to the whole security scan when --section leaves security out", async () => {
+		const file = path.join(dir, "secret.o");
+		const { buffer } = buildObjectFile({
+			sections: [
+				{
+					segname: "__TEXT",
+					sectname: "__cstring",
+					data: new TextEncoder().encode("AKIAIOSFODNN7EXAMPLQ\0")
+				}
+			]
+		});
+		fs.writeFileSync(file, new Uint8Array(buffer));
+
+		const args = [file, "--quiet", "--section", "headers", "--fail-on", "critical"];
+		const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), ...args], {
+			stdout: "pipe",
+			stderr: "ignore"
+		});
+		const text = await new Response(proc.stdout).text();
+		expect(await proc.exited).toBe(3);
+		expect(Object.keys(JSON.parse(text).data)).toEqual(["headers"]);
+	});
 });
