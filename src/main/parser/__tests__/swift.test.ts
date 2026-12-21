@@ -529,6 +529,17 @@ describe("extractSwiftMetadata", () => {
 		]);
 	});
 
+	it("resolves references to types with non-ASCII names", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments } = buildFixture(true);
+		new Uint8Array(buffer).set(new TextEncoder().encode("Café\0"), 0x510);
+
+		const symbolic = extractSwiftMetadata(buffer, segments, true, true).types.find(
+			(t) => t.fullName === "Test.Symbolic"
+		);
+		expect(symbolic?.fields.find((f) => f.name === "direct")?.type).toBe("Test.Café");
+	});
+
 	it("resolves an indirect parent through the chained-fixup rebase map", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments } = buildFixture();

@@ -51,6 +51,7 @@ import type { ChainedFixupsResult } from "./chained-fixups";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
 import { demangleSwiftSymbol } from "./swift-demangle";
+import { encodePunycode } from "./swift-punycode";
 import { expandSymbolicReferences, SYMBOLIC_REFERENCE } from "./swift-symbolic-mangling";
 
 type BindMap = ChainedFixupsResult["bindMap"];
@@ -1212,7 +1213,9 @@ class SwiftMetadataReader {
 
 	private mangleIdentifier(name: string | null): string | null {
 		if (name === null || name.length === 0 || name.length > MAX_NAME_LENGTH) return null;
-		return `${name.length}${name}`;
+		if (!/[^\w$]/.test(name)) return `${name.length}${name}`;
+		const encoded = encodePunycode(name);
+		return `00${encoded.length}${/^[\d_]/.test(encoded) ? "_" : ""}${encoded}`;
 	}
 
 	/** Build the nominal mangling fragment for a context descriptor. */

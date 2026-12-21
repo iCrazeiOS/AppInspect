@@ -8,6 +8,8 @@
  * subset of the current mangling such paths use and re-spells it in the legacy form.
  */
 
+import { decodePunycode } from "./swift-punycode";
+
 /** Words collected for `0`-prefixed word substitutions, as in Swift's demangler. */
 const MAX_WORDS = 26;
 
@@ -35,7 +37,6 @@ const utf8 = new TextEncoder();
 const byteLength = (text: string) => utf8.encode(text).length;
 const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
 const isUpper = (c: string | undefined) => c !== undefined && c >= "A" && c <= "Z";
-const isLower = (c: string | undefined) => c !== undefined && c >= "a" && c <= "z";
 
 /** Record the words of a literal identifier fragment for later substitutions. */
 function addWords(fragment: string, words: string[]): void {
@@ -48,54 +49,6 @@ function addWords(fragment: string, words: string[]): void {
 		}
 		if (start < 0 && c !== undefined && c !== "_" && !isDigit(c)) start = i;
 	}
-}
-
-/** Swift's Punycode variant: digits are `a-z` then `A-J`, and the delimiter is `_`. */
-function decodePunycode(input: string): string | null {
-	const BASE = 36;
-	const T_MIN = 1;
-	const T_MAX = 26;
-	const adapt = (delta: number, points: number, first: boolean) => {
-		let d = first ? Math.floor(delta / 700) : Math.floor(delta / 2);
-		d += Math.floor(d / points);
-		let k = 0;
-		while (d > ((BASE - T_MIN) * T_MAX) / 2) {
-			d = Math.floor(d / (BASE - T_MIN));
-			k += BASE;
-		}
-		return k + Math.floor(((BASE - T_MIN + 1) * d) / (d + 38));
-	};
-	const out: number[] = [];
-	const delimiter = input.lastIndexOf("_");
-	if (delimiter >= 0) {
-		for (const c of input.slice(0, delimiter)) out.push(c.charCodeAt(0));
-		input = input.slice(delimiter + 1);
-	}
-	let n = 128;
-	let i = 0;
-	let bias = 72;
-	let pos = 0;
-	while (pos < input.length) {
-		const oldI = i;
-		let w = 1;
-		for (let k = BASE; ; k += BASE) {
-			const c = input[pos++];
-			if (c === undefined) return null;
-			const digit = isLower(c) ? c.charCodeAt(0) - 97 : c >= "A" && c <= "J" ? c.charCodeAt(0) - 39 : -1;
-			if (digit < 0) return null;
-			i += digit * w;
-			const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
-			if (digit < t) break;
-			w *= BASE - t;
-		}
-		bias = adapt(i - oldI, out.length + 1, oldI === 0);
-		n += Math.floor(i / (out.length + 1));
-		i %= out.length + 1;
-		if (n < 0x80) return null;
-		out.splice(i++, 0, n);
-	}
-	// Characters that are not valid in symbols are shifted into this range before encoding
-	return String.fromCodePoint(...out.map((c) => (c >= 0xd800 && c < 0xd880 ? c - 0xd800 : c)));
 }
 
 /** Cursor over a Swift mangling, resolving the word substitutions in its identifiers. */
