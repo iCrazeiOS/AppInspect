@@ -1263,19 +1263,17 @@ export function renderObjC(
 			}
 		});
 
-		appendMemberGroup(list, "Properties", propEntries);
-		appendMemberGroup(
-			list,
-			"Instance methods",
-			instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry)
-		);
-		appendMemberGroup(
-			list,
-			"Class methods",
-			classMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry)
-		);
+		const instanceEntries = instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
+		const classEntries = classMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
 
-		if (list.childElementCount === 0 && !hasProtocols) {
+		appendMemberGroup(list, "Properties", propEntries);
+		appendMemberGroup(list, "Instance methods", instanceEntries);
+		appendMemberGroup(list, "Class methods", classEntries);
+
+		const shown = propEntries.length + instanceEntries.length + classEntries.length;
+		methodSearchBar.updateCount(shown, cat.properties.length + cat.methods.length);
+
+		if (shown === 0 && !hasProtocols) {
 			const hint = document.createElement("div");
 			hint.className = "cls-detail-hint";
 			hint.textContent = methodSearchTerm ? "No matching members." : "No members in this category.";
