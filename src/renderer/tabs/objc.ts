@@ -269,8 +269,17 @@ export function renderObjC(
 		for (const el of categoryItems.values()) el.classList.remove("cls-proto-item-active");
 	}
 
+	/** Return the detail pane from "All classes" results to the selected item. */
+	function leaveGlobalSearch(): void {
+		if (!searchAllClasses || !methodSearchTerm) return;
+		searchAllClasses = false;
+		scopeToggle.classList.remove("cls-scope-toggle--active");
+		methodSearchBar.setValue("", false);
+	}
+
 	/** Make a class the only selection and show it. */
 	function selectClass(cls: ObjCClass): void {
+		leaveGlobalSearch();
 		selectedClass = cls;
 		selectedClassIndex = xbin.active ? -1 : filteredClasses.indexOf(cls);
 		selectedCategory = null;
@@ -722,6 +731,7 @@ export function renderObjC(
 	}
 
 	function selectCategory(cat: ObjCCategory): void {
+		leaveGlobalSearch();
 		clearListHighlights();
 		const item = categoryItems.get(categoryKey(cat));
 		if (item) item.classList.add("cls-proto-item-active");
@@ -750,6 +760,7 @@ export function renderObjC(
 		// Show protocol details
 		const proto = protocolDetailsMap.get(name);
 		if (proto) {
+			leaveGlobalSearch();
 			pushNav({ type: "protocol", name });
 			selectedProtocol = proto;
 			selectedProtoMethod = null;
@@ -757,7 +768,7 @@ export function renderObjC(
 			selectedCategory = null;
 			selectedMember = null;
 			selectedClassIndex = -1;
-			renderProtocolDetail();
+			renderDetail();
 			renderSidebar();
 		}
 	}
@@ -781,9 +792,6 @@ export function renderObjC(
 
 	function renderProtocolDetail(): void {
 		if (!selectedProtocol) return;
-
-		methodListContainer.innerHTML = "";
-		detailHeader.innerHTML = "";
 
 		const heading = document.createElement("h3");
 		heading.className = "cls-detail-name";
@@ -831,7 +839,7 @@ export function renderObjC(
 						property: p,
 						owner: selectedProtocol!.name
 					};
-					renderProtocolDetail();
+					renderDetail();
 					renderSidebar();
 				});
 				methodList.appendChild(li);
@@ -857,7 +865,7 @@ export function renderObjC(
 				li.addEventListener("click", () => {
 					selectedMember = null;
 					selectedProtoMethod = { method: m, isClassMethod };
-					renderProtocolDetail();
+					renderDetail();
 					renderSidebar();
 				});
 				methodList.appendChild(li);
@@ -887,17 +895,11 @@ export function renderObjC(
 	let methodSearchCaseSensitive = true;
 	let searchAllClasses = false;
 
-	/** Re-render whichever detail view is active (protocol, class, category, or global). */
-	function refreshDetail(): void {
-		if (selectedProtocol) renderProtocolDetail();
-		else renderDetail();
-	}
-
 	const methodSearchBar = new SearchBar((term, isRegex, caseSensitive) => {
 		methodSearchTerm = term;
 		methodSearchRegex = isRegex;
 		methodSearchCaseSensitive = caseSensitive;
-		refreshDetail();
+		renderDetail();
 	});
 	methodSearchBar.mount(methodSearchWrap);
 
@@ -908,7 +910,7 @@ export function renderObjC(
 	scopeToggle.addEventListener("click", () => {
 		searchAllClasses = !searchAllClasses;
 		scopeToggle.classList.toggle("cls-scope-toggle--active", searchAllClasses);
-		refreshDetail();
+		renderDetail();
 	});
 	methodSearchWrap.appendChild(scopeToggle);
 
@@ -1037,13 +1039,18 @@ export function renderObjC(
 		detailHeader.innerHTML = "";
 		methodListContainer.innerHTML = "";
 
-		if (selectedCategory) {
-			renderCategoryDetail();
+		if (searchAllClasses && methodSearchTerm) {
+			renderGlobalMethodSearch();
 			return;
 		}
 
-		if (searchAllClasses && methodSearchTerm) {
-			renderGlobalMethodSearch();
+		if (selectedProtocol) {
+			renderProtocolDetail();
+			return;
+		}
+
+		if (selectedCategory) {
+			renderCategoryDetail();
 			return;
 		}
 
@@ -1309,12 +1316,7 @@ export function renderObjC(
 				groupHeader.textContent = clsName;
 				groupHeader.addEventListener("click", () => {
 					const cls = allClasses.find((c) => c.name === clsName);
-					if (cls) {
-						searchAllClasses = false;
-						scopeToggle.classList.remove("cls-scope-toggle--active");
-						methodSearchBar.setValue("", false);
-						selectClass(cls);
-					}
+					if (cls) selectClass(cls);
 				});
 				list.appendChild(groupHeader);
 			}
@@ -1340,6 +1342,11 @@ export function renderObjC(
 			li.addEventListener("click", () => {
 				const cls = allClasses.find((c) => c.name === clsName);
 				if (cls) selectedClass = cls;
+				selectedCategory = null;
+				selectedProtocol = null;
+				selectedProtoMethod = null;
+				clearListHighlights();
+				renderVisibleRows();
 				if (match.kind === "method") {
 					selectedMember = null;
 					selectedMethod = match.method;
@@ -1429,7 +1436,7 @@ export function renderObjC(
 			sidebar.style.minWidth = "";
 			sidebar.innerHTML = "";
 			rightHandle.style.display = "none";
-			refreshDetail();
+			renderDetail();
 		});
 		return closeBtn;
 	}
