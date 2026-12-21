@@ -2,6 +2,7 @@
  * Info.plist tab: key-facts summary + full collapsible JSON tree with search.
  */
 
+import type { PlistValue } from "../../shared/types";
 import { EmptyState, JsonTree, SearchBar } from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { makeCopyable } from "../utils/clipboard";
@@ -146,14 +147,10 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 	return { facts, chips };
 }
 
-export function renderPlist(container: HTMLElement, data: unknown, sessionId: string = ""): void {
+export function renderPlist(container: HTMLElement, plist: Record<string, PlistValue>, sessionId: string = ""): void {
 	container.innerHTML = "";
 
-	// data may be the raw plist object directly, or { raw: {...}, extracted: {...} }
-	const obj = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
-	const plist = (obj?.raw ?? obj?.plist ?? obj) as Record<string, unknown> | null;
-
-	if (!plist || Object.keys(plist).length === 0) {
+	if (Object.keys(plist).length === 0) {
 		const empty = new EmptyState({
 			icon: "\u2699",
 			message: "No Info.plist data available."
