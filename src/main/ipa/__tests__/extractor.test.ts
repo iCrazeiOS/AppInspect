@@ -83,6 +83,18 @@ describe("extractIPA", () => {
 		expect(fs.existsSync(fwBinary)).toBe(true);
 	});
 
+	// `unzip` extracts these but exits with 1
+	it.skipIf(process.platform === "win32")("should accept an archive with junk before its first entry", async () => {
+		const tmpDir = makeTempDir("junk");
+		tempDirs.push(tmpDir);
+		const ipaPath = path.join(tmpDir, "junk.ipa");
+		fs.writeFileSync(ipaPath, Buffer.concat([Buffer.alloc(8), buildTestIPA()]));
+
+		const destDir = path.join(tmpDir, "extracted");
+		expect((await extractIPA(ipaPath, destDir)).success).toBe(true);
+		expect(fs.existsSync(path.join(destDir, "Payload/TestApp.app/TestApp"))).toBe(true);
+	});
+
 	it("should return an error for non-ZIP data", async () => {
 		const tmpDir = makeTempDir("nonzip");
 		tempDirs.push(tmpDir);

@@ -3,6 +3,8 @@ import { execFileSync, spawn } from "node:child_process";
 export interface SystemExecOptions {
 	/** Hard-kill the tool after this long. */
 	timeoutMs: number;
+	/** Non-zero exit codes that still mean success. */
+	okExitCodes?: number[];
 }
 
 /** PIDs of extraction tools currently running. */
@@ -100,7 +102,7 @@ export function runSystemTool(command: string, args: string[], options: SystemEx
 
 		child.on("error", (err) => finish(err));
 		child.on("close", (code) => {
-			if (code === 0) return finish();
+			if (code === 0 || (code !== null && options.okExitCodes?.includes(code))) return finish();
 			const detail = stderr.trim();
 			finish(new Error(`Command failed: ${command}${detail ? `\n${detail}` : ""}`));
 		});

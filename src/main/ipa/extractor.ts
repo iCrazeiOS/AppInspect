@@ -56,6 +56,7 @@ function psLiteral(value: string): string {
 async function extractWithSystem(ipaPath: string, destDir: string): Promise<ExtractionResult | ExtractionError> {
 	const args: string[] = [];
 	let cmd: string;
+	let okExitCodes: number[] | undefined;
 
 	// windows with non ascii paths
 	if (process.platform === "win32" && (hasNonAscii(ipaPath) || hasNonAscii(destDir))) {
@@ -87,10 +88,12 @@ async function extractWithSystem(ipaPath: string, destDir: string): Promise<Extr
 	else {
 		cmd = "unzip";
 		args.push("-o", "-q", ipaPath, "-d", destDir);
+		// Extracted, with warnings such as junk before the first entry
+		okExitCodes = [1];
 	}
 
 	try {
-		await runSystemTool(cmd, args, { timeoutMs: 120000 });
+		await runSystemTool(cmd, args, { timeoutMs: 120000, okExitCodes });
 		return { success: true, extractedDir: destDir };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
