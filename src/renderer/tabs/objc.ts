@@ -246,19 +246,8 @@ export function renderObjC(
 		if (state.type === "class") {
 			const cls = allClasses.find((c) => c.name === state.name);
 			if (cls) {
-				const idx = filteredClasses.indexOf(cls);
-				selectedClassIndex = idx >= 0 ? idx : -1;
-				selectedClass = cls;
-				selectedCategory = null;
-				selectedMethod = null;
-				selectedMember = null;
-				selectedProtocol = null;
-				selectedProtoMethod = null;
-				clearListHighlights();
-				renderList();
-				renderDetail();
-				renderSidebar();
-				if (idx >= 0) scrollContainer.scrollTop = idx * ROW_HEIGHT;
+				selectClass(cls);
+				if (selectedClassIndex >= 0) scrollContainer.scrollTop = selectedClassIndex * ROW_HEIGHT;
 			}
 		} else if (state.type === "protocol") {
 			selectProtocol(state.name);
@@ -274,6 +263,21 @@ export function renderObjC(
 	function clearListHighlights(): void {
 		for (const el of protoItems.values()) el.classList.remove("cls-proto-item-active");
 		for (const el of categoryItems.values()) el.classList.remove("cls-proto-item-active");
+	}
+
+	/** Make a class the only selection and show it. */
+	function selectClass(cls: ObjCClass): void {
+		selectedClass = cls;
+		selectedClassIndex = filteredClasses.indexOf(cls);
+		selectedCategory = null;
+		selectedProtocol = null;
+		selectedProtoMethod = null;
+		selectedMethod = null;
+		selectedMember = null;
+		clearListHighlights();
+		renderVisibleRows();
+		renderDetail();
+		renderSidebar();
 	}
 
 	function goBack(): void {
@@ -420,18 +424,8 @@ export function renderObjC(
 			row.title = cls.name;
 			row.addEventListener("click", () => {
 				pushNav({ type: "class", name: cls.name });
-				selectedClassIndex = i;
-				selectedClass = cls;
-				selectedCategory = null;
-				selectedProtocol = null;
-				selectedProtoMethod = null;
-				selectedMethod = null;
-				selectedMember = null;
-				clearListHighlights();
 				scrollContainer.focus();
-				renderVisibleRows();
-				renderDetail();
-				renderSidebar();
+				selectClass(cls);
 			});
 			fragment.appendChild(row);
 		}
@@ -514,16 +508,11 @@ export function renderObjC(
 					if (cls) {
 						exitCrossBinaryMode(xbin, leftPanel);
 						searchBar.setValue("", false);
-						selectedClass = cls;
-						selectedMethod = null;
 						filteredClasses = allClasses;
 						searchBar.updateCount(filteredClasses.length, allClasses.length);
 						renderList();
-						renderDetail();
-						renderSidebar();
-						// Scroll the selected class into view
-						const idx = filteredClasses.indexOf(cls);
-						if (idx >= 0) scrollContainer.scrollTop = idx * ROW_HEIGHT;
+						selectClass(cls);
+						scrollContainer.scrollTop = selectedClassIndex * ROW_HEIGHT;
 					}
 				} else if (dropdown) {
 					// Different binary — queue the class name, then switch
@@ -580,27 +569,15 @@ export function renderObjC(
 			scrollContainer.scrollTop = rowBottom - scrollContainer.clientHeight;
 		}
 
-		// Auto-select the class on navigation
-		if (!xbin.active) {
-			const cls = filteredClasses[index];
-			if (cls) {
-				selectedClass = cls;
-				selectedCategory = null;
-				selectedProtocol = null;
-				selectedProtoMethod = null;
-				selectedMethod = null;
-				selectedMember = null;
-				clearListHighlights();
-				renderDetail();
-				renderSidebar();
-			}
-		}
-
 		if (rafId) {
 			cancelAnimationFrame(rafId);
 			rafId = 0;
 		}
-		renderVisibleRows();
+
+		// Auto-select the class on navigation
+		const cls = xbin.active ? undefined : filteredClasses[index];
+		if (cls) selectClass(cls);
+		else renderVisibleRows();
 	}
 
 	scrollContainer.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -643,18 +620,7 @@ export function renderObjC(
 			case "Enter":
 				if (selectedClassIndex >= 0 && !xbin.active) {
 					const cls = filteredClasses[selectedClassIndex];
-					if (cls) {
-						selectedClass = cls;
-						selectedCategory = null;
-						selectedProtocol = null;
-						selectedProtoMethod = null;
-						selectedMethod = null;
-						selectedMember = null;
-						clearListHighlights();
-						renderVisibleRows();
-						renderDetail();
-						renderSidebar();
-					}
+					if (cls) selectClass(cls);
 				}
 				break;
 		}
@@ -1332,14 +1298,10 @@ export function renderObjC(
 				groupHeader.addEventListener("click", () => {
 					const cls = allClasses.find((c) => c.name === clsName);
 					if (cls) {
-						selectedClass = cls;
 						searchAllClasses = false;
 						scopeToggle.classList.remove("cls-scope-toggle--active");
-						methodSearchTerm = "";
 						methodSearchBar.setValue("", false);
-						renderVisibleRows();
-						renderDetail();
-						renderSidebar();
+						selectClass(cls);
 					}
 				});
 				list.appendChild(groupHeader);
@@ -1698,15 +1660,11 @@ export function renderObjC(
 		const cls = allClasses.find((c) => c.name === pendingClassSelect);
 		pendingClassSelect = null;
 		if (cls) {
-			selectedClass = cls;
-			selectedMethod = null;
 			renderList();
-			renderDetail();
-			renderSidebar();
-			const idx = filteredClasses.indexOf(cls);
-			if (idx >= 0) {
+			selectClass(cls);
+			if (selectedClassIndex >= 0) {
 				// Defer so the jump wins over the tab's stored scroll restoration.
-				const top = idx * ROW_HEIGHT;
+				const top = selectedClassIndex * ROW_HEIGHT;
 				requestAnimationFrame(() => {
 					scrollContainer.scrollTop = top;
 				});
