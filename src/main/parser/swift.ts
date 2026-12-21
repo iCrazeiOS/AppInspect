@@ -105,6 +105,7 @@ const MAX_NAME_LENGTH = 1024;
 const MAX_FIELDS_PER_TYPE = 4096;
 const MAX_TOTAL_FIELDS = 200_000;
 const MAX_TYPES = 100_000;
+const IMPORTED_MODULES = new Set(["__C", "__C_Synthesized"]);
 const MAX_PROTOCOLS = 100_000;
 const MAX_CONFORMANCES = 200_000;
 const MAX_CONTEXT_DEPTH = 8;
@@ -190,7 +191,10 @@ class SwiftMetadataReader {
 	private readonly rebaseMap: Map<number, bigint>;
 	private readonly symbols: readonly SwiftSymbol[];
 	private readonly symbolByAddress = new Map<bigint, SwiftSymbol>();
+	// Private and local types can share a full name with other types
+	private readonly typeByDescriptor = new Map<number, SwiftType>();
 	private readonly typeByFullName = new Map<string, SwiftType>();
+	private readonly protocolByDescriptor = new Map<number, SwiftProtocol>();
 	private readonly protocolByFullName = new Map<string, SwiftProtocol>();
 	private readonly protocolRequirementsByDescriptor = new Map<number, SwiftProtocolRequirement[]>();
 	private readonly demangleCache = new Map<string, string | null>();
@@ -1359,6 +1363,18 @@ class SwiftMetadataReader {
 		return { module: "", path: [] };
 	}
 
+	/** Private and local types sit in an anonymous context, and their symbols do not use the plain full name. */
+	private isPrivateOrLocal(descriptorOffset: number): boolean {
+		let offset: number | null = descriptorOffset;
+		for (let depth = 0; offset !== null && depth <= MAX_CONTEXT_DEPTH; depth++) {
+			const kind = this.descriptorKind(offset);
+			if (kind === CONTEXT_KIND_ANONYMOUS) return true;
+			if (!isTypeContextKind(kind)) return false;
+			offset = this.relativeTarget(offset + 4, true);
+		}
+		return false;
+	}
+
 	private typeFullName(descriptorOffset: number): string {
 		const context = this.resolveOwner(descriptorOffset);
 		return this.contextFullName(context) || (this.descriptorName(descriptorOffset) ?? "");
@@ -1472,26 +1488,23 @@ class SwiftMetadataReader {
 					continue;
 				}
 
+				if (this.typeByDescriptor.has(descriptorOffset)) continue;
+
 				const kind = typeKindFor(this.descriptorKind(descriptorOffset));
 				if (!kind) continue;
 
 				const type = this.buildType(descriptorOffset, kind);
 				if (!type) continue;
 
-				const existing = this.typeByFullName.get(type.fullName);
-				if (existing) {
-					if (type.fields.length > existing.fields.length) {
-						existing.fields = type.fields;
-						existing.fieldCount = type.fieldCount;
-					}
-					if (type.superclass && !existing.superclass) {
-						existing.superclass = type.superclass;
-					}
-					if (type.generic) existing.generic = true;
+				const namesake = this.typeByFullName.get(type.fullName);
+				// Each module that uses an imported C type emits its own descriptor for it
+				if (namesake && IMPORTED_MODULES.has(type.module)) {
+					this.typeByDescriptor.set(descriptorOffset, namesake);
 					continue;
 				}
 
-				this.typeByFullName.set(type.fullName, type);
+				this.typeByDescriptor.set(descriptorOffset, type);
+				if (!namesake || !this.isPrivateOrLocal(descriptorOffset)) this.typeByFullName.set(type.fullName, type);
 				types.push(type);
 			}
 		}
@@ -1516,6 +1529,7 @@ class SwiftMetadataReader {
 				if (descriptorOffset === null || this.descriptorKind(descriptorOffset) !== CONTEXT_KIND_PROTOCOL) {
 					continue;
 				}
+				if (this.protocolByDescriptor.has(descriptorOffset)) continue;
 
 				const parsed = this.protocolNameAndOwner(descriptorOffset);
 				if (!parsed || descriptorOffset + 20 > this.view.byteLength) continue;
@@ -1532,13 +1546,14 @@ class SwiftMetadataReader {
 				const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
 				if (descriptorAddress) protocol.descriptorAddress = descriptorAddress;
 
-				if (this.protocolByFullName.has(protocol.fullName)) continue;
-
 				const requirements = this.readProtocolRequirements(descriptorOffset, protocol.requirementCount);
 				if (requirements.length > 0) protocol.requirements = requirements;
 				this.protocolRequirementsByDescriptor.set(descriptorOffset, requirements);
 
-				this.protocolByFullName.set(protocol.fullName, protocol);
+				this.protocolByDescriptor.set(descriptorOffset, protocol);
+				if (!this.protocolByFullName.has(protocol.fullName)) {
+					this.protocolByFullName.set(protocol.fullName, protocol);
+				}
 				protocols.push(protocol);
 			}
 		}
@@ -1590,7 +1605,7 @@ class SwiftMetadataReader {
 		return { name: parsed.fullName, descriptorOffset: protocolOffset };
 	}
 
-	private resolveConformanceType(descriptorOffset: number): string | null {
+	private resolveConformanceType(descriptorOffset: number): { name: string; descriptorOffset: number | null } | null {
 		if (descriptorOffset + 16 > this.view.byteLength) return null;
 		const flags = this.u32(descriptorOffset + 12);
 		const typeReferenceKind = (flags >>> 3) & 0x7;
@@ -1599,11 +1614,13 @@ class SwiftMetadataReader {
 			const typeOffset = this.relativeTarget(descriptorOffset + 4, true);
 			if (typeOffset === null) return null;
 			if (!isTypeContextKind(this.descriptorKind(typeOffset))) return null;
-			return this.typeFullName(typeOffset) || null;
+			const name = this.typeFullName(typeOffset);
+			return name ? { name, descriptorOffset: typeOffset } : null;
 		}
 
 		if (typeReferenceKind === 2) {
-			return this.relativeString(descriptorOffset + 4);
+			const name = this.relativeString(descriptorOffset + 4);
+			return name ? { name, descriptorOffset: null } : null;
 		}
 
 		// IndirectObjCClass points at a variable holding the ObjC class object,
@@ -1633,13 +1650,22 @@ class SwiftMetadataReader {
 				}
 
 				const protocolInfo = this.resolveConformanceProtocol(descriptorOffset);
-				const typeName = this.resolveConformanceType(descriptorOffset);
-				if (!protocolInfo || !typeName) {
+				const typeInfo = this.resolveConformanceType(descriptorOffset);
+				if (!protocolInfo || !typeInfo) {
 					unresolved++;
 					continue;
 				}
 
-				const key = `${typeName}\u0000${protocolInfo.name}`;
+				const typeName = typeInfo.name;
+				const type =
+					typeInfo.descriptorOffset === null
+						? this.typeByFullName.get(typeName)
+						: this.typeByDescriptor.get(typeInfo.descriptorOffset);
+				const protocol =
+					protocolInfo.descriptorOffset === null
+						? this.protocolByFullName.get(protocolInfo.name)
+						: this.protocolByDescriptor.get(protocolInfo.descriptorOffset);
+				const key = `${type?.descriptorAddress ?? typeName}\u0000${protocol?.descriptorAddress ?? protocolInfo.name}`;
 				if (seen.has(key)) continue;
 				seen.add(key);
 
@@ -1677,9 +1703,7 @@ class SwiftMetadataReader {
 				if (witnessTable) conformance.witnessTable = witnessTable;
 				conformances.push(conformance);
 
-				const type = this.typeByFullName.get(typeName);
 				if (type) type.protocols.push(protocolInfo.name);
-				const protocol = this.protocolByFullName.get(protocolInfo.name);
 				if (protocol) protocol.conformingTypes.push(typeName);
 			}
 		}

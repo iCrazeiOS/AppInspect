@@ -529,6 +529,38 @@ describe("extractSwiftMetadata", () => {
 		]);
 	});
 
+	it("keeps a local type apart from a type with the same full name", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments } = buildFixture();
+		const view = new DataView(buffer);
+		const ANONYMOUS = 0x1e0;
+		view.setUint32(ANONYMOUS, 2, true);
+		writeRelative(buffer, ANONYMOUS + 4, MODULE_DESC);
+		// Person becomes a second Test.Address, declared inside a function
+		writeRelative(buffer, PERSON_DESC + 4, ANONYMOUS);
+		writeRelative(buffer, PERSON_DESC + 8, 0x520);
+
+		const symbols = [{ name: "_$s4Test7AddressV4sendyyF", address: BASE + 0x900n }];
+		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const summary = result.types
+			.filter((type) => type.fullName === "Test.Address")
+			.map((type) => [type.fields.map((field) => field.name), type.protocols, type.methods?.length ?? 0]);
+		expect(summary).toEqual([
+			[["name", "age"], ["Test.Named"], 0],
+			[["street"], [], 1]
+		]);
+	});
+
+	it("lists an imported C type once", () => {
+		const { buffer, segments } = buildFixture();
+		writeCString(buffer, 0x500, "__C");
+		writeRelative(buffer, PERSON_DESC + 8, 0x520);
+
+		const { types, conformances } = extractSwiftMetadata(buffer, segments, true, true);
+		expect(types.filter((type) => type.fullName === "__C.Address")).toHaveLength(1);
+		expect(conformances).toHaveLength(1);
+	});
+
 	it("resolves references to types with non-ASCII names", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments } = buildFixture(true);
