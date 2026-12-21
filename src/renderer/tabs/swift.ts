@@ -23,6 +23,7 @@ import {
 	buildShowAllLink,
 	createCrossBinaryState,
 	doCrossBinarySearch,
+	exitCrossBinaryMode,
 	mountEmptyBinaryState,
 	showAllAcrossBinaries
 } from "../utils/cross-binary-search";
@@ -240,7 +241,6 @@ export function renderSwift(
 				"swift",
 				xbin,
 				() => {
-					if (!xbin.active) return;
 					searchBar.updateCount(xbin.results.length, xbin.results.length);
 					renderList();
 				},
@@ -1152,10 +1152,7 @@ export function renderSwift(
 	/** Select a type reached from the detail pane and reveal it in the list. */
 	function selectAndRevealType(type: SwiftType): void {
 		const leavingCrossBinary = xbin.active;
-		if (leavingCrossBinary) {
-			xbin.active = false;
-			leftPanel.querySelector(".sb-extra-toggle--active")?.classList.remove("sb-extra-toggle--active");
-		}
+		if (leavingCrossBinary) exitCrossBinaryMode(xbin, leftPanel);
 
 		let index = filteredTypes.indexOf(type);
 		if (leavingCrossBinary || index === -1) {
@@ -1346,7 +1343,6 @@ export function renderSwift(
 	if (isEmpty && !searchBar.getValue()) {
 		updateFilterBarDisabled();
 		showAllAcrossBinaries(sessionId, "swift", xbin, () => {
-			if (!xbin.active) return;
 			searchBar.updateCount(xbin.results.length, xbin.results.length);
 			renderList();
 		});

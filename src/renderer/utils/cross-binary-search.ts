@@ -49,10 +49,25 @@ export function addAllBinariesToggle(
 	btn.classList.toggle("sb-extra-toggle--active", state.active);
 	btn.addEventListener("click", () => {
 		state.active = !state.active;
+		if (!state.active) cancelCrossBinarySearch(state);
 		btn.classList.toggle("sb-extra-toggle--active", state.active);
 		onToggle(state.active);
 	});
 	searchBar.addToggle(btn);
+}
+
+/** Drop any queued or in-flight search so its results never reach the caller. */
+export function cancelCrossBinarySearch(state: CrossBinaryState): void {
+	if (state.debounce) clearTimeout(state.debounce);
+	state._gen++;
+	state.loading = false;
+}
+
+/** Leave cross-binary mode other than via the toggle, e.g. after opening a result from this binary. */
+export function exitCrossBinaryMode(state: CrossBinaryState, searchPanel: HTMLElement): void {
+	state.active = false;
+	cancelCrossBinarySearch(state);
+	searchPanel.querySelector(".sb-extra-toggle--active")?.classList.remove("sb-extra-toggle--active");
 }
 
 /**

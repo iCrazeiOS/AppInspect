@@ -14,6 +14,7 @@ import {
 	buildShowAllLink,
 	createCrossBinaryState,
 	doCrossBinarySearch,
+	exitCrossBinaryMode,
 	mountEmptyBinaryState,
 	showAllAcrossBinaries
 } from "../utils/cross-binary-search";
@@ -511,10 +512,7 @@ export function renderObjC(
 					// Same binary — find the class locally, disable xbin mode, select it
 					const cls = allClasses.find((c) => c.name === result.match);
 					if (cls) {
-						xbin.active = false;
-						// Visually deactivate the "All" toggle button
-						const toggleBtn = leftPanel.querySelector(".sb-extra-toggle--active");
-						if (toggleBtn) toggleBtn.classList.remove("sb-extra-toggle--active");
+						exitCrossBinaryMode(xbin, leftPanel);
 						searchBar.setValue("", false);
 						selectedClass = cls;
 						selectedMethod = null;
