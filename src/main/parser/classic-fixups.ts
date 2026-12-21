@@ -14,7 +14,7 @@
  * `objc.ts` already pick up.
  */
 
-import type { ClassicBindInfo, Segment64 } from "./load-commands";
+import { type ClassicBindInfo, readCString, type Segment64 } from "./load-commands";
 
 export interface BindEntry {
 	ordinal: number;
@@ -128,14 +128,10 @@ function runBindStream(
 				ordinal = immediate === 0 ? 0 : (0xf0 | immediate) - 0x100;
 				break;
 			case BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM: {
-				let s = "";
-				while (i < end) {
-					const c = view.getUint8(i);
-					i++;
-					if (c === 0) break;
-					s += String.fromCharCode(c);
-				}
-				symbolName = s;
+				const start = i;
+				while (i < end && view.getUint8(i) !== 0) i++;
+				symbolName = readCString(view, start, i - start);
+				i++;
 				break;
 			}
 			case BIND_OPCODE_SET_TYPE_IMM:

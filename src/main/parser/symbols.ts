@@ -211,7 +211,7 @@ export function parseExportTrie(buffer: ArrayBuffer, exportOffset: number, expor
 			const isAbsolute = (flags.value & EXPORT_SYMBOL_FLAGS_KIND_MASK) === EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE;
 			if (!isReexport && !isAbsolute) {
 				symbols.push({
-					name: prefix,
+					name: Buffer.from(prefix, "latin1").toString("utf8"),
 					address: BigInt(addr.value),
 					type: "exported",
 					sectionIndex: 0
@@ -227,15 +227,14 @@ export function parseExportTrie(buffer: ArrayBuffer, exportOffset: number, expor
 		let childCursor = childrenStart + 1;
 
 		for (let i = 0; i < childCount; i++) {
-			// Read null-terminated edge string
-			const edgeChars: number[] = [];
+			// Read null-terminated edge string. An edge can split a UTF-8 character, so keep raw bytes
+			let edge = "";
 			while (childCursor < exportOffset + exportSize) {
 				const b = view.getUint8(childCursor);
 				childCursor++;
 				if (b === 0) break;
-				edgeChars.push(b);
+				edge += String.fromCharCode(b);
 			}
-			const edge = String.fromCharCode(...edgeChars);
 
 			// Read child node offset (ULEB128, relative to trie start)
 			const childOff = readULEB128(view, childCursor);

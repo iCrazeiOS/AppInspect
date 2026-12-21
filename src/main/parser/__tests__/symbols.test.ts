@@ -370,6 +370,19 @@ describe("parseExportTrie", () => {
 		]);
 	});
 
+	it("decodes a UTF-8 character split across edges", () => {
+		// "_é" and "_è" share the first byte of their last character: "_\xc3", then "\xa9" or "\xa8"
+		const trie = [
+			0x00, 0x01, 0x5f, 0xc3, 0x00, 6,
+			// node "_\xc3" @6
+			0x00, 0x02, 0xa9, 0x00, 14, 0xa8, 0x00, 18,
+			// terminals @14 and @18: terminal_size 2, flags 0, addr, children 0
+			0x02, 0x00, 0x09, 0x00, 0x02, 0x00, 0x0a, 0x00
+		];
+		const names = parseExportTrie(new Uint8Array(trie).buffer, 0, trie.length).map((symbol) => symbol.name);
+		expect(names).toEqual(["_é", "_è"]);
+	});
+
 	it("terminates on a cyclic trie", () => {
 		// root (terminal, addr 1) has one child "_x" pointing back at the root
 		const trie = [0x02, 0x00, 0x01, 0x01, 0x5f, 0x78, 0x00, 0x00];

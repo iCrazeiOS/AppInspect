@@ -30,7 +30,7 @@ function seg(fileoff: number): Segment64 {
 
 /** Encode a symbol name as its trailing-flags opcode + null-terminated bytes. */
 function symbol(name: string): number[] {
-	return [SET_SYMBOL_TRAILING_FLAGS_IMM, ...[...name].map((c) => c.charCodeAt(0)), 0];
+	return [SET_SYMBOL_TRAILING_FLAGS_IMM, ...new TextEncoder().encode(name), 0];
 }
 
 function bufferFrom(bytes: number[]): ArrayBuffer {
@@ -63,6 +63,20 @@ describe("buildClassicBindMap", () => {
 		);
 		// fileOffset = segment.fileoff (0x4000) + segOffset (0x10)
 		expect(map.get(0x4010)?.symbolName).toBe("_OBJC_CLASS_$_UIView");
+	});
+
+	it("decodes symbol names as UTF-8", () => {
+		const bytes = [...symbol("_OBJC_CLASS_$_Café"), SET_SEGMENT_AND_OFFSET_ULEB | 0, 0x10, DO_BIND, DONE];
+		const info = {
+			bindOff: 0,
+			bindSize: bytes.length,
+			weakBindOff: 0,
+			weakBindSize: 0,
+			lazyBindOff: 0,
+			lazyBindSize: 0
+		};
+		const map = buildClassicBindMap(bufferFrom(bytes), info, [seg(0x4000)], true);
+		expect(map.get(0x4010)?.symbolName).toBe("_OBJC_CLASS_$_Café");
 	});
 
 	it("advances by a pointer after each DO_BIND and handles the times/skip loop", () => {
