@@ -38,6 +38,8 @@
     "productName": "AppInspect",
     "files": [
       "dist/**/*",
+      "!dist/{cli,mcp}",
+      "!node_modules",
       "src/renderer/index.html",
       "package.json"
     ],
