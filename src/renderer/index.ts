@@ -891,6 +891,13 @@ function activatePanels(sessionId: string | null): void {
 	setActiveFileTabId(sessionId);
 }
 
+/** Hide the selectors and export buttons, which only apply to an analysed file. */
+function hideFileControls(): void {
+	binarySelector.classList.add("hidden");
+	archSelector.classList.add("hidden");
+	updateExportVisibility(false);
+}
+
 function switchFileTab(sessionId: string): void {
 	if (sessionId === activeFileTabId) return;
 
@@ -904,6 +911,7 @@ function switchFileTab(sessionId: string): void {
 
 	if (tab.appState === "loading") {
 		setGlobalState("loading");
+		hideFileControls();
 	} else if (tab.appState === "content" && tab.analysisResult) {
 		setGlobalState("content");
 
@@ -931,9 +939,7 @@ function switchFileTab(sessionId: string): void {
 		}
 	} else {
 		setGlobalState("empty");
-		binarySelector.classList.add("hidden");
-		archSelector.classList.add("hidden");
-		updateExportVisibility(false);
+		hideFileControls();
 	}
 
 	// Drop anything left over from the outgoing tab: its spinners and encryption warning.
@@ -966,9 +972,7 @@ function closeFileTab(sessionId: string): void {
 			tabPanels.forEach((panel) => {
 				panel.replaceChildren();
 			});
-			binarySelector.classList.add("hidden");
-			archSelector.classList.add("hidden");
-			updateExportVisibility(false);
+			hideFileControls();
 			setGlobalState("empty");
 			updateEncryptionBanner();
 			updateBinarySwitchLoading();
@@ -1010,10 +1014,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 	setGlobalState("loading");
 	setLoadingPhase("Starting analysis...", 0);
 
-	// Hide selectors during analysis
-	binarySelector.classList.add("hidden");
-	archSelector.classList.add("hidden");
-	updateExportVisibility(false);
+	hideFileControls();
 
 	try {
 		const response = await window.api.analyseFile(filePath);
