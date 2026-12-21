@@ -25,6 +25,7 @@ import { isInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
 import { SEARCHABLE_SECTIONS } from "../shared/ipc-types";
+import { compileSafeRegex } from "../shared/safe-regex";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
 import {
 	buildHexSearchResult,
@@ -268,6 +269,12 @@ server.registerTool(
 	},
 	async ({ query, section, isRegex, caseSensitive, offset = 0, limit = DEFAULT_LIMIT, path }) => {
 		const session = getSession(path);
+		if (isRegex && !compileSafeRegex(query)) {
+			throw new Error(
+				"Regex is invalid or could backtrack catastrophically (e.g. a repeated group that itself repeats). " +
+					"Simplify it, or search for a plain substring."
+			);
+		}
 		const results = await session.searchAllBinaries(query, section, noop, isRegex, caseSensitive);
 		const page = results.slice(offset, offset + limit);
 		return {
