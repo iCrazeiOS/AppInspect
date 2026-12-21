@@ -108,7 +108,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "API Key assignment",
-		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]\s*[:=]\s*['"][^'"]{8,}/,
+		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]['"]?\s*[:=]\s*['"][^'"]{8,}/,
 		message: "Possible API key assignment found"
 	},
 	{
@@ -134,7 +134,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "Secret Key assignment",
-		pattern: /[sS]ecret[-_]?[kK]ey\s*[:=]\s*['"][^'"]{8,}/,
+		pattern: /[sS]ecret[-_]?[kK]ey['"]?\s*[:=]\s*['"][^'"]{8,}/,
 		message: "Possible secret key assignment found"
 	},
 	{

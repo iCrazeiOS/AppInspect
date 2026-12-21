@@ -402,6 +402,13 @@ describe("expanded credential patterns", () => {
 		expect(openAi("disk-admin-volume-settings-panel-title")).toEqual([]);
 	});
 
+	it("detects API and secret keys assigned to quoted names, as in JSON", () => {
+		const messages = credentialFindings([`{"apiKey": "${fill(20)}", "secretKey": "${fill(20)}"}`]).map(
+			(f) => f.message
+		);
+		expect(messages).toEqual(["Possible API key assignment found", "Possible secret key assignment found"]);
+	});
+
 	it("detects a SendGrid API key", () => {
 		const token = `SG.${fill(22)}.${fill(43, "wXyZ0aBcD")}`;
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("SendGrid"));
@@ -468,7 +475,9 @@ describe("password assignment precision", () => {
 			'password: "[type=password]"',
 			'password: "ourPassword"',
 			'password = "test1234"',
-			'password = "qwerty123"'
+			'password = "qwerty123"',
+			'{"password":"text"}',
+			'type = visible ? "password" : "username"'
 		];
 		for (const text of falsePositives) {
 			expect(passwordFindings(text), text).toEqual([]);
