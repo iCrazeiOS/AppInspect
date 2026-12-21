@@ -62,9 +62,6 @@ export interface ChainedStartsInSegment {
 }
 
 export interface ChainedImport {
-	lib_ordinal: number;
-	weak_import: boolean;
-	name_offset: number;
 	symbolName: string;
 	/** Added to every bind of this import (DYLD_CHAINED_IMPORT_ADDEND / ADDEND64), else 0 */
 	addend: bigint;
@@ -142,31 +139,25 @@ function parseImports(
 		const entryOffset = absImportsOffset + i * entrySize;
 		if (entryOffset + entrySize > view.byteLength) break;
 
-		let lib_ordinal: number;
-		let weak_import: boolean;
-		let name_offset: number;
+		let nameOffset: number;
 		let addend = 0n;
 
 		if (importsFormat === 3) {
 			const raw = view.getBigUint64(entryOffset, le);
-			lib_ordinal = Number(raw & 0xffffn); // bits 0-15
-			weak_import = ((raw >> 16n) & 1n) === 1n; // bit 16
-			name_offset = Number((raw >> 32n) & 0xffffffffn); // bits 32-63
+			nameOffset = Number((raw >> 32n) & 0xffffffffn); // bits 32-63
 			addend = view.getBigInt64(entryOffset + 8, le);
 		} else {
 			const raw = view.getUint32(entryOffset, le);
-			lib_ordinal = raw & 0xff; // bits 0-7
-			weak_import = ((raw >> 8) & 1) === 1; // bit 8
-			name_offset = (raw >>> 9) & 0x7fffff; // bits 9-31
+			nameOffset = (raw >>> 9) & 0x7fffff; // bits 9-31
 			if (importsFormat === 2) addend = BigInt(view.getInt32(entryOffset + 4, le));
 		}
 
 		// Read null-terminated symbol name
-		const nameStart = absSymbolsOffset + name_offset;
+		const nameStart = absSymbolsOffset + nameOffset;
 		const maxLen = view.byteLength - nameStart;
 		const symbolName = maxLen > 0 ? readCString(view, nameStart, Math.min(maxLen, 4096)) : "";
 
-		imports.push({ lib_ordinal, weak_import, name_offset, symbolName, addend });
+		imports.push({ symbolName, addend });
 	}
 
 	return imports;
