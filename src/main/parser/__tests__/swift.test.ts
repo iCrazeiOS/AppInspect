@@ -724,6 +724,24 @@ describe("Swift methods, vtables, and witness tables", () => {
 		});
 	});
 
+	it("finds the vtable after a singleton metadata initialisation record", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
+		const view = new DataView(buffer);
+		const CLASS = 0x120;
+		view.setUint32(CLASS, 0x80010010, true); // class | hasVTable | singleton initialisation
+		// Cache, incomplete metadata and completion function come before the vtable header
+		for (let field = CLASS + 0x2c; field < CLASS + 0x38; field += 4) writeRelative(buffer, field, 0xa00);
+		view.setUint32(CLASS + 0x38, 11, true); // vtable offset in words
+		view.setUint32(CLASS + 0x3c, 1, true); // vtable size
+		view.setUint32(CLASS + 0x40, 0x10, true); // instance method
+		writeRelative(buffer, CLASS + 0x44, 0x900);
+
+		const service = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols).types[0];
+		const slots = service?.methods?.filter((method) => method.source === "vtable");
+		expect(slots?.map((method) => method.address)).toEqual(["0x100000900"]);
+	});
+
 	it("resolves witness-table entries and enriches protocol requirement names", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();

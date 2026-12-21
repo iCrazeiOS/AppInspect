@@ -581,7 +581,7 @@ class SwiftMetadataReader {
 		if ((typeFlags & TYPE_FLAG_HAS_RESILIENT_SUPERCLASS) !== 0) offset += 4;
 		const initialization = typeFlags & TYPE_FLAG_METADATA_INIT_MASK;
 		if (initialization === METADATA_INIT_FOREIGN) offset += 4;
-		else if (initialization === METADATA_INIT_SINGLETON) offset += 8;
+		else if (initialization === METADATA_INIT_SINGLETON) offset += 12;
 
 		if (offset + VTABLE_HEADER_SIZE > this.view.byteLength) return [];
 		const vtableOffset = this.u32(offset);
