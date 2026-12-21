@@ -539,7 +539,8 @@ export async function analyseBinaryFile(
 				[...rawSymbols, ...exports, ...methodSymbols],
 				funcStarts,
 				fileSize,
-				machoFile.is64Bit
+				machoFile.is64Bit,
+				header.cputype
 			);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

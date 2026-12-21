@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { CPU_TYPE_ARM } from "../../../shared/arch";
 import type { LoadCommandsResult, Section64, Segment64 } from "../../parser/load-commands";
 import type { SymbolEntry } from "../../parser/symbols";
 import { buildSizeBreakdown, classifySymbol } from "../size-breakdown";
@@ -199,6 +200,22 @@ describe("buildSizeBreakdown", () => {
 		]);
 		// Data symbol extents are unknown, so they never appear as largest functions
 		expect(result.modules[0]!.topFunctions).toEqual([]);
+	});
+
+	it("ignores the Thumb bit of 32-bit ARM code addresses", () => {
+		const result = buildSizeBreakdown(
+			lc,
+			// The export trie repeats a symbol-table entry with the Thumb bit set
+			[sym("_EVP_new", 0x1000), sym("_EVP_new", 0x1001), sym("_sqlite3_open", 0x1040)],
+			[0x1001n, 0x1041n],
+			0x2000,
+			false,
+			CPU_TYPE_ARM
+		);
+		expect(result.modules).toEqual([
+			expect.objectContaining({ name: "SQLite", size: 0xc0, symbolCount: 1 }),
+			expect.objectContaining({ name: "OpenSSL / BoringSSL", size: 0x40, symbolCount: 1 })
+		]);
 	});
 
 	it("splits __LINKEDIT into the blobs its load commands describe", () => {

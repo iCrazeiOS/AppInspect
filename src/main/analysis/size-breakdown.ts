@@ -12,6 +12,7 @@
  * module is assigned to that module and counted as "inferred".
  */
 
+import { CPU_TYPE_ARM } from "../../shared/arch";
 import type { SizeBreakdown, SizeModule, SizeModuleKind, SizeSegment } from "../../shared/types";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { demangleSwiftSymbol } from "../parser/swift-demangle";
@@ -396,8 +397,11 @@ export function buildSizeBreakdown(
 	symbols: SymbolEntry[],
 	functionStarts: bigint[],
 	binarySize: number,
-	is64Bit: boolean
+	is64Bit: boolean,
+	cputype?: number
 ): SizeBreakdown {
+	// On 32-bit ARM the low bit of a function start, export or method address marks Thumb code
+	const codeAddress = (addr: bigint): bigint => (cputype === CPU_TYPE_ARM ? addr & ~1n : addr);
 	const sections = lc.segments
 		.flatMap((seg) => seg.sections)
 		.filter((sec) => sec.size > 0n)
@@ -430,9 +434,10 @@ export function buildSizeBreakdown(
 			starts = new Map();
 			startsBySection.set(index, starts);
 		}
-		const existing = starts.get(sym.address);
+		const address = isCodeSection(sections[index]!) ? codeAddress(sym.address) : sym.address;
+		const existing = starts.get(address);
 		if (existing === undefined || (!classifySymbol(existing) && classifySymbol(sym.name))) {
-			starts.set(sym.address, sym.name);
+			starts.set(address, sym.name);
 		}
 	}
 
@@ -464,7 +469,7 @@ export function buildSizeBreakdown(
 		const end = section.addr + section.size;
 		const starts = new Map(startsBySection.get(i));
 		if (isCode) {
-			for (const addr of functionStarts) {
+			for (const addr of functionStarts.map(codeAddress)) {
 				if (addr >= start && addr < end && !starts.has(addr)) starts.set(addr, "");
 			}
 		}
