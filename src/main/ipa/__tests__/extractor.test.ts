@@ -172,6 +172,25 @@ describe("discoverBinaries", () => {
 		expect(binaries.length).toBe(2);
 	});
 
+	it("should list a framework by its CFBundleExecutable and skip frameworks without one", () => {
+		const tmpDir = makeTempDir("frameworks");
+		tempDirs.push(tmpDir);
+
+		const appBundle = path.join(tmpDir, "TestApp.app");
+		const renamed = path.join(appBundle, "Frameworks", "Renamed.framework");
+		fs.mkdirSync(renamed, { recursive: true });
+		fs.writeFileSync(
+			path.join(renamed, "Info.plist"),
+			'<plist version="1.0"><dict><key>CFBundleExecutable</key><string>RealName</string></dict></plist>'
+		);
+		fs.writeFileSync(path.join(renamed, "RealName"), new Uint8Array([0xfe, 0xed, 0xfa, 0xce]));
+		fs.mkdirSync(path.join(appBundle, "Frameworks", "ResourcesOnly.framework"));
+
+		expect(discoverBinaries(appBundle)).toEqual([
+			{ name: "Renamed", path: path.join(renamed, "RealName"), type: "framework" }
+		]);
+	});
+
 	it("should resolve app extensions to their executables", () => {
 		const tmpDir = makeTempDir("extensions");
 		tempDirs.push(tmpDir);

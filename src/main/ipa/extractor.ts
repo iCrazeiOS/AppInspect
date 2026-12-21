@@ -232,11 +232,11 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 			const entries = fs.readdirSync(frameworksDir, { withFileTypes: true });
 			for (const entry of entries) {
 				if (entry.isDirectory() && entry.name.endsWith(".framework")) {
-					const frameworkName = path.basename(entry.name, ".framework");
-					const frameworkBinaryPath = path.join(frameworksDir, entry.name, frameworkName);
+					const frameworkBinaryPath = findBundleExecutable(path.join(frameworksDir, entry.name));
+					if (!frameworkBinaryPath) continue;
 					addBinary(
 						{
-							name: frameworkName,
+							name: path.basename(entry.name, ".framework"),
 							path: frameworkBinaryPath,
 							type: "framework"
 						},
@@ -245,6 +245,7 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 					);
 				} else if (entry.isFile() && entry.name.endsWith(".dylib")) {
 					const dylibPath = path.join(frameworksDir, entry.name);
+					if (!isMachOFile(dylibPath)) continue;
 					addBinary(
 						{
 							name: entry.name,
