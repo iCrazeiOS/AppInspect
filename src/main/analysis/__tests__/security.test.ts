@@ -539,6 +539,49 @@ describe("PEM variants", () => {
 		expect(findings[0]!.evidence).not.toContain(prefix);
 	});
 
+	it("finds a whole key held in one string or line", () => {
+		const [begin, end] = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"];
+		const lines = [begin, fill(64), fill(64), end];
+		const isPem = (f: SecurityFinding) => f.message.includes("full PEM block");
+
+		// A C literal, a service-account JSON, JSON quoted inside JS, and an env var without line breaks
+		expect(credentialFindings([`${lines.join("\n")}\n`]).filter(isPem)).toHaveLength(1);
+		for (const content of [
+			JSON.stringify({ private_key: lines.join("\n") }),
+			JSON.stringify(JSON.stringify({ private_key: lines.join("\r\n") })),
+			`KEY=${lines.join("")}`
+		]) {
+			const findings = scanBundleFileContents([{ relativePath: "key.json", content }]).filter(isPem);
+			expect(findings, content).toHaveLength(1);
+			expect(findings[0]!.evidence).toContain("2 base64 lines");
+		}
+	});
+
+	it("ignores PEM labels and templates in crypto libraries", () => {
+		const content = [
+			'if(k.indexOf("-----BEGIN PRIVATE KEY-----")<0)throw 1;',
+			'return "-----BEGIN RSA PRIVATE KEY-----\\n"+e+"\\n-----END RSA PRIVATE KEY-----";',
+			'"-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"'
+		].join("\n");
+		expect(scanBundleFileContents([{ relativePath: "forge.js", content }])).toEqual([]);
+		expect(credentialFindings(["-----BEGIN EC PRIVATE KEY-----", "error", "init"])).toEqual([]);
+	});
+
+	it("still finds other secrets on a line that mentions a PEM header", () => {
+		const key = "AKIAZ7Q2M4X8P1L5K9R3";
+		for (const content of [
+			`var h="-----BEGIN PRIVATE KEY-----",k="${key}";`,
+			`var k="${key}",h=\`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n-----END PRIVATE KEY-----\`;`,
+			`var h=\`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n-----END PRIVATE KEY-----\`,k="${key}";`
+		]) {
+			const findings = scanBundleFileContents([{ relativePath: "main.jsbundle", content }]);
+			expect(
+				findings.filter((f) => f.evidence === key),
+				content
+			).toHaveLength(1);
+		}
+	});
+
 	it("ignores public keys and certificates", () => {
 		expect(
 			credentialFindings([

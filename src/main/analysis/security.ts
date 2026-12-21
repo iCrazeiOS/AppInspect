@@ -389,8 +389,8 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 					seen.add(findingKey(finding));
 					findings.push(finding);
 				}
-				if (pem.foundEnd) li = pem.end;
-				continue;
+				// Resume at the footer: other code may share its line
+				if (pem.foundEnd) li = pem.end - 1;
 			}
 
 			for (const finding of scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget)) {
@@ -661,6 +661,10 @@ function scanTextForSecrets(
 			...(context.source ? { source: context.source } : {})
 		});
 	}
+	for (const pem of inlinePemBlocks(text)) {
+		const finding = pemFinding(pem, context);
+		if (finding) findings.push(finding);
+	}
 
 	if (depth >= 2) return findings;
 
@@ -691,16 +695,25 @@ function scanTextForSecrets(
 
 // ── PEM blocks ──
 
-const PEM_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----/;
+/** A header that ends its line; anything after it on the line is handled as an inline block. */
+const PEM_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----\s*$/;
 const PEM_END_RE = /-----END ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----/;
+/** A whole block in one text, with real, escaped or no line breaks (C literals, JSON, minified JS). */
+const PEM_INLINE_RE =
+	/(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)((?:[A-Za-z0-9+/=\s]|\\+[nr])+)-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
+/** The smallest real key (Ed25519 PKCS#8) has 64 characters; shorter bodies are placeholders. */
+const MIN_PEM_BODY_CHARS = 60;
 const PEM_BASE64_LINE_RE = /^[A-Za-z0-9+/]{1,76}={0,2}$/;
 
-interface PemBlock {
+interface PemContent {
 	header: string;
 	body: string[];
+	foundEnd: boolean;
+}
+
+interface PemBlock extends PemContent {
 	/** Footer index when found; last body index otherwise. */
 	end: number;
-	foundEnd: boolean;
 }
 
 function collectPemBlock(
@@ -710,10 +723,8 @@ function collectPemBlock(
 ): PemBlock | null {
 	const match = PEM_BEGIN_RE.exec(headerLine);
 	if (!match) return null;
-	// A header used as a regex literal (e.g. /-----BEGIN ...-----/) is code, not key material.
-	if (match.index > 0 && headerLine[match.index - 1] === "/") return null;
-	// Keep only the header itself; minified bundles put unrelated code on the line.
-	const header = match[0];
+	// Keep only the header itself; bundles put unrelated code before it.
+	const header = match[0].trimEnd();
 	const body: string[] = [];
 	let end = start;
 	let foundEnd = false;
@@ -732,7 +743,14 @@ function collectPemBlock(
 	return { header, body, end, foundEnd };
 }
 
-function pemEvidence(pem: PemBlock): string {
+function inlinePemBlocks(text: string): PemContent[] {
+	return [...text.matchAll(PEM_INLINE_RE)].map((match) => {
+		const body = match[2]!.replace(/\\+[nr]|\s/g, "").match(/.{1,64}/g) ?? [];
+		return { header: match[1]!, body, foundEnd: true };
+	});
+}
+
+function pemEvidence(pem: PemContent): string {
 	const preview = pem.body.slice(0, 3).join("\n");
 	const tail =
 		pem.body.length > 0
@@ -741,9 +759,9 @@ function pemEvidence(pem: PemBlock): string {
 	return truncate(`${pem.header}${preview ? `\n${preview}` : ""}${tail}`, 320);
 }
 
-function pemFinding(pem: PemBlock, context: SecretContext): SecurityFinding | null {
-	// A lone header (format string, doc snippet or regex literal) is not key material.
-	if (pem.body.length === 0) return null;
+function pemFinding(pem: PemContent, context: SecretContext): SecurityFinding | null {
+	// A header without a key body (format string, doc snippet, placeholder) is not key material.
+	if (pem.body.join("").length < MIN_PEM_BODY_CHARS) return null;
 	const message = pem.foundEnd ? "Private key embedded (full PEM block)" : "Private key header found";
 	return {
 		severity: "critical",
@@ -841,9 +859,8 @@ function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 				location: `offset=0x${entry.offset.toString(16)}`
 			});
 			if (finding) findings.push(finding);
-			// Skip past the strings we consumed
-			if (pem.foundEnd) i = pem.end;
-			continue;
+			// Resume at the footer, past the body strings we consumed
+			if (pem.foundEnd) i = pem.end - 1;
 		}
 
 		findings.push(
