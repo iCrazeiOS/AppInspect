@@ -347,11 +347,7 @@ export function renderStrings(
 		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}
 
-	if (savedSections !== undefined || savedLanguages !== undefined) {
-		applyFilters();
-	} else {
-		updateCount();
-	}
+	applyFilters();
 
 	// ── Cross-tab jump from a Security finding ──
 	const target = takePendingTarget(sessionId, "strings");
