@@ -588,6 +588,8 @@
   border-radius: 6px;
   margin-bottom: 8px;
   user-select: text;
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 .cls-sb-class {
@@ -625,6 +627,8 @@
   color: var(--text);
   word-break: break-all;
   user-select: text;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .cls-sb-actions {
