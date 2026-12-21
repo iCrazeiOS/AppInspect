@@ -18,13 +18,13 @@
   --text-muted: #8b949e;
   --accent: #4da6ff;
   --accent-hover: #6bb8ff;
-  --accent-subtle: var(--accent-subtle);
-  --accent-muted: var(--accent-muted);
-  --accent-faint: var(--accent-faint);
-  --accent-light: var(--accent-light);
-  --accent-medium: var(--accent-medium);
-  --accent-strong: var(--accent-strong);
-  --accent-bold: var(--accent-bold);
+  --accent-subtle: rgba(77, 166, 255, 0.06);
+  --accent-muted: rgba(77, 166, 255, 0.08);
+  --accent-faint: rgba(77, 166, 255, 0.1);
+  --accent-light: rgba(77, 166, 255, 0.12);
+  --accent-medium: rgba(77, 166, 255, 0.15);
+  --accent-strong: rgba(77, 166, 255, 0.18);
+  --accent-bold: rgba(77, 166, 255, 0.25);
   --sidebar-width: 200px;
   --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
