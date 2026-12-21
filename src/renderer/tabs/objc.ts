@@ -268,7 +268,7 @@ export function renderObjC(
 	/** Make a class the only selection and show it. */
 	function selectClass(cls: ObjCClass): void {
 		selectedClass = cls;
-		selectedClassIndex = filteredClasses.indexOf(cls);
+		selectedClassIndex = xbin.active ? -1 : filteredClasses.indexOf(cls);
 		selectedCategory = null;
 		selectedProtocol = null;
 		selectedProtoMethod = null;
@@ -327,6 +327,7 @@ export function renderObjC(
 
 	// Search bar
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
+		selectedClassIndex = -1;
 		if (xbin.active) {
 			doCrossBinarySearch(
 				sessionId,
@@ -346,7 +347,6 @@ export function renderObjC(
 		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
 		// An invalid pattern keeps the current list.
 		if (term && !matches) return;
-		selectedClassIndex = -1;
 		filteredClasses = matches ? allClasses.filter((c) => matches(c.name)) : allClasses;
 		saveSearchState(sessionId, "objc", term, isRegex, caseSensitive);
 		searchBar.updateCount(filteredClasses.length, allClasses.length);
@@ -498,34 +498,38 @@ export function renderObjC(
 			binSpan.textContent = `${result.binaryName}  [${binaryTypeBadge(result.binaryType)}]`;
 			row.appendChild(binSpan);
 
-			row.addEventListener("click", () => {
-				const dropdown = document.getElementById("binary-dropdown") as HTMLSelectElement | null;
-				const sameBinary = !dropdown || dropdown.value === String(result.binaryIndex);
-
-				if (sameBinary) {
-					// Same binary — find the class locally, disable xbin mode, select it
-					const cls = allClasses.find((c) => c.name === result.match);
-					if (cls) {
-						exitCrossBinaryMode(xbin, leftPanel);
-						searchBar.setValue("", false);
-						filteredClasses = allClasses;
-						searchBar.updateCount(filteredClasses.length, allClasses.length);
-						renderList();
-						selectClass(cls);
-						scrollContainer.scrollTop = selectedClassIndex * ROW_HEIGHT;
-					}
-				} else if (dropdown) {
-					// Different binary — queue the class name, then switch
-					pendingClassSelect = result.match;
-					dropdown.value = String(result.binaryIndex);
-					dropdown.dispatchEvent(new Event("change", { bubbles: true }));
-				}
-			});
+			row.classList.toggle("cls-row-active", i === selectedClassIndex);
+			row.addEventListener("click", () => activateCrossResult(i));
 
 			fragment.appendChild(row);
 		}
 		rowContainer.innerHTML = "";
 		rowContainer.appendChild(fragment);
+	}
+
+	/** Open an all-binaries result, switching binary when it belongs to another one. */
+	function activateCrossResult(index: number): void {
+		const result = xbin.results[index];
+		if (!result) return;
+		const dropdown = document.getElementById("binary-dropdown") as HTMLSelectElement | null;
+		const sameBinary = !dropdown || dropdown.value === String(result.binaryIndex);
+
+		if (sameBinary) {
+			const cls = allClasses.find((c) => c.name === result.match);
+			if (!cls) return;
+			exitCrossBinaryMode(xbin, leftPanel);
+			searchBar.setValue("", false);
+			filteredClasses = allClasses;
+			searchBar.updateCount(filteredClasses.length, allClasses.length);
+			renderList();
+			selectClass(cls);
+			scrollContainer.scrollTop = selectedClassIndex * ROW_HEIGHT;
+		} else {
+			// Queue the class name, then switch
+			pendingClassSelect = result.match;
+			dropdown.value = String(result.binaryIndex);
+			dropdown.dispatchEvent(new Event("change", { bubbles: true }));
+		}
 	}
 
 	let rafId = 0;
@@ -618,7 +622,9 @@ export function renderObjC(
 				break;
 			}
 			case "Enter":
-				if (selectedClassIndex >= 0 && !xbin.active) {
+				if (xbin.active) {
+					activateCrossResult(selectedClassIndex);
+				} else {
 					const cls = filteredClasses[selectedClassIndex];
 					if (cls) selectClass(cls);
 				}
