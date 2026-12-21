@@ -63,7 +63,8 @@ import {
 	bundleRelativePath,
 	extractDebToCache,
 	extractStaticLibraryToCache,
-	scanAdditionalBinaries
+	scanAdditionalBinaries,
+	tagWithBinary
 } from "./containers/shared";
 import { convertEntitlements } from "./conversion";
 import { findBundleDebugArtifacts } from "./debug-artifacts";
@@ -88,6 +89,10 @@ function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: s
 	);
 }
 
+function ownFindings({ security }: BinaryAnalysisResult, electron: ElectronInfo | null): SecurityFinding[] {
+	return electron ? adjustElectronHardeningFindings(security.findings) : security.findings;
+}
+
 export class AnalysisSession {
 	// ── State ──────────────────────────────────────────────────────────
 	private result: AnalysisResult | null = null;
@@ -105,6 +110,10 @@ export class AnalysisSession {
 	private searchIndex: Promise<Map<number, BinarySearchIndex>> | null = null;
 	private asarArchive: AsarArchive | null = null;
 	private electronFindings: SecurityFinding[] = [];
+	/** Findings about the container rather than one binary; shown whichever binary is active. */
+	private containerFindings: SecurityFinding[] = [];
+	/** Tagged findings of every scanned binary by index; empty unless `scanAllBinaries` is on. */
+	private binaryFindings = new Map<number, SecurityFinding[]>();
 	/** Architecture slice requested for every binary parsed in this session. */
 	private preferredArch: ArchPreference | null = null;
 	/** Sections the caller will read; null means run the full analysis. */
@@ -641,27 +650,12 @@ export class AnalysisSession {
 			}
 		}
 
-		// Step 15: Scan additional binaries if setting enabled
-		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					appBundlePath,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
-			: [];
-
-		// Merge all security findings
-		const mergedSecurity = {
-			findings: [
-				...binaryResult.security.findings,
-				...bundleFindings,
-				...bundleArtifactFindings,
-				...extraBinaryFindings
-			],
-			hardening: binaryResult.security.hardening
-		};
+		// Step 15: Merge all security findings
+		const mergedSecurity = await this.mergeSecurity(
+			binaryResult,
+			[...bundleFindings, ...bundleArtifactFindings],
+			progressCallback
+		);
 
 		// Step 16: Build file tree (start from the .app bundle directly)
 		let files: FileEntry[] = [];
@@ -732,7 +726,7 @@ export class AnalysisSession {
 			arch?.cpuSubtype,
 			this.scanOptions()
 		);
-		const result = this.composeBinaryResult(binaryResult);
+		const result = this.composeBinaryResult(binaryIndex, binaryResult);
 
 		// A later switch started meanwhile decides the active binary
 		if (request === this.switchRequest) {
@@ -772,7 +766,7 @@ export class AnalysisSession {
 		if (!entry) {
 			const binaryResult = await this.analyseSlice(binary.path, () => {}, 0);
 			entry = {
-				result: this.composeBinaryResult(binaryResult),
+				result: this.composeBinaryResult(binaryIndex, binaryResult),
 				fatSliceOffset: binaryResult.fatSliceOffset,
 				fatSliceSize: binaryResult.fatSliceSize
 			};
@@ -782,7 +776,7 @@ export class AnalysisSession {
 	}
 
 	/** Merge per-binary analysis with the container-level info held on the session. */
-	private composeBinaryResult(binaryResult: BinaryAnalysisResult): AnalysisResult {
+	private composeBinaryResult(binaryIndex: number, binaryResult: BinaryAnalysisResult): AnalysisResult {
 		const base = this.result!;
 		return buildAnalysisResult(
 			binaryResult,
@@ -797,17 +791,56 @@ export class AnalysisSession {
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,
-				security: {
-					findings: [
-						...(base.electron
-							? adjustElectronHardeningFindings(binaryResult.security.findings)
-							: binaryResult.security.findings),
-						...this.electronFindings
-					],
-					hardening: binaryResult.security.hardening
-				}
+				security: this.securityFor(binaryIndex, binaryResult, base.electron)
 			}
 		);
+	}
+
+	/**
+	 * Security section with one binary active: its own findings, the container's,
+	 * and those of the other scanned binaries.
+	 */
+	private securityFor(
+		binaryIndex: number,
+		binaryResult: BinaryAnalysisResult,
+		electron: ElectronInfo | null
+	): AnalysisResult["security"] {
+		const others = [...this.binaryFindings].filter(([index]) => index !== binaryIndex);
+		return {
+			findings: [
+				...ownFindings(binaryResult, electron),
+				...this.containerFindings,
+				...others.flatMap(([, findings]) => findings)
+			],
+			hardening: binaryResult.security.hardening
+		};
+	}
+
+	/** Record the container's findings, scan the other binaries if enabled, and merge both with the main binary's. */
+	private async mergeSecurity(
+		mainResult: BinaryAnalysisResult,
+		containerFindings: SecurityFinding[],
+		progressCallback: (phase: string, percent: number) => void,
+		electron: ElectronInfo | null = null
+	): Promise<AnalysisResult["security"]> {
+		this.containerFindings = containerFindings;
+		if (this.needsSection("security")) {
+			const bundlePath = this.appBundlePath!;
+			this.binaryFindings = await scanAdditionalBinaries(
+				this.binaries,
+				bundlePath,
+				progressCallback,
+				85,
+				this.preferredArch ?? undefined
+			);
+			if (this.binaryFindings.size > 0) {
+				this.binaryFindings.set(
+					0,
+					tagWithBinary(ownFindings(mainResult, electron), this.binaries[0]!, bundlePath)
+				);
+			}
+		}
+		return this.securityFor(0, mainResult, electron);
 	}
 
 	// ── Analyse bare Mach-O / dylib ──────────────────────────────────
@@ -902,21 +935,8 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
-		// Step 3: Scan additional binaries if setting enabled
-		const debExtraFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					this.binaries,
-					extraction.dataDir,
-					progressCallback,
-					80,
-					this.preferredArch ?? undefined
-				)
-			: [];
-
-		const debMergedSecurity = {
-			findings: [...binaryResult.security.findings, ...debExtraFindings],
-			hardening: binaryResult.security.hardening
-		};
+		// Step 3: Merge all security findings
+		const debMergedSecurity = await this.mergeSecurity(binaryResult, [], progressCallback);
 
 		// Step 3b: Extract localisation strings
 		let localisationStrings: LocalisationString[] = [];
@@ -1020,15 +1040,7 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
-		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					this.binaries,
-					cacheDir,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
-			: [];
+		const security = await this.mergeSecurity(binaryResult, [], progressCallback);
 
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
@@ -1051,10 +1063,7 @@ export class AnalysisSession {
 				staticLibraryArchitectures: memberArchitectures(members)
 			},
 			{
-				security: {
-					findings: [...binaryResult.security.findings, ...extraBinaryFindings],
-					hardening: binaryResult.security.hardening
-				},
+				security,
 				files
 			}
 		);
@@ -1239,24 +1248,12 @@ export class AnalysisSession {
 			}
 		}
 
-		// Scan additional binaries if enabled
-		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, bundlePath, progressCallback, 85, this.preferredArch ?? undefined)
-			: [];
-
-		const binarySecurityFindings = electronInfo
-			? adjustElectronHardeningFindings(binaryResult.security.findings)
-			: binaryResult.security.findings;
-		const mergedSecurity = {
-			findings: [
-				...binarySecurityFindings,
-				...bundleFindings,
-				...this.electronFindings,
-				...bundleArtifactFindings,
-				...extraBinaryFindings
-			],
-			hardening: binaryResult.security.hardening
-		};
+		const mergedSecurity = await this.mergeSecurity(
+			binaryResult,
+			[...bundleFindings, ...this.electronFindings, ...bundleArtifactFindings],
+			progressCallback,
+			electronInfo
+		);
 
 		// Build file tree — for macOS apps where the only top-level entry is
 		// "Contents", promote its children to root so users see the useful stuff
@@ -1436,25 +1433,11 @@ export class AnalysisSession {
 			}
 		}
 
-		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(
-					binaries,
-					xcframeworkPath,
-					progressCallback,
-					85,
-					this.preferredArch ?? undefined
-				)
-			: [];
-
-		const mergedSecurity = {
-			findings: [
-				...binaryResult.security.findings,
-				...bundleFindings,
-				...bundleArtifactFindings,
-				...extraBinaryFindings
-			],
-			hardening: binaryResult.security.hardening
-		};
+		const mergedSecurity = await this.mergeSecurity(
+			binaryResult,
+			[...bundleFindings, ...bundleArtifactFindings],
+			progressCallback
+		);
 
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
@@ -1522,16 +1505,7 @@ export class AnalysisSession {
 		const electronInfo = this.needsSection("electron", "security")
 			? await this.loadElectron(folderPath, false, progressCallback, 80)
 			: null;
-		const extraBinaryFindings = this.needsSection("security")
-			? await scanAdditionalBinaries(binaries, folderPath, progressCallback, 85, this.preferredArch ?? undefined)
-			: [];
-		const binarySecurityFindings = electronInfo
-			? adjustElectronHardeningFindings(binaryResult.security.findings)
-			: binaryResult.security.findings;
-		const security = {
-			findings: [...binarySecurityFindings, ...this.electronFindings, ...extraBinaryFindings],
-			hardening: binaryResult.security.hardening
-		};
+		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, electronInfo);
 
 		let localisationStrings: LocalisationString[] = [];
 		if (!this.requestedSections) {

@@ -20,9 +20,8 @@ import { extractToCache, getCacheDir } from "../cache";
 
 /**
  * When the `scanAllBinaries` setting is enabled, run the security scan over
- * every binary past the main one and return their findings tagged with the
- * source binary name and its path relative to `bundlePath`. Returns an empty
- * list when disabled or single-binary. Binaries without the requested
+ * every binary past the main one and return their findings by binary index.
+ * Empty when disabled or single-binary. Binaries without the requested
  * architecture slice are skipped.
  */
 export async function scanAdditionalBinaries(
@@ -31,8 +30,8 @@ export async function scanAdditionalBinaries(
 	progressCallback: (phase: string, percent: number) => void,
 	progressPercent: number,
 	preferredArch?: ArchPreference
-): Promise<SecurityFinding[]> {
-	const findings: SecurityFinding[] = [];
+): Promise<Map<number, SecurityFinding[]>> {
+	const findings = new Map<number, SecurityFinding[]>();
 	if (!loadSettings().scanAllBinaries || binaries.length <= 1) return findings;
 
 	progressCallback("Scanning additional binaries...", progressPercent);
@@ -46,15 +45,18 @@ export async function scanAdditionalBinaries(
 				preferredArch?.cpuType,
 				preferredArch?.cpuSubtype
 			);
-			const binaryPath = bundleRelativePath(bundlePath, binaries[i]!.path);
-			for (const finding of extraResult.security.findings) {
-				findings.push({ ...finding, source: binaries[i]!.name, path: binaryPath });
-			}
+			findings.set(i, tagWithBinary(extraResult.security.findings, binaries[i]!, bundlePath));
 		} catch {
 			// Non-critical: skip binaries that fail
 		}
 	}
 	return findings;
+}
+
+/** Attribute findings to the binary they came from: its name, and its path relative to `bundlePath`. */
+export function tagWithBinary(findings: SecurityFinding[], binary: BinaryInfo, bundlePath: string): SecurityFinding[] {
+	const binaryPath = bundleRelativePath(bundlePath, binary.path);
+	return findings.map((finding) => ({ ...finding, source: binary.name, path: binaryPath }));
 }
 
 /** `file` relative to `bundlePath`, with `/` separators on every platform. */

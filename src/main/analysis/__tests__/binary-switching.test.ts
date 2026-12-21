@@ -1,10 +1,11 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CPU_TYPE_X86_64 } from "../../../shared/arch";
 import type { AnalysisResult } from "../../../shared/types";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import * as settings from "../../settings";
 import { AnalysisSession } from "../session";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-switching-"));
@@ -82,5 +83,54 @@ describe("analyseBinary", () => {
 		await latest;
 		expect(session.getActiveBinaryIndex()).toBe(0);
 		expect(strings(session.getResult()!)).toEqual(["main binary"]);
+	});
+});
+
+describe("security findings after a switch", () => {
+	const KEYS = ["AKIAZ7Q2M4X8P1L5K9R3", "AKIAY6W3N5V9T2J4H8G1", "AKIAX5E4B6C8D1F3S7Q2"] as const;
+
+	async function openLeakyApp(scanAllBinaries: boolean) {
+		write("Leaky.app/Leaky", machO(KEYS[0]));
+		write("Leaky.app/Frameworks/Kit.framework/Kit", machO(KEYS[1]));
+		write("Leaky.app/config.json", JSON.stringify({ key: KEYS[2] }));
+		write("Leaky.app/main.js.map", "{}");
+		const loadSettings = spyOn(settings, "loadSettings").mockReturnValue({
+			scanAllBinaries,
+			maxBundleSizeMB: 200,
+			maxFileSizeMB: 50
+		});
+		try {
+			const session = new AnalysisSession();
+			await session.analyseFile(path.join(root, "Leaky.app"), noop);
+			return session;
+		} finally {
+			loadSettings.mockRestore();
+		}
+	}
+	const evidence = (result: AnalysisResult) => result.security.findings.map((f) => f.evidence).sort();
+
+	it("keep the bundle's findings alongside the active binary's", async () => {
+		const session = await openLeakyApp(false);
+		const initial = session.getResult()!.security;
+		expect(evidence(session.getResult()!)).toEqual([KEYS[2], KEYS[0], "main.js.map"]);
+
+		expect(evidence((await session.resolveBinary(1)).result)).toEqual([KEYS[2], KEYS[1], "main.js.map"]);
+		expect(evidence(await session.analyseBinary(1, noop))).toEqual([KEYS[2], KEYS[1], "main.js.map"]);
+		expect((await session.analyseBinary(0, noop)).security).toEqual(initial);
+	});
+
+	it("list every scanned binary once, whichever is active", async () => {
+		const session = await openLeakyApp(true);
+		const initial = session.getResult()!.security;
+		const all = [KEYS[2], KEYS[1], KEYS[0], "main.js.map"];
+		expect(evidence(session.getResult()!)).toEqual(all);
+
+		const switched = await session.analyseBinary(1, noop);
+		expect(evidence(switched)).toEqual(all);
+		expect(switched.security.findings.find((f) => f.evidence === KEYS[0])).toMatchObject({
+			source: "Leaky",
+			path: "Leaky"
+		});
+		expect((await session.analyseBinary(0, noop)).security).toEqual(initial);
 	});
 });
