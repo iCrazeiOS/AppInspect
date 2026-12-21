@@ -184,6 +184,11 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 
+	if (options.out && options.noClobber && fs.existsSync(options.out)) {
+		process.stderr.write(`error: refusing to overwrite existing file: ${options.out}\n`);
+		return 1;
+	}
+
 	const progress = options.quiet
 		? () => {}
 		: (phase: string, percent: number) => process.stderr.write(`${phase} (${percent}%)\n`);
@@ -221,12 +226,8 @@ async function main(argv: string[]): Promise<number> {
 
 	const text = `${output}\n`;
 	if (options.out) {
-		if (options.noClobber && fs.existsSync(options.out)) {
-			process.stderr.write(`error: refusing to overwrite existing file: ${options.out}\n`);
-			return 1;
-		}
 		try {
-			fs.writeFileSync(options.out, text);
+			fs.writeFileSync(options.out, text, { flag: options.noClobber ? "wx" : "w" });
 		} catch (err) {
 			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
 			return 1;
