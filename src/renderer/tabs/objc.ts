@@ -798,22 +798,13 @@ export function renderObjC(
 		heading.textContent = `@protocol ${selectedProtocol.name}`;
 		detailHeader.appendChild(heading);
 
-		const properties = selectedProtocol.properties ?? [];
-		const hasAnyMethods =
-			selectedProtocol.instanceMethods.length > 0 ||
-			selectedProtocol.classMethods.length > 0 ||
-			selectedProtocol.optionalInstanceMethods.length > 0 ||
-			selectedProtocol.optionalClassMethods.length > 0;
+		const matcher = buildSearchMatcher();
+		const allProperties = selectedProtocol.properties ?? [];
+		const properties = allProperties.filter((p) => !matcher || matcher(formatProperty(p)) || matcher(p.name));
+		let shown = properties.length;
+		let total = allProperties.length;
 		const inheritedProtocols = selectedProtocol.protocols ?? [];
 		const hasProtocols = appendProtocolGroup(methodListContainer, inheritedProtocols, "cls-proto-method-group");
-
-		if (!hasAnyMethods && properties.length === 0 && !hasProtocols) {
-			const hint = document.createElement("div");
-			hint.className = "cls-detail-hint";
-			hint.textContent = "No methods or properties defined in this protocol.";
-			methodListContainer.appendChild(hint);
-			return;
-		}
 
 		const methodList = document.createElement("ul");
 		methodList.className = "cls-method-list";
@@ -846,7 +837,10 @@ export function renderObjC(
 			}
 		}
 
-		const addMethodGroup = (title: string, methods: ObjCMethod[], isClassMethod: boolean) => {
+		const addMethodGroup = (title: string, allMethods: ObjCMethod[], isClassMethod: boolean) => {
+			const methods = allMethods.filter((m) => !matcher || matcher(m.signature || m.selector));
+			shown += methods.length;
+			total += allMethods.length;
 			if (methods.length === 0) return;
 			const groupHeader = document.createElement("li");
 			groupHeader.className = "cls-proto-method-group";
@@ -876,6 +870,17 @@ export function renderObjC(
 		addMethodGroup("Required class methods", selectedProtocol.classMethods, true);
 		addMethodGroup("Optional instance methods", selectedProtocol.optionalInstanceMethods, false);
 		addMethodGroup("Optional class methods", selectedProtocol.optionalClassMethods, true);
+		methodSearchBar.updateCount(shown, total);
+
+		if (shown === 0 && !hasProtocols) {
+			const hint = document.createElement("div");
+			hint.className = "cls-detail-hint";
+			hint.textContent = methodSearchTerm
+				? "No matching members."
+				: "No methods or properties defined in this protocol.";
+			methodListContainer.appendChild(hint);
+			return;
+		}
 
 		methodListContainer.appendChild(methodList);
 	}
