@@ -30,6 +30,20 @@ describe("prettyPrintJson", () => {
 		expect(prettyPrintJson("[1,2]")).toBe("[\n    1,\n    2\n]");
 	});
 
+	it("keeps large numbers, duplicate keys and key order", () => {
+		const text = '{"b":12345678901234567890,"1":1.0,"b":1e400}';
+		const pretty = prettyPrintJson(text);
+		expect(pretty?.replace(/\s/g, "")).toBe(text);
+	});
+
+	it("matches JSON.stringify for nested, empty and escaped values", () => {
+		const value = { a: [], b: {}, c: [{ d: [1, null, true] }], 'q"\\': 'x\\"{,}:[ ]\n', e: "\\" };
+		for (const text of [JSON.stringify(value), JSON.stringify(value, null, "\t").replace("[]", "[ \n ]")]) {
+			expect(prettyPrintJson(text)).toBe(JSON.stringify(value, null, 4));
+		}
+		expect(prettyPrintJson('["\\u4e2d"]')).toBe('[\n    "中"\n]');
+	});
+
 	it("returns null for non-JSON text and invalid JSON", () => {
 		expect(prettyPrintJson("const x = 1;")).toBeNull();
 		expect(prettyPrintJson('{"broken":')).toBeNull();

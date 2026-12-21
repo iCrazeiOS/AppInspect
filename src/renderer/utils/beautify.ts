@@ -42,15 +42,59 @@ export function beautifyParser(filePath: string): BeautifyParser | null {
 	return PARSERS[name.slice(dot + 1).toLowerCase()] ?? null;
 }
 
-/** Re-serialise JSON text with indentation, or null when it does not parse. */
+/** Index just past the JSON string literal that opens at `start`. */
+function jsonStringEnd(text: string, start: number): number {
+	let end = start;
+	let backslashes: number;
+	do {
+		end = text.indexOf('"', end + 1);
+		backslashes = 0;
+		while (text[end - 1 - backslashes] === "\\") backslashes++;
+	} while (backslashes % 2 === 1);
+	return end + 1;
+}
+
+/**
+ * Indent JSON text, or null when it does not parse. Works on the text rather than
+ * the parsed value, which would round large numbers and drop duplicate keys.
+ */
 export function prettyPrintJson(text: string): string | null {
 	const trimmed = text.trimStart();
 	if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
 	try {
-		return JSON.stringify(JSON.parse(text), null, 4);
+		JSON.parse(text);
 	} catch {
 		return null;
 	}
+
+	const out: string[] = [];
+	let depth = 0;
+	const newline = () => `\n${"    ".repeat(depth)}`;
+	const tokens = /[{[]\s*[}\]]|[{}[\],:"]|[^\s{}[\],:"]+/g;
+	for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+		const token = match[0];
+		if (token === '"') {
+			const end = jsonStringEnd(text, match.index);
+			const literal = text.slice(match.index, end);
+			// Decode escapes such as \u4e2d so the text is readable.
+			out.push(literal.includes("\\") ? JSON.stringify(JSON.parse(literal)) : literal);
+			tokens.lastIndex = end;
+		} else if (token === "{" || token === "[") {
+			depth++;
+			out.push(token, newline());
+		} else if (token === "}" || token === "]") {
+			depth--;
+			out.push(newline(), token);
+		} else if (token === ",") {
+			out.push(token, newline());
+		} else if (token === ":") {
+			out.push(": ");
+		} else {
+			// A scalar, or an empty object or array
+			out.push(token.replace(/\s+/g, ""));
+		}
+	}
+	return out.join("");
 }
 
 /**
