@@ -418,7 +418,7 @@ export interface HookInfo {
 // ── Library Dependency Graph ──
 
 export interface LibraryGraphNode {
-	/** Unique identifier (binary path or library name) */
+	/** Unique identifier: library name, or binary name (its path when several binaries share the name) */
 	id: string;
 	/** Short display label */
 	label: string;

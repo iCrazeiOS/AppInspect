@@ -98,40 +98,23 @@ export function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPrefe
 export function buildLibraryGraph(
 	binaries: BinaryInfo[],
 	activeResult: AnalysisResult | null,
-	activeBinaryName: string,
+	activeBinaryIndex: number,
 	preferredArch?: ArchPreference
 ): LibraryGraphData {
 	const nodes = new Map<string, LibraryGraphNode>();
 	const edges: LibraryGraphEdge[] = [];
 
-	// If no binaries discovered (plain Mach-O), use the cached result directly
-	if (binaries.length === 0 && activeResult) {
-		const rootId = activeBinaryName || "Binary";
-		nodes.set(rootId, { id: rootId, label: rootId, type: "binary", binaryType: "main" });
-		for (const lib of activeResult.libraries) {
-			const cat = classifyLib(lib.name);
-			if (!nodes.has(lib.name)) {
-				nodes.set(lib.name, {
-					id: lib.name,
-					label: libBasename(lib.name),
-					type: "library",
-					category: cat,
-					weak: lib.weak,
-					version: lib.currentVersion
-				});
-			}
-			edges.push({ source: rootId, target: lib.name, weak: lib.weak });
-		}
-		return { nodes: Array.from(nodes.values()), edges };
-	}
+	// Names repeat (an app and its framework); fall back to the path where they do
+	const nameCounts = new Map<string, number>();
+	for (const { name } of binaries) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+	const nodeId = (binary: BinaryInfo): string => (nameCounts.get(binary.name)! > 1 ? binary.path : binary.name);
 
-	// For containers with multiple binaries, scan each one
 	for (let i = 0; i < binaries.length; i++) {
 		const bin = binaries[i]!;
-		const binId = bin.name;
+		const binId = nodeId(bin);
 
 		let libs: LinkedLibrary[] = [];
-		if (bin.name === activeBinaryName && activeResult) {
+		if (i === activeBinaryIndex && activeResult) {
 			libs = activeResult.libraries;
 		} else {
 			libs = parseLibrariesOnly(bin.path, preferredArch);
@@ -143,10 +126,10 @@ export function buildLibraryGraph(
 		nodes.set(binId, { id: binId, label: bin.name, type: "binary", binaryType });
 
 		for (const lib of libs) {
-			const matchedBinary = binaries.find((b) => b.name !== bin.name && lib.name.includes(path.basename(b.name)));
+			const matchedBinary = binaries.find((b) => b !== bin && lib.name.includes(path.basename(b.name)));
 
 			if (matchedBinary) {
-				edges.push({ source: binId, target: matchedBinary.name, weak: lib.weak });
+				edges.push({ source: binId, target: nodeId(matchedBinary), weak: lib.weak });
 			} else {
 				const cat = classifyLib(lib.name);
 				if (!nodes.has(lib.name)) {

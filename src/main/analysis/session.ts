@@ -95,7 +95,8 @@ export class AnalysisSession {
 	private appBundlePath: string | null = null;
 	private binaries: BinaryInfo[] = [];
 	private filePath: string = "";
-	private activeBinaryName: string = "";
+	/** Position in `binaries`. Names repeat (an app and its framework), so they cannot identify a binary. */
+	private activeBinaryIndex: number = 0;
 	private fatSliceOffset: number = 0;
 	private fatSliceSize: number | undefined;
 	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
@@ -192,14 +193,12 @@ export class AnalysisSession {
 
 	/** Return the name of the currently active binary (e.g. the main executable). */
 	getActiveBinaryName(): string {
-		return this.activeBinaryName;
+		return this.binaries[this.activeBinaryIndex]?.name ?? "";
 	}
 
 	/** Return the file path of the currently active binary. */
 	getActiveBinaryPath(): string | null {
-		if (this.binaries.length === 0) return this.filePath || null;
-		const active = this.binaries.find((b) => b.name === this.activeBinaryName);
-		return active?.path ?? this.binaries[0]?.path ?? null;
+		return this.binaries[this.activeBinaryIndex]?.path ?? (this.filePath || null);
 	}
 
 	/** Absolute roots the UI may reveal/open: the input file plus extracted dirs. */
@@ -261,10 +260,7 @@ export class AnalysisSession {
 
 	/** Index of the active binary within the container's binary list. */
 	getActiveBinaryIndex(): number {
-		return Math.max(
-			0,
-			this.binaries.findIndex((b) => b.name === this.activeBinaryName)
-		);
+		return this.activeBinaryIndex;
 	}
 
 	/**
@@ -300,7 +296,7 @@ export class AnalysisSession {
 
 	/** Build a dependency graph across all binaries in the container. */
 	async getLibraryGraph(): Promise<LibraryGraphData> {
-		return buildLibraryGraph(this.binaries, this.result, this.activeBinaryName, this.preferredArch ?? undefined);
+		return buildLibraryGraph(this.binaries, this.result, this.activeBinaryIndex, this.preferredArch ?? undefined);
 	}
 
 	// ── Electron bundle ────────────────────────────────────────────────
@@ -585,7 +581,7 @@ export class AnalysisSession {
 		// Steps 4-12: Analyse main binary (index 0)
 		progressCallback("Reading binary...", 25);
 		const mainBinary = binaries[0]!;
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 25);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
@@ -721,7 +717,7 @@ export class AnalysisSession {
 		}
 
 		const binary = this.binaries[binaryIndex]!;
-		this.activeBinaryName = binary.name;
+		this.activeBinaryIndex = binaryIndex;
 		const binaryResult = await analyseBinaryFile(
 			binary.path,
 			progressCallback,
@@ -753,7 +749,7 @@ export class AnalysisSession {
 		}
 
 		const binary = this.binaries[binaryIndex]!;
-		if (binary.name === this.activeBinaryName) {
+		if (binaryIndex === this.activeBinaryIndex) {
 			return {
 				result: this.result,
 				fatSliceOffset: this.fatSliceOffset,
@@ -831,7 +827,7 @@ export class AnalysisSession {
 			}
 		];
 		this.searchIndex = null;
-		this.activeBinaryName = fileName;
+		this.activeBinaryIndex = 0;
 
 		progressCallback("Analysing binary...", 10);
 		const binaryResult = await this.analyseSlice(filePath, progressCallback, 10);
@@ -891,7 +887,7 @@ export class AnalysisSession {
 		// Step 2: Analyse main binary
 		progressCallback("Analysing binary...", 20);
 		const mainBinary = this.binaries[0]!;
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 20);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
@@ -1009,7 +1005,7 @@ export class AnalysisSession {
 
 		progressCallback("Analysing object file...", 15);
 		const mainBinary = this.binaries[0]!;
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
@@ -1182,7 +1178,7 @@ export class AnalysisSession {
 		// Steps 3-12: Analyse main binary
 		progressCallback("Reading binary...", 15);
 		const mainBinary = binaries[0]!;
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
@@ -1392,7 +1388,7 @@ export class AnalysisSession {
 
 		// Steps 3-12: Analyse main slice binary
 		progressCallback("Reading binary...", 15);
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
@@ -1508,7 +1504,7 @@ export class AnalysisSession {
 		}
 
 		const mainBinary = binaries[0]!;
-		this.activeBinaryName = mainBinary.name;
+		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
