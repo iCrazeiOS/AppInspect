@@ -14,6 +14,17 @@ function logged(type: string, knownClasses?: Set<string>): string {
 	return logLine(`-(void)set:(${type})arg0`, knownClasses).replace('NSLog(@"-[Foo set:', "").replace(']"', "");
 }
 
+describe("parseMethodSignature", () => {
+	it("keeps parentheses, commas and colons inside a type", () => {
+		const types = ["CGPoint (*)[4]", "struct { unsigned int x0 : 3; }", "std::function<void (int, id)>"];
+		const signature = `-(${types[0]})run:(${types[1]})arg0 then:(${types[2]})arg1 :(id)arg2`;
+		const parsed = parseMethodSignature(signature)!;
+		expect(parsed.selector).toBe("run:then::");
+		expect([parsed.returnType, ...parsed.parts.map((p) => p.type)]).toEqual([...types, "id"]);
+		expect(parsed.parts.map((p) => p.argName)).toEqual(["arg0", "arg1", "arg2"]);
+	});
+});
+
 describe("generateLogosHook", () => {
 	it("builds a complete hook", () => {
 		const parsed = parseMethodSignature("-(BOOL)run:(id)arg0 count:(long long)arg1")!;

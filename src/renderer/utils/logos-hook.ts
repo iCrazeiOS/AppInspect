@@ -14,6 +14,16 @@ interface ParsedMethod {
 	parts: { label: string; type: string; argName: string }[];
 }
 
+/** Index of the parenthesis closing the one at `open`, or -1. Types such as `CGPoint (*)[4]` nest them. */
+export function findClosingParen(text: string, open: number): number {
+	let depth = 0;
+	for (let i = open; i < text.length; i++) {
+		if (text[i] === "(") depth++;
+		else if (text[i] === ")" && --depth === 0) return i;
+	}
+	return -1;
+}
+
 export function parseMethodSignature(sig: string): ParsedMethod | null {
 	const trimmed = sig.trim();
 	if (!trimmed.startsWith("-") && !trimmed.startsWith("+")) return null;
@@ -24,7 +34,7 @@ export function parseMethodSignature(sig: string): ParsedMethod | null {
 	// Extract return type in parens
 	let returnType = "void";
 	if (rest.startsWith("(")) {
-		const closeIdx = rest.indexOf(")");
+		const closeIdx = findClosingParen(rest, 0);
 		if (closeIdx > 0) {
 			returnType = rest.slice(1, closeIdx).trim();
 			rest = rest.slice(closeIdx + 1).trim();
@@ -39,13 +49,21 @@ export function parseMethodSignature(sig: string): ParsedMethod | null {
 	// Parse "label:(type)argName label2:(type2)argName2 ..."
 	const parts: ParsedMethod["parts"] = [];
 	const selectorParts: string[] = [];
-	const regex = /(\w*)\s*:\s*(?:\(([^)]*)\))?\s*(\w+)?/g;
-	for (const match of rest.matchAll(regex)) {
-		const label = match[1] || "";
-		const type = match[2]?.trim() || "id";
-		const argName = match[3] || `arg${parts.length}`;
-		selectorParts.push(`${label}:`);
-		parts.push({ label, type, argName });
+	let pos = 0;
+	for (;;) {
+		const label = /^\s*(\w*)\s*:\s*/.exec(rest.slice(pos));
+		if (!label) break;
+		pos += label[0].length;
+		let type = "id";
+		const closeIdx = rest[pos] === "(" ? findClosingParen(rest, pos) : -1;
+		if (closeIdx !== -1) {
+			type = rest.slice(pos + 1, closeIdx).trim();
+			pos = closeIdx + 1;
+		}
+		const argName = /^\s*(\w+)/.exec(rest.slice(pos));
+		if (argName) pos += argName[0].length;
+		selectorParts.push(`${label[1]}:`);
+		parts.push({ label: label[1]!, type, argName: argName?.[1] ?? `arg${parts.length}` });
 	}
 
 	return { isInstance, returnType, selector: selectorParts.join(""), parts };

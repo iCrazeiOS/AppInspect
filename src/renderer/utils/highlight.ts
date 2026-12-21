@@ -6,6 +6,8 @@
  * the small set of spans the classes tab needs. All output is HTML-escaped.
  */
 
+import { findClosingParen } from "./logos-hook";
+
 interface Token {
 	text: string;
 	cls?: string;
@@ -110,7 +112,7 @@ function tokenizeObjCMethod(sig: string): Token[] {
 		}
 
 		if (ch === "(") {
-			const close = sig.indexOf(")", i + 1);
+			const close = findClosingParen(sig, i);
 			if (close !== -1) {
 				tokens.push({ text: "(", cls: "hl-punct" });
 				tokens.push({ text: sig.slice(i + 1, close), cls: "hl-type" });
