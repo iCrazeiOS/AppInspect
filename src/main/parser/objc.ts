@@ -625,61 +625,13 @@ export function decodePropertyAttributes(attributes: string): {
 	return { type, attributeList: list, ...(ivar !== undefined && { ivar }) };
 }
 
-/** Walk past a nested type-encoding group that opens at `pos` (e.g. `{...}`, `(...)`, `[...]`). */
-function skipNestedEncoding(enc: string, pos: number, open: string, close: string): number {
-	let depth = 1;
-	let i = pos + 1;
-	while (i < enc.length && depth > 0) {
-		if (enc[i] === open) depth++;
-		else if (enc[i] === close) depth--;
-		i++;
-	}
-	return i;
-}
-
 /**
  * Number of arguments encoded in an ObjC method type string, excluding the implicit
  * return value, `self` and `_cmd`. Used to line up unnamed method-list entries with
  * selectors (whose colon count equals the argument count).
  */
 function countArgsFromEncoding(enc: string): number {
-	let count = 0;
-	let pos = 0;
-	while (pos < enc.length) {
-		const ch = enc[pos]!;
-		// Skip offset digits
-		if ((ch >= "0" && ch <= "9") || ch === "-") {
-			pos++;
-			continue;
-		}
-		// Skip qualifiers
-		if (TYPE_QUALIFIERS.includes(ch)) {
-			pos++;
-			continue;
-		}
-		// Count a type
-		if (ch === "{") {
-			pos = skipNestedEncoding(enc, pos, "{", "}");
-		} else if (ch === "(") {
-			pos = skipNestedEncoding(enc, pos, "(", ")");
-		} else if (ch === "[") {
-			pos = skipNestedEncoding(enc, pos, "[", "]");
-		} else if (ch === "@" && pos + 1 < enc.length && enc[pos + 1] === "?") {
-			pos += 2;
-			if (enc[pos] === "<") pos = skipNestedEncoding(enc, pos, "<", ">");
-		} else if (ch === "@" && pos + 1 < enc.length && enc[pos + 1] === '"') {
-			const c = enc.indexOf('"', pos + 2);
-			pos = c !== -1 ? c + 1 : pos + 1;
-		} else if (ch === "^" || ch === "j") {
-			pos++;
-			continue;
-		} // pointer or _Complex prefix, next char is the type
-		else {
-			pos++;
-		}
-		count++;
-	}
-	return Math.max(0, count - 3); // subtract return, self, _cmd
+	return Math.max(0, parseTypeEncoding(enc).length - 3);
 }
 
 /** Assign a selector to an unnamed method, rebuilding its signature from the type encoding. */
