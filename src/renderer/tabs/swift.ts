@@ -118,16 +118,9 @@ export function renderSwift(
 	const binaryBaseName = binary?.name.split(/[\\/]/).pop() ?? "";
 	const mainModuleName =
 		binary?.type === "main" ? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "") : "";
-	const conformanceByType = new Map<string, SwiftType>();
-	for (const type of allTypes) conformanceByType.set(type.fullName, type);
-
-	const conformanceByTypeAndProtocol = new Map<string, SwiftConformance>();
-	for (const conformance of allConformances) {
-		conformanceByTypeAndProtocol.set(`${conformance.typeName}\u0000${conformance.protocolName}`, conformance);
-	}
-
-	const protocolByFullName = new Map<string, SwiftProtocol>();
-	for (const protocol of data.protocols) protocolByFullName.set(protocol.fullName, protocol);
+	// Private and local types can share a full name, so conformances are matched by descriptor
+	const typeByAddress = new Map(allTypes.map((type) => [type.descriptorAddress, type]));
+	const protocolByAddress = new Map(data.protocols.map((protocol) => [protocol.descriptorAddress, protocol]));
 
 	const typesByModule = new Map<string, number>();
 	for (const type of allTypes) {
@@ -580,10 +573,8 @@ export function renderSwift(
 		detailScroll.appendChild(list);
 	}
 
-	function witnessTablesSection(type: SwiftType): void {
-		const conformances = type.protocols
-			.map((protocolName) => conformanceByTypeAndProtocol.get(`${type.fullName}\u0000${protocolName}`))
-			.filter((conformance): conformance is SwiftConformance => conformance?.witnessTable !== undefined);
+	function witnessTablesSection(typeConformances: SwiftConformance[]): void {
+		const conformances = typeConformances.filter((conformance) => conformance.witnessTable);
 		if (conformances.length === 0) return;
 
 		const title = document.createElement("div");
@@ -935,20 +926,21 @@ export function renderSwift(
 			detailHeader.appendChild(superLine);
 		}
 
-		if (type.protocols.length > 0) {
+		const conformances = allConformances.filter((c) => c.typeDescriptorAddress === type.descriptorAddress);
+		if (conformances.length > 0) {
 			const protoLine = document.createElement("div");
 			protoLine.className = "cls-detail-protos";
 			const label = document.createElement("span");
 			label.className = "cls-detail-protos-label";
 			label.textContent = "Conforms to:";
 			protoLine.appendChild(label);
-			for (const protocolName of type.protocols) {
+			for (const { protocolName, protocolDescriptorAddress } of conformances) {
 				const protoBadge = document.createElement("span");
 				protoBadge.className = "cls-proto-badge";
 				protoBadge.textContent = protocolName;
 				protoBadge.title = `View ${protocolName}`;
 				protoBadge.addEventListener("click", () => {
-					const protocol = protocolByFullName.get(protocolName);
+					const protocol = protocolDescriptorAddress && protocolByAddress.get(protocolDescriptorAddress);
 					if (protocol) selectProtocol(protocol);
 				});
 				protoLine.appendChild(protoBadge);
@@ -1037,7 +1029,7 @@ export function renderSwift(
 		}
 
 		methodsSection(type);
-		witnessTablesSection(type);
+		witnessTablesSection(conformances);
 	}
 
 	function renderProtocolDetail(protocol: SwiftProtocol): void {
@@ -1086,10 +1078,11 @@ export function renderSwift(
 	}
 
 	function conformingTypesList(protocol: SwiftProtocol): void {
+		const conformances = allConformances.filter((c) => c.protocolDescriptorAddress === protocol.descriptorAddress);
 		const list = document.createElement("div");
 		list.className = "swift-nested-list";
-		for (const typeName of protocol.conformingTypes) {
-			const type = conformanceByType.get(typeName);
+		for (const conformance of conformances) {
+			const type = typeByAddress.get(conformance.typeDescriptorAddress);
 			const item = document.createElement("button");
 			item.className = "swift-nested-item";
 			if (type) {
@@ -1098,9 +1091,8 @@ export function renderSwift(
 				typeBadge.textContent = KIND_BADGE[type.kind];
 				item.appendChild(typeBadge);
 			}
-			item.appendChild(document.createTextNode(typeName));
-			const conformance = conformanceByTypeAndProtocol.get(`${typeName}\u0000${protocol.fullName}`);
-			const table = conformance?.witnessTable;
+			item.appendChild(document.createTextNode(conformance.typeName));
+			const table = conformance.witnessTable;
 			if (table?.address) {
 				const witness = document.createElement("span");
 				witness.className = "swift-conforming-witness";
@@ -1162,7 +1154,7 @@ export function renderSwift(
 		selectedProtocol = protocol;
 		selectedType = null;
 		selectedIndex = -1;
-		highlightProtocol(protocol.fullName);
+		highlightProtocol(protocol);
 		renderVisibleRows();
 		renderDetail();
 	}
@@ -1172,7 +1164,7 @@ export function renderSwift(
 	let protocolHeader: HTMLButtonElement | null = null;
 	let protocolList: HTMLDivElement | null = null;
 	let protocolItemsBuilt = false;
-	const protocolItems = new Map<string, HTMLDivElement>();
+	const protocolItems = new Map<SwiftProtocol, HTMLDivElement>();
 
 	function buildProtocolItems(): void {
 		if (protocolItemsBuilt || !protocolList) return;
@@ -1184,16 +1176,16 @@ export function renderSwift(
 			item.title = `${protocol.fullName} \u2014 ${formatCount(protocol.conformingTypes.length, "conforming type")}`;
 			item.addEventListener("click", () => selectProtocol(protocol));
 			protocolList.appendChild(item);
-			protocolItems.set(protocol.fullName, item);
+			protocolItems.set(protocol, item);
 		}
 		if (selectedProtocol) {
-			protocolItems.get(selectedProtocol.fullName)?.classList.add("cls-proto-item-active");
+			protocolItems.get(selectedProtocol)?.classList.add("cls-proto-item-active");
 		}
 	}
 
-	function highlightProtocol(fullName: string): void {
-		for (const [name, el] of protocolItems) {
-			el.classList.toggle("cls-proto-item-active", name === fullName);
+	function highlightProtocol(protocol: SwiftProtocol): void {
+		for (const [candidate, el] of protocolItems) {
+			el.classList.toggle("cls-proto-item-active", candidate === protocol);
 		}
 	}
 

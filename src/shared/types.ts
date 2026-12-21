@@ -673,7 +673,11 @@ export interface SwiftWitnessTable {
 
 export interface SwiftConformance {
 	typeName: string;
+	/** Descriptor of the conforming type when it is in this binary. Private and local types can share a name. */
+	typeDescriptorAddress?: string;
 	protocolName: string;
+	/** Descriptor of the protocol when it is in this binary. */
+	protocolDescriptorAddress?: string;
 	/** Address of the conformance descriptor. */
 	descriptorAddress?: string;
 	/** Resolved witness table, when one is emitted or an accessor is present. */

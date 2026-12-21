@@ -549,6 +549,7 @@ describe("extractSwiftMetadata", () => {
 			[["name", "age"], ["Test.Named"], 0],
 			[["street"], [], 1]
 		]);
+		expect(result.conformances.map((c) => c.typeDescriptorAddress)).toEqual(["0x100000120"]);
 	});
 
 	it("lists an imported C type once", () => {
@@ -603,7 +604,9 @@ describe("extractSwiftMetadata", () => {
 		expect(result.conformances).toEqual([
 			{
 				typeName: "Test.Person",
+				typeDescriptorAddress: "0x100000120",
 				protocolName: "Test.Named",
+				protocolDescriptorAddress: "0x100000200",
 				descriptorAddress: "0x100000400"
 			}
 		]);
@@ -626,7 +629,9 @@ describe("extractSwiftMetadata", () => {
 
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
+			typeDescriptorAddress: "0x100000120",
 			protocolName: "Test.Named",
+			protocolDescriptorAddress: "0x100000200",
 			descriptorAddress: "0x100000400"
 		});
 	});
@@ -651,6 +656,7 @@ describe("extractSwiftMetadata", () => {
 		const result = extractSwiftMetadata(buffer, segments, true, true, bindMap);
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
+			typeDescriptorAddress: "0x100000120",
 			protocolName: "Swift.RawRepresentable",
 			descriptorAddress: "0x100000420"
 		});
@@ -669,6 +675,7 @@ describe("extractSwiftMetadata", () => {
 		expect(result.conformances).toContainEqual({
 			typeName: "MyObjCClass",
 			protocolName: "Test.Named",
+			protocolDescriptorAddress: "0x100000200",
 			descriptorAddress: "0x100000400",
 			typeReferenceKind: "objc-name"
 		});

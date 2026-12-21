@@ -1649,6 +1649,8 @@ class SwiftMetadataReader {
 					typeName,
 					protocolName: protocolInfo.name
 				};
+				if (type?.descriptorAddress) conformance.typeDescriptorAddress = type.descriptorAddress;
+				if (protocol?.descriptorAddress) conformance.protocolDescriptorAddress = protocol.descriptorAddress;
 				const descriptorAddress = this.vmaddrForOffset(descriptorOffset);
 				if (descriptorAddress) conformance.descriptorAddress = descriptorAddress;
 				if ((flags & CONFORMANCE_FLAG_RETROACTIVE) !== 0) conformance.retroactive = true;
