@@ -492,6 +492,24 @@ function classNameFromBindSymbol(symbolName: string): string | null {
 	return m ? m[1]! : swiftClassObjCName(symbolName);
 }
 
+/** Split a property attribute string at its separators, keeping commas in C++ template names (`{pair<int, int>=ii}`). */
+function splitPropertyAttributes(attributes: string): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < attributes.length; i++) {
+		const ch = attributes[i]!;
+		if ("{([".includes(ch)) depth++;
+		else if ("})]".includes(ch)) depth--;
+		else if (ch === "," && depth === 0) {
+			parts.push(attributes.slice(start, i));
+			start = i + 1;
+		}
+	}
+	parts.push(attributes.slice(start));
+	return parts;
+}
+
 /**
  * Decode an ObjC property attribute string (property_t.attributes).
  *
@@ -499,12 +517,12 @@ function classNameFromBindSymbol(symbolName: string): string | null {
  * attribute code: T<type>, R(readonly), C(copy), &(retain/strong), N(nonatomic),
  * G<name>(getter), S<name>(setter), V<name>(backing ivar), W(weak), D(dynamic).
  */
-function decodePropertyAttributes(attributes: string): {
+export function decodePropertyAttributes(attributes: string): {
 	type: string;
 	attributeList: string[];
 	ivar?: string;
 } {
-	const parts = attributes.split(",");
+	const parts = splitPropertyAttributes(attributes);
 	let type = "";
 	let ivar: string | undefined;
 	const list: string[] = [];

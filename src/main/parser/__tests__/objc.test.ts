@@ -7,6 +7,7 @@ import type { Section64, Segment64 } from "../load-commands";
 import {
 	buildMethodSignature,
 	buildMsgSendSelectorMap,
+	decodePropertyAttributes,
 	describeUnnamedMethod,
 	enrichMethodsFromSymbols,
 	extractObjCMetadata,
@@ -813,6 +814,16 @@ describe("objc", () => {
 			expect(buildMethodSignature("a:b:c:d:e:", "v88@0:8^AB16jd24D40T56i72")).toBe(
 				"-(void)a:(BOOL *)arg0 b:(_Complex double)arg1 c:(long double)arg2 d:(unsigned __int128)arg3 e:(int)arg4"
 			);
+		});
+	});
+
+	describe("decodePropertyAttributes", () => {
+		it("keeps commas inside a C++ template name", () => {
+			expect(decodePropertyAttributes("T{pair<int, Color>=i{Color=i}},N,V_pr")).toEqual({
+				type: "pair<int, Color>",
+				attributeList: ["nonatomic"],
+				ivar: "_pr"
+			});
 		});
 	});
 
