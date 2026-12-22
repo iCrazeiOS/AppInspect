@@ -461,6 +461,17 @@ describe("scanSwiftSmallStrings pairing", () => {
 		expect(values(insns)).toEqual(["firstvalue"]);
 	});
 
+	it("keeps memory written after a branch out of the path that takes it", () => {
+		const str = (rt: number, offset: number): number => 0xf9000000 | ((offset / 8) << 10) | (19 << 5) | rt;
+		const notTaken = [...materialize(9, otherLow), str(9, 16), RET];
+		const insns = [
+			...[...materialize(8, firstLow), str(8, 16)],
+			...[0xb4000000 | ((1 + notTaken.length) << 5) | 3, ...notTaken], // CBZ X3, past notTaken
+			...[...materialize(10, firstHigh), str(10, 24), RET]
+		];
+		expect(values(insns)).toEqual(["firstvalue"]);
+	});
+
 	it("pairs words with the code after a branch, not the code after the jump", () => {
 		const jump = 0x14000000 | (1 + 8);
 		const insns = [

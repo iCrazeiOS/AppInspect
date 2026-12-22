@@ -183,7 +183,9 @@ export class ConstantTracker {
 	private isDirty = false;
 	private epoch = 0;
 	private slotsBorrowed = false;
+	/** Whether inner slot maps may belong to a fork too; those in `ownedSlots` do not. */
 	private slotsInnerShared = false;
+	private ownedSlots: Set<Map<number, Slot>> | undefined;
 	private readonly callerSaved: readonly number[];
 	private readonly preserved: readonly number[];
 	private readonly inlineEnds: InlineCache;
@@ -432,14 +434,16 @@ export class ConstantTracker {
 		return this.slots;
 	}
 
-	/** Make the slot maps writable, cloning borrowed maps. */
-	private ownWritableSlots(): Map<number, Map<number, Slot>> {
-		let slots = this.ownOuterSlots();
+	/** The slots at `origin`, writable: created if there are none, cloned if a fork shares them. */
+	private ownWritableSlots(origin: number): Map<number, Slot> {
+		const allSlots = this.ownOuterSlots();
+		let slots = allSlots.get(origin);
+		if (slots && (!this.slotsInnerShared || this.ownedSlots?.has(slots))) return slots;
+		slots = new Map(slots);
+		allSlots.set(origin, slots);
 		if (this.slotsInnerShared) {
-			const copy = new Map<number, Map<number, Slot>>();
-			for (const [origin, inner] of slots) copy.set(origin, new Map(inner));
-			this.slots = slots = copy;
-			this.slotsInnerShared = false;
+			this.ownedSlots ??= new Set();
+			this.ownedSlots.add(slots);
 		}
 		return slots;
 	}
@@ -447,19 +451,20 @@ export class ConstantTracker {
 	/** Record a store of consecutive pieces of `size` bytes, and offer the values it completes. */
 	store(base: number, offset: number, size: number, pieces: (Known | undefined)[]): void {
 		const displacement = this.displacements[base]! + offset;
-		const allSlots = this.slotsBorrowed || this.slotsInnerShared ? this.ownWritableSlots() : this.slots;
-		const origin = this.origins[base]!;
-		let slots = allSlots.get(origin);
-		if (!slots) {
-			slots = new Map();
-			allSlots.set(origin, slots);
-		}
+		const slots = this.ownWritableSlots(this.origins[base]!);
 		const total = pieces.length * size;
 		if (slots.size > 0) {
 			const minAt = displacement + 1 - MAX_SLOT_SIZE;
 			const maxAt = displacement + total;
-			for (const at of slots.keys()) {
-				if (at >= minAt && at < maxAt && at + slots.get(at)!.size > displacement) slots.delete(at);
+			if (slots.size > maxAt - minAt) {
+				for (let at = minAt; at < maxAt; at++) {
+					const slot = slots.get(at);
+					if (slot !== undefined && at + slot.size > displacement) slots.delete(at);
+				}
+			} else {
+				for (const [at, slot] of slots) {
+					if (at >= minAt && at < maxAt && at + slot.size > displacement) slots.delete(at);
+				}
 			}
 		}
 		for (let i = 0; i < pieces.length; i++) {
@@ -719,9 +724,11 @@ export class ConstantTracker {
 		this.slots = hasSlots ? other.slots : EMPTY_SLOTS;
 		this.slotsBorrowed = true;
 		this.slotsInnerShared = hasSlots;
+		this.ownedSlots = undefined;
 		if (hasSlots) {
 			other.slotsBorrowed = true;
 			other.slotsInnerShared = true;
+			other.ownedSlots = undefined;
 		}
 		this.origins = other.origins.slice();
 		this.displacements = other.displacements.slice();
@@ -746,6 +753,7 @@ export class ConstantTracker {
 		this.slots = other.slots;
 		this.slotsBorrowed = other.slotsBorrowed;
 		this.slotsInnerShared = other.slotsInnerShared;
+		this.ownedSlots = other.ownedSlots;
 		this.origins = other.origins;
 		this.displacements = other.displacements;
 		this.partials = other.partials;
@@ -910,6 +918,7 @@ export class ConstantTracker {
 			this.slots.clear();
 			this.slotsInnerShared = false;
 		}
+		this.ownedSlots = undefined;
 		this.partials = undefined;
 		this.sums = undefined;
 		this.sumsShared = false;
