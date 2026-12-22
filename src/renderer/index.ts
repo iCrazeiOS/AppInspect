@@ -1067,6 +1067,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 			updateExportVisibility(true);
 			switchSectionTab("overview");
 		}
+		void refreshHooks(tab, result);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		tab.appState = "error";
@@ -1074,6 +1075,22 @@ async function startAnalysis(filePath: string): Promise<void> {
 		if (activeFileTabId === filePath) showError(message);
 		console.error("[AppInspect] Analysis failed:", err);
 	}
+}
+
+/** The first summary comes before inline Swift strings are read, and those can name more hooked classes. */
+async function refreshHooks(tab: FileTabState, result: AnalysisSummary): Promise<void> {
+	const section = await window.api.getSectionData(tab.sessionId, "overview").catch(() => null);
+	if (section?.section !== "overview" || tab.analysisResult !== result) return;
+	const { hooks } = section.data;
+	if (JSON.stringify(hooks) === JSON.stringify(result.hooks)) return;
+	result.hooks = hooks;
+	tab.loadedSectionTabs.delete("overview");
+	const panel = document.getElementById("tab-overview");
+	if (!panel || activeFileTabId !== tab.sessionId || tab.currentSectionTab !== "overview") return;
+	saveActiveScroll();
+	renderOverview(panel, section.data, tab.sessionId);
+	restoreScroll(tab, "overview");
+	tab.loadedSectionTabs.add("overview");
 }
 
 // ── Open file button ──
