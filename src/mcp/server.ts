@@ -177,7 +177,7 @@ server.registerTool(
 	{
 		description:
 			"Get the analysis overview for a loaded file. Includes source type, " +
-			"Mach-O header, build version, encryption info, hardening flags, " +
+			"Mach-O header, build version, encryption info, hardening flags (null = not applicable), " +
 			"Info.plist summary, team ID, UUID, detected frameworks, and hook " +
 			"detection.",
 		inputSchema: { binary: binaryParam, path: pathParam }

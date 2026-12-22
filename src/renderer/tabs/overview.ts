@@ -56,22 +56,23 @@ function buildBadge(text: string, variant: "green" | "red" | "yellow"): HTMLElem
 
 function buildHardeningRow(
 	label: string,
-	enabled: boolean,
+	/** Null when the check does not apply */
+	enabled: boolean | null,
 	key?: "pie" | "arc" | "stackCanaries" | "rpath",
 	/** Shown instead of a failure mark when absence is not a weakness */
 	neutralNote?: string
 ): HTMLElement {
 	const row = el("div", "ov-hardening-row");
 	if (key) row.dataset.hardening = key;
-	const neutral = !enabled && neutralNote !== undefined;
+	const neutral = enabled === null || (!enabled && neutralNote !== undefined);
 	const indicator = el(
 		"span",
 		enabled ? "ov-check ov-check--pass" : neutral ? "ov-check ov-check--na" : "ov-check ov-check--fail"
 	);
 	indicator.textContent = enabled ? "\u2713" : neutral ? "\u2013" : "\u2717";
-	if (neutral) row.title = neutralNote;
+	if (neutral && neutralNote) row.title = neutralNote;
 	row.appendChild(indicator);
-	row.appendChild(el("span", "ov-hardening-label", label));
+	row.appendChild(el("span", "ov-hardening-label", enabled === null ? `${label}: N/A` : label));
 	return row;
 }
 
@@ -375,12 +376,25 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 	// PIE is a property of linked images; an object file (static library member) has none yet
 	const isObjectFile = header.filetype === MH_OBJECT;
 	const hardeningItems = [
-		...(isObjectFile ? [] : [buildHardeningRow("PIE (Position Independent)", hardening.pie, "pie")]),
+		...(isObjectFile
+			? []
+			: [
+					buildHardeningRow(
+						"PIE (Position Independent)",
+						hardening.pie,
+						"pie",
+						hardening.pie === null ? "Only checked for executables" : undefined
+					)
+				]),
 		buildHardeningRow(
 			"ARC (Automatic Reference Counting)",
 			hardening.arc,
 			"arc",
-			isObjectFile ? "Not referenced by this object file's code" : undefined
+			hardening.arc === null
+				? "Only checked when the binary has Objective-C classes or categories"
+				: isObjectFile
+					? "Not referenced by this object file's code"
+					: undefined
 		),
 		buildHardeningRow(
 			"Stack canaries",

@@ -19,6 +19,10 @@ import { checkDebugArtifacts } from "./debug-artifacts";
 
 const MH_PIE = 0x200000;
 const MH_OBJECT = 1;
+const MH_EXECUTE = 2;
+
+/** Sections listing the ObjC classes and categories a binary implements, so code that ARC applies to. */
+const OBJC_CODE_SECTIONS = new Set(["__objc_classlist", "__objc_nlclslist", "__objc_catlist"]);
 
 // ── Credential / secret patterns ──
 
@@ -471,8 +475,8 @@ export interface SecurityScanParams {
 	segmentNames: string[];
 	sectionNames: string[];
 	debugSymbolCount: number;
-	/** Mach-O filetype; an unlinked object (MH_OBJECT) skips link-time hardening checks */
-	fileType?: number;
+	/** Mach-O filetype; PIE applies to executables only, and an unlinked object skips every hardening check */
+	fileType: number;
 }
 
 /**
@@ -501,16 +505,14 @@ export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
 /**
  * Return a compact summary of binary hardening features.
  */
-export function getBinaryHardening(params: {
-	symbols: SymbolEntry[];
-	headerFlags: number;
-	encryption: EncryptionInfo | null;
-}): BinaryHardening {
+export function getBinaryHardening(
+	params: Pick<SecurityScanParams, "symbols" | "headerFlags" | "encryption" | "fileType" | "sectionNames">
+): BinaryHardening {
 	const symbolNames = new Set(params.symbols.map((s) => s.name));
 
 	return {
-		pie: (params.headerFlags & MH_PIE) !== 0,
-		arc: hasARC(symbolNames),
+		pie: pieStatus(params),
+		arc: arcStatus(params, symbolNames),
 		stackCanaries: hasStackCanaries(symbolNames),
 		encrypted: params.encryption !== null && params.encryption.cryptid !== 0,
 		stripped: params.symbols.length < 10
@@ -523,10 +525,27 @@ function hasStackCanaries(symbolNames: Set<string>): boolean {
 	return symbolNames.has("___stack_chk_guard") || symbolNames.has("___stack_chk_fail");
 }
 
+/** Whether PIE is enabled, or null when it does not apply: only the main executable sets the flag. */
+function pieStatus({ fileType, headerFlags }: Pick<SecurityScanParams, "fileType" | "headerFlags">): boolean | null {
+	return fileType === MH_EXECUTE ? (headerFlags & MH_PIE) !== 0 : null;
+}
+
 function hasARC(symbolNames: Set<string>): boolean {
 	return (
 		symbolNames.has("_objc_release") || symbolNames.has("_objc_autorelease") || symbolNames.has("_objc_storeStrong")
 	);
+}
+
+/**
+ * Whether ARC is used, or null when its absence means nothing: the binary implements no ObjC classes or
+ * categories. Code without either can still use ARC, as a tweak's hook functions do.
+ */
+function arcStatus(
+	{ sectionNames }: Pick<SecurityScanParams, "sectionNames">,
+	symbolNames: Set<string>
+): boolean | null {
+	if (hasARC(symbolNames)) return true;
+	return sectionNames.some((name) => OBJC_CODE_SECTIONS.has(name)) ? false : null;
 }
 
 function truncate(s: string, max = 500): string {
@@ -535,9 +554,9 @@ function truncate(s: string, max = 500): string {
 
 function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
-	// PIE is decided when the object is linked, and an object only references the
-	// canary and ARC runtime symbols when its own functions need them — so none of
-	// these say anything about an unlinked object (or static library member).
+	// An object only references the canary and ARC runtime symbols when its own
+	// functions need them, so their absence says nothing about an unlinked object
+	// (or static library member).
 	if (params.fileType === MH_OBJECT) return findings;
 
 	const symbolNames = new Set(params.symbols.map((s) => s.name));
@@ -545,7 +564,7 @@ function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFindi
 	const isMacOS = params.platform === 1 || params.platform === 6; // macOS, Mac Catalyst
 
 	// PIE (skip on iOS — always required by App Store)
-	if (!isIOS && (params.headerFlags & MH_PIE) === 0) {
+	if (!isIOS && pieStatus(params) === false) {
 		findings.push({
 			severity: "warning",
 			category: "binary-hardening",
@@ -565,7 +584,7 @@ function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFindi
 	}
 
 	// ARC
-	if (!hasARC(symbolNames)) {
+	if (arcStatus(params, symbolNames) === false) {
 		findings.push({
 			severity: "warning",
 			category: "binary-hardening",

@@ -22,6 +22,7 @@ function makeSym(name: string, type: SymbolEntry["type"] = "imported"): SymbolEn
 }
 
 const MH_PIE = 0x200000;
+const MH_EXECUTE = 2;
 
 function baseParams(overrides?: Partial<SecurityScanParams>): SecurityScanParams {
 	return {
@@ -33,6 +34,7 @@ function baseParams(overrides?: Partial<SecurityScanParams>): SecurityScanParams
 		segmentNames: [],
 		sectionNames: [],
 		debugSymbolCount: 0,
+		fileType: MH_EXECUTE,
 		...overrides
 	};
 }
@@ -115,6 +117,35 @@ describe("Security Scan Engine", () => {
 		expect(pie!.message).toContain("not enabled");
 	});
 
+	it("treats PIE as not applicable to anything but an executable", () => {
+		const MH_DYLIB = 6;
+		const MH_BUNDLE = 8;
+		for (const fileType of [MH_DYLIB, MH_BUNDLE]) {
+			const params = baseParams({ headerFlags: 0, fileType });
+			expect(runSecurityScan(params).filter((f) => f.message.includes("PIE"))).toEqual([]);
+			expect(getBinaryHardening(params).pie).toBeNull();
+		}
+	});
+
+	// ── ARC ──
+
+	it("reports missing ARC only when the binary implements ObjC classes or categories", () => {
+		const arc = (sectionNames: string[]) => {
+			const params = baseParams({ sectionNames });
+			return {
+				status: getBinaryHardening(params).arc,
+				reported: runSecurityScan(params).some((f) => f.message.includes("ARC"))
+			};
+		};
+		for (const section of ["__objc_classlist", "__objc_nlclslist", "__objc_catlist"]) {
+			expect(arc(["__text", section]), section).toEqual({ status: false, reported: true });
+		}
+		// Selector references and image info come with any code that sends a message
+		expect(arc(["__text", "__objc_selrefs", "__objc_imageinfo"])).toEqual({ status: null, reported: false });
+		// A tweak's hook functions use ARC without the tweak having classes of its own
+		expect(getBinaryHardening(baseParams({ symbols: [makeSym("_objc_release")] })).arc).toBe(true);
+	});
+
 	// ── Stack canaries ──
 
 	it("detects stack canaries via symbol names", () => {
@@ -126,12 +157,7 @@ describe("Security Scan Engine", () => {
 		const findings = runSecurityScan(params);
 		expect(findings.find((f) => f.message.includes("Stack canaries"))).toBeUndefined();
 
-		const hardening = getBinaryHardening({
-			symbols: params.symbols,
-			headerFlags: params.headerFlags,
-			encryption: null
-		});
-		expect(hardening.stackCanaries).toBe(true);
+		expect(getBinaryHardening(params).stackCanaries).toBe(true);
 	});
 
 	it("reports missing stack canaries when no canary symbol is present", () => {
@@ -216,16 +242,18 @@ describe("Security Scan Engine", () => {
 	// ── Binary hardening summary ──
 
 	it("returns correct BinaryHardening summary", () => {
-		const h = getBinaryHardening({
-			symbols: [
-				makeSym("_objc_release"),
-				makeSym("___stack_chk_fail"),
-				// enough symbols so stripped is false
-				...Array.from({ length: 20 }, (_, i) => makeSym(`_sym${i}`))
-			],
-			headerFlags: MH_PIE,
-			encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
-		});
+		const h = getBinaryHardening(
+			baseParams({
+				symbols: [
+					makeSym("_objc_release"),
+					makeSym("___stack_chk_fail"),
+					// enough symbols so stripped is false
+					...Array.from({ length: 20 }, (_, i) => makeSym(`_sym${i}`))
+				],
+				sectionNames: ["__objc_classlist"],
+				encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
+			})
+		);
 
 		expect(h.pie).toBe(true);
 		expect(h.arc).toBe(true);
@@ -235,11 +263,7 @@ describe("Security Scan Engine", () => {
 	});
 
 	it("reports stripped when symbol count < 10", () => {
-		const h = getBinaryHardening({
-			symbols: [makeSym("_main")],
-			headerFlags: 0,
-			encryption: null
-		});
+		const h = getBinaryHardening(baseParams({ symbols: [makeSym("_main")], headerFlags: 0 }));
 		expect(h.stripped).toBe(true);
 		expect(h.pie).toBe(false);
 	});
@@ -252,6 +276,7 @@ describe("Security Scan Engine", () => {
 					makeSym("___stack_chk_guard"),
 					...Array.from({ length: 10 }, (_, i) => makeSym(`_sym${i}`))
 				],
+				sectionNames: ["__objc_classlist"],
 				encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
 			})
 		);

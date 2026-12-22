@@ -157,13 +157,14 @@ export function renderSecurity(
 		cell.className = "sec-hardening-cell";
 
 		const icon = document.createElement("span");
-		const enabled = !!hardening[key];
-		icon.className = `sec-hardening-icon ${enabled ? "sec-hardening-pass" : "sec-hardening-fail"}`;
-		icon.textContent = enabled ? "\u2713" : "\u2717";
+		const enabled = hardening[key];
+		const state = enabled === null ? "na" : enabled ? "pass" : "fail";
+		icon.className = `sec-hardening-icon sec-hardening-${state}`;
+		icon.textContent = enabled === null ? "\u2013" : enabled ? "\u2713" : "\u2717";
 
 		const text = document.createElement("span");
 		text.className = "sec-hardening-label";
-		text.textContent = label;
+		text.textContent = enabled === null ? `${label}: N/A` : label;
 
 		cell.appendChild(icon);
 		cell.appendChild(text);

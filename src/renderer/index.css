@@ -1452,6 +1452,10 @@ body.platform-darwin .app-title-row {
   color: #f85149;
 }
 
+.sec-hardening-na {
+  color: var(--text-muted);
+}
+
 .sec-hardening-label {
   font-size: 13px;
   color: var(--text);

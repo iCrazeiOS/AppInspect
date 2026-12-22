@@ -219,8 +219,8 @@ async function runBinaryAnalysis(
 	let findings: SecurityFinding[] = [];
 	let hooks: HookInfo = { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] };
 	let hardening: BinaryHardening = {
-		pie: false,
-		arc: false,
+		pie: null,
+		arc: null,
 		stackCanaries: false,
 		encrypted: false,
 		stripped: true
@@ -704,24 +704,23 @@ async function runBinaryAnalysis(
 		progress("Running security scan...", basePercent + 52);
 		await yieldToEventLoop();
 		try {
-			findings = runSecurityScan({
-				strings,
+			const hardeningInput = {
 				symbols: rawSymbols,
 				headerFlags: header.flags,
 				encryption: encryptionInfo,
+				fileType: header.filetype,
+				sectionNames: allSections.map((s) => s.sectname)
+			};
+			findings = runSecurityScan({
+				...hardeningInput,
+				strings,
 				loadCommands: lcResult!.loadCommands.map((lc) => ({ cmd: lc.cmd })),
 				platform: buildVersion?.platform,
 				segmentNames: segments.map((s) => s.segname),
-				sectionNames: allSections.map((s) => s.sectname),
-				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
-				fileType: header.filetype
+				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit)
 			});
 
-			hardening = getBinaryHardening({
-				symbols: rawSymbols,
-				headerFlags: header.flags,
-				encryption: encryptionInfo
-			});
+			hardening = getBinaryHardening(hardeningInput);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`Security scan error: ${msg}`);

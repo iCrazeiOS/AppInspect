@@ -366,8 +366,10 @@ export interface AppSettings {
 }
 
 export interface BinaryHardening {
-	pie: boolean;
-	arc: boolean;
+	/** Null when the binary is not an executable. */
+	pie: boolean | null;
+	/** Null when the binary neither uses ARC nor has ObjC classes or categories that should. */
+	arc: boolean | null;
 	stackCanaries: boolean;
 	encrypted: boolean;
 	stripped: boolean;
