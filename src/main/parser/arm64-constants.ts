@@ -237,26 +237,22 @@ export function arm64Step(
 			if (moveKind === 0x52800000 || moveKind === 0x12800000 || moveKind === 0x72800000) {
 				const lane = (insn >>> 21) & 3;
 				const width16 = (insn >>> 5) & 0xffff;
-				const imm =
-					lane === 0
-						? width16 < 256
-							? SMALL_BIG[width16]!
-							: BigInt(width16)
-						: lane === 3
-							? (width16 < 256 ? SMALL_BIG[width16]! : BigInt(width16)) << 48n
-							: BigInt(width16 * LANE_MULT[lane]!);
-				if (moveKind === 0x52800000) tracker.set(rd, { constant: imm, offset });
-				else if (moveKind === 0x12800000) tracker.set(rd, { constant: BigInt.asUintN(width, ~imm), offset });
-				else {
+				if (moveKind === 0x52800000) {
+					const imm = lane === 0 ? SMALL_BIG[width16]! : SMALL_BIG[width16]! << BIG_SHIFTS[lane * 16]!;
+					tracker.set(rd, { constant: imm, offset });
+				} else if (moveKind === 0x12800000) {
+					const imm = lane === 0 ? SMALL_BIG[width16]! : SMALL_BIG[width16]! << BIG_SHIFTS[lane * 16]!;
+					tracker.set(rd, { constant: BigInt.asUintN(width, ~imm), offset });
+				} else {
 					const old = tracker.get(rd);
 					if (!old) {
 						tracker.clear(rd);
 					} else {
-						const laneImmediate = MOVK_MASKS[lane]!;
+						const imm = lane === 0 ? SMALL_BIG[width16]! : SMALL_BIG[width16]! << BIG_SHIFTS[lane * 16]!;
 						const constant =
 							typeof old.constant === "bigint"
-								? (old.constant & ~laneImmediate) | imm
-								: mapConstant(old.constant, (v) => (v & ~laneImmediate) | imm);
+								? (old.constant & MOVK_KEEP[lane]!) | imm
+								: mapConstant(old.constant, (v) => (v & MOVK_KEEP[lane]!) | imm);
 						tracker.set(rd, { constant, offset: old.offset });
 					}
 				}
@@ -312,9 +308,9 @@ export function arm64Step(
 
 const TWO_64 = 1n << 64n;
 const ADRP_MASK = 0x90000000 | 0;
-const LANE_MULT = [1, 0x10000, 0x100000000, 0] as const;
-const MOVK_MASKS = [0xffffn, 0xffff0000n, 0xffff00000000n, 0xffff000000000000n] as const;
-const SMALL_BIG = Array.from({ length: 256 }, (_, i) => BigInt(i));
+/** Keep-masks for MOVK: clears the 16-bit lane being replaced. */
+const MOVK_KEEP = [0xffffffffffff0000n, 0xffffffff0000ffffn, 0xffff0000ffffffffn, 0x0000ffffffffffffn] as const;
+const SMALL_BIG = Array.from({ length: 65536 }, (_, i) => BigInt(i));
 const BIG_SHIFTS = Array.from({ length: 64 }, (_, i) => BigInt(i));
 const BITMASK_CACHE: (bigint | undefined)[] = new Array(8192);
 
@@ -381,7 +377,7 @@ function deriveShift(source: Known | undefined, width: number, isRight: boolean,
 }
 
 /** The repeating pattern a logical instruction encodes: a run of ones, rotated right, in elements of 2 to 64 bits. */
-function bitmaskImmediate(insn: number): bigint {
+export function bitmaskImmediate(insn: number): bigint {
 	const imms = (insn >>> 10) & 63;
 	const immr = (insn >>> 16) & 63;
 	const key = imms | (immr << 6) | (((insn >>> 22) & 1) << 12);

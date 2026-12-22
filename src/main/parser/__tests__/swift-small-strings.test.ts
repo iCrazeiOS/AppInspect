@@ -611,6 +611,37 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 	});
 });
 
+// ── Function starts and prefilter ───────────────────────────────────
+
+describe("scanSwiftSmallStrings with function starts", () => {
+	function withSwiftSection(segments: Segment64[], offset: number, size: number): void {
+		segments[0]!.sections.push(makeSection("__TEXT", "__swift5_typeref", offset, size));
+	}
+
+	it("skips code scanning when there are no Swift sections", () => {
+		const [low, high] = wordsFor("abcd");
+		const insns = [...materialize(0, low), ...materialize(1, high), RET];
+		const { buf, segments, textOffset } = buildArm64Fixture(insns);
+
+		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, [BASE + BigInt(textOffset)])).toHaveLength(0);
+	});
+
+	it("keeps an inline caller whose callee builds a tag", () => {
+		const [low, high] = wordsFor("abcd");
+		const callee = [...materialize(0, low), ...materialize(1, high), 0x14000000];
+		const insns = [0x94000002, RET, ...callee];
+		const { buf, segments, textOffset } = buildArm64Fixture(insns);
+		withSwiftSection(segments, textOffset + insns.length * 4, 4);
+		const starts = [BASE + BigInt(textOffset), BASE + BigInt(textOffset + 8)];
+
+		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, starts);
+		expect(hits).toHaveLength(1);
+		expect(hits[0]!.value).toBe("abcd");
+		expect(hits[0]!.offset).toBe(textOffset + 8);
+		expect(hits[0]!.source).toBe(SMALL_STRING_CODE_SOURCE);
+	});
+});
+
 // ── Integration with extractStrings ──────────────────────────────────
 
 describe("extractStrings with Swift small strings", () => {
