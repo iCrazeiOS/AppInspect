@@ -37,7 +37,7 @@ import { buildFixupMap } from "../parser/chained-fixups";
 import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
-import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
+import type { LoadCommandsResult, Section64, Segment64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
 import { MH_OBJECT, parseFatHeader, parseMachOHeader } from "../parser/macho";
@@ -52,6 +52,7 @@ import { buildObjectImage, objectSizeSegments } from "../parser/object-relocatio
 import { extractStrings } from "../parser/strings";
 import { extractSwiftMetadata } from "../parser/swift";
 import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangle";
+import { scanSwiftSmallStrings } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
 import { buildStringXrefMap, formatFunctionName, parseFunctionStarts } from "../parser/xrefs";
@@ -60,7 +61,8 @@ import {
 	convertLibraries,
 	convertLoadCommands,
 	convertStrings,
-	convertSymbols
+	convertSymbols,
+	mergeSwiftSmallStringHits
 } from "./conversion";
 import { detectHooks } from "./hook-detection";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
@@ -113,6 +115,18 @@ export interface ScanOptions {
 	skipSize?: boolean; // size breakdown
 }
 
+/** Work deferred by `analyseBinaryFileWithDeferred` (currently inline Swift string scanning). */
+export interface DeferredBinaryWork {
+	/** Finish the deferred work and update `result` in place. Idempotent. */
+	complete(): Promise<void>;
+}
+
+export interface BinaryAnalysisOutcome {
+	result: BinaryAnalysisResult;
+	/** Null when analysis is already complete. */
+	deferred: DeferredBinaryWork | null;
+}
+
 export async function analyseBinaryFile(
 	binaryPath: string,
 	progressCallback: (phase: string, percent: number) => void,
@@ -121,6 +135,52 @@ export async function analyseBinaryFile(
 	preferredCpuSubtype?: number,
 	options: ScanOptions = {}
 ): Promise<BinaryAnalysisResult> {
+	const { result } = await runBinaryAnalysis(
+		binaryPath,
+		progressCallback,
+		basePercent,
+		preferredCpuType,
+		preferredCpuSubtype,
+		options,
+		false
+	);
+	return result;
+}
+
+/**
+ * Analyse a binary, optionally leaving the expensive inline Swift small-string
+ * scan pending. The returned `deferred.complete()` scans and merges those
+ * strings, then refreshes the string-dependent security findings and hooks on
+ * `result`. Callers must await completion before exposing strings/security.
+ */
+export async function analyseBinaryFileWithDeferred(
+	binaryPath: string,
+	progressCallback: (phase: string, percent: number) => void,
+	basePercent: number,
+	preferredCpuType?: number,
+	preferredCpuSubtype?: number,
+	options: ScanOptions = {}
+): Promise<BinaryAnalysisOutcome> {
+	return runBinaryAnalysis(
+		binaryPath,
+		progressCallback,
+		basePercent,
+		preferredCpuType,
+		preferredCpuSubtype,
+		options,
+		true
+	);
+}
+
+async function runBinaryAnalysis(
+	binaryPath: string,
+	progressCallback: (phase: string, percent: number) => void,
+	basePercent: number,
+	preferredCpuType: number | undefined,
+	preferredCpuSubtype: number | undefined,
+	options: ScanOptions,
+	deferInlineStrings: boolean
+): Promise<BinaryAnalysisOutcome> {
 	const errors: string[] = [];
 
 	// Defaults
@@ -205,7 +265,7 @@ export async function analyseBinaryFile(
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		errors.push(`Failed to read binary: ${msg}`);
-		return result();
+		return { result: result(), deferred: null };
 	}
 
 	// Step 5: Parse fat header / select arm64 slice / parse Mach-O header
@@ -291,7 +351,7 @@ export async function analyseBinaryFile(
 	if (archError) throw new Error(archError);
 
 	if (!machoFile) {
-		return result();
+		return { result: result(), deferred: null };
 	}
 
 	// Step 6: Parse load commands
@@ -330,7 +390,7 @@ export async function analyseBinaryFile(
 	}
 
 	if (!lcResult) {
-		return result();
+		return { result: result(), deferred: null };
 	}
 
 	// FairPlay encrypts the __TEXT payload, which holds every string, class name,
@@ -405,16 +465,43 @@ export async function analyseBinaryFile(
 		);
 	}
 
-	// Step 8: Extract strings
+	// Step 8: Extract strings (inline Swift small strings may be deferred)
+	let deferredScanInputs: {
+		buffer: ArrayBuffer;
+		segments: Segment64[];
+		littleEndian: boolean;
+		is64Bit: boolean;
+		cputype: number;
+		functionStarts: bigint[];
+	} | null = null;
 	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
-			const rawStrings = extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, {
+			const extractOptions = {
 				cputype: machoFile.header.cputype,
-				functionStarts: funcStarts
-			});
+				functionStarts: funcStarts,
+				skipSwiftSmallStrings: deferInlineStrings
+			};
+			const rawStrings = extractStrings(
+				buffer,
+				segments,
+				rebaseMap,
+				machoFile.littleEndian,
+				machoFile.is64Bit,
+				extractOptions
+			);
 			strings = convertStrings(rawStrings);
+			if (deferInlineStrings) {
+				deferredScanInputs = {
+					buffer,
+					segments,
+					littleEndian: machoFile.littleEndian,
+					is64Bit: machoFile.is64Bit,
+					cputype: machoFile.header.cputype,
+					functionStarts: funcStarts
+				};
+			}
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`String extraction error: ${msg}`);
@@ -605,9 +692,12 @@ export async function analyseBinaryFile(
 		}
 	}
 
-	// Step 12: Run security scan (first pass — without xrefs)
-	if (!options.skipSecurity) {
-		progressCallback("Running security scan...", basePercent + 52);
+	// Steps 12-12b: Security scan, then function-name attribution for string findings.
+	// Run again after deferred inline strings are merged so findings stay complete.
+	const runSecurityPass = async (reportProgress: boolean): Promise<void> => {
+		if (options.skipSecurity) return;
+		const progress = reportProgress ? progressCallback : () => {};
+		progress("Running security scan...", basePercent + 52);
 		await yieldToEventLoop();
 		try {
 			// Convert strings back to the format security.ts expects
@@ -630,11 +720,11 @@ export async function analyseBinaryFile(
 				symbols: securitySymbols,
 				headerFlags: header.flags,
 				encryption: encryptionInfo,
-				loadCommands: lcResult.loadCommands.map((lc) => ({ cmd: lc.cmd })),
+				loadCommands: lcResult!.loadCommands.map((lc) => ({ cmd: lc.cmd })),
 				platform: buildVersion?.platform,
 				segmentNames: segments.map((s) => s.segname),
 				sectionNames: allSections.map((s) => s.sectname),
-				debugSymbolCount: countStabsSymbols(buffer, lcResult.symtabInfo, machoFile.is64Bit),
+				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
 				fileType: header.filetype
 			});
 
@@ -647,62 +737,102 @@ export async function analyseBinaryFile(
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`Security scan error: ${msg}`);
 		}
-	}
 
-	if (fatSliceOffset > 0) {
-		for (const finding of findings) {
-			if (finding.location) finding.sliceOffset = fatSliceOffset;
+		if (fatSliceOffset > 0) {
+			for (const finding of findings) {
+				if (finding.location) finding.sliceOffset = fatSliceOffset;
+			}
 		}
-	}
 
-	// Step 12b: Enrich findings with function names (only if there are
-	// string-based findings that benefit from attribution)
-	const stringFindings = findings.filter(
-		(f) => f.category === "credential-leak" || f.category === "jailbreak-detection"
-	);
-	if (stringFindings.length > 0) {
-		progressCallback("Resolving function references...", basePercent + 57);
-		await yieldToEventLoop();
-		try {
-			if (textSeg) {
-				const stringXrefs = buildStringXrefMap(
-					buffer,
-					segments,
-					funcStarts,
-					rawSymbols,
-					machoFile.littleEndian,
-					rebaseMap,
-					machoFile.header.cputype,
-					machoFile.is64Bit
-				);
+		// Enrich findings with function names (only if there are string-based
+		// findings that benefit from attribution)
+		const stringFindings = findings.filter(
+			(f) => f.category === "credential-leak" || f.category === "jailbreak-detection"
+		);
+		if (stringFindings.length > 0) {
+			progress("Resolving function references...", basePercent + 57);
+			await yieldToEventLoop();
+			try {
+				if (textSeg) {
+					const stringXrefs = buildStringXrefMap(
+						buffer,
+						segments,
+						funcStarts,
+						rawSymbols,
+						machoFile!.littleEndian,
+						rebaseMap,
+						machoFile!.header.cputype,
+						machoFile!.is64Bit
+					);
 
-				// Annotate findings with function names
-				for (const finding of stringFindings) {
-					if (finding.location) {
-						const match = finding.location.match(/offset=0x([0-9a-f]+)/);
-						if (match) {
-							const offset = parseInt(match[1]!, 16);
-							const names = stringXrefs.get(offset);
-							if (names && names.length > 0) {
-								const raw = names[0]!;
-								finding.functionName = demangleSwiftSymbol(raw) ?? formatFunctionName(raw);
+					// Annotate findings with function names
+					for (const finding of stringFindings) {
+						if (finding.location) {
+							const match = finding.location.match(/offset=0x([0-9a-f]+)/);
+							if (match) {
+								const offset = parseInt(match[1]!, 16);
+								const names = stringXrefs.get(offset);
+								if (names && names.length > 0) {
+									const raw = names[0]!;
+									finding.functionName = demangleSwiftSymbol(raw) ?? formatFunctionName(raw);
+								}
 							}
 						}
 					}
 				}
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				errors.push(`Cross-reference analysis error: ${msg}`);
 			}
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			errors.push(`Cross-reference analysis error: ${msg}`);
 		}
-	}
+	};
+
+	await runSecurityPass(true);
 
 	// Step 13: Detect hooks
 	if (!options.skipHooks) {
 		hooks = detectHooks(symbols, classes, strings);
 	}
 
-	return result();
+	const out = result();
+	let deferred: DeferredBinaryWork | null = null;
+	if (deferredScanInputs) {
+		const inputs = deferredScanInputs;
+		let completion: Promise<void> | null = null;
+		deferred = {
+			complete: () => {
+				if (completion) return completion;
+				completion = (async () => {
+					let hits: ReturnType<typeof scanSwiftSmallStrings>;
+					try {
+						hits = scanSwiftSmallStrings(
+							inputs.buffer,
+							inputs.segments,
+							inputs.cputype,
+							inputs.is64Bit,
+							inputs.functionStarts
+						);
+					} catch (err) {
+						const msg = err instanceof Error ? err.message : String(err);
+						errors.push(`String extraction error: ${msg}`);
+						throw err;
+					}
+					mergeSwiftSmallStringHits(strings, hits);
+					out.strings = strings;
+					await runSecurityPass(false);
+					out.security = { findings, hardening };
+					if (!options.skipHooks) {
+						hooks = detectHooks(symbols, classes, strings);
+						out.hooks = hooks;
+					}
+				})();
+				return completion;
+			}
+		};
+	}
+
+	if (deferred) return { result: out, deferred };
+	return { result: out, deferred: null };
 }
 
 // ── Result builder ────────────────────────────────────────────────

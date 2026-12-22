@@ -238,6 +238,8 @@ export interface ExtractStringsOptions {
 	cputype?: number;
 	/** Addresses of functions, which bound the code that inline strings are followed through. */
 	functionStarts?: readonly bigint[];
+	/** Skip the inline Swift small-string scan; the caller runs and merges it separately. */
+	skipSwiftSmallStrings?: boolean;
 }
 
 /**
@@ -324,9 +326,11 @@ export function extractStrings(
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
-	const { cputype = CPU_TYPE_ARM64, functionStarts } = options;
-	for (const hit of scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts)) {
-		addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
+	const { cputype = CPU_TYPE_ARM64, functionStarts, skipSwiftSmallStrings = false } = options;
+	if (!skipSwiftSmallStrings) {
+		for (const hit of scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts)) {
+			addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
+		}
 	}
 
 	return Array.from(dedup.values());

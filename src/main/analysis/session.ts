@@ -57,7 +57,13 @@ import { parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parse
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
-import { analyseBinaryFile, binaryOverviewFields, buildAnalysisResult, yieldToEventLoop } from "./binary-pipeline";
+import {
+	analyseBinaryFile,
+	analyseBinaryFileWithDeferred,
+	binaryOverviewFields,
+	buildAnalysisResult,
+	yieldToEventLoop
+} from "./binary-pipeline";
 import { extractLocalisationStrings, type PlistCache, readBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
 import {
@@ -78,7 +84,7 @@ import { detectAppFrameworks } from "./framework-detection";
 import { type HexReadResult, readHexAt, searchHexInFile } from "./hex";
 import { buildLibraryGraph } from "./library-graph";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
-import { adjustElectronHardeningFindings, scanBundleFileContents } from "./security";
+import { adjustElectronHardeningFindings, dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
 
 /** Record where findings whose `source` is relative to `root` sit relative to the bundle. */
@@ -129,6 +135,19 @@ export class AnalysisSession {
 		number,
 		{ result: AnalysisResult; fatSliceOffset: number; fatSliceSize: number | undefined }
 	>();
+	/** Defer the main binary's inline Swift small-string scan until after the GUI summary is returned. */
+	private deferInlineStrings = false;
+	/** Pending deferred work for the main binary, awaited by every consumer that needs complete data. */
+	private deferredWork: {
+		binaryResult: BinaryAnalysisResult;
+		complete: () => Promise<void>;
+		promise: Promise<void> | null;
+		timer: ReturnType<typeof setTimeout> | null;
+	} | null = null;
+	/** Sticky failure from deferred work, rethrown to later consumers. */
+	private deferredError: unknown = null;
+	/** Set on session close so background work does not start and late results are ignored. */
+	private disposed = false;
 
 	// ── Getters ────────────────────────────────────────────────────────
 
@@ -153,6 +172,92 @@ export class AnalysisSession {
 		this.requestedSections = sections && sections.length > 0 ? new Set(sections) : null;
 		this.binaryCache.clear();
 		this.searchIndex = null;
+	}
+
+	/**
+	 * Defer the main binary's inline Swift small-string scan until after
+	 * `analyseFile` returns. Used by the GUI so the Overview summary renders
+	 * without waiting; every data consumer must await `ensureComplete()`.
+	 * Off by default, so CLI and MCP analyses stay fully complete.
+	 */
+	setDeferredInlineStrings(deferred: boolean): void {
+		this.deferInlineStrings = deferred;
+	}
+
+	/** Schedule pending deferred work on the next tick (after the current IPC response is sent). */
+	startDeferredWork(): void {
+		const work = this.deferredWork;
+		if (!work || work.promise || work.timer !== null || this.disposed) return;
+		work.timer = setTimeout(() => {
+			work.timer = null;
+			if (this.deferredWork === work) this.runDeferredWork(work);
+		}, 0);
+	}
+
+	/**
+	 * Wait for deferred work to finish. Consumers that read strings, security,
+	 * hooks, or exports call this first; failures reject and stay surfaced.
+	 */
+	async ensureComplete(): Promise<void> {
+		const work = this.deferredWork;
+		if (work) {
+			if (!work.promise) {
+				if (work.timer !== null) {
+					clearTimeout(work.timer);
+					work.timer = null;
+				}
+				this.runDeferredWork(work);
+			}
+			await work.promise;
+		}
+		if (this.deferredError) throw this.deferredError;
+	}
+
+	/** Stop background work that has not started and ignore any in-flight completion. */
+	dispose(): void {
+		this.disposed = true;
+		const work = this.deferredWork;
+		if (work?.timer != null) clearTimeout(work.timer);
+		this.deferredWork = null;
+	}
+
+	private runDeferredWork(work: NonNullable<AnalysisSession["deferredWork"]>): Promise<void> {
+		if (work.promise) return work.promise;
+		const promise = (async () => {
+			if (this.disposed) return;
+			await work.complete();
+			if (this.disposed || this.deferredWork !== work) return;
+			this.applyCompletedBinaryResult(work.binaryResult);
+			if (this.deferredWork === work) this.deferredWork = null;
+		})();
+		work.promise = promise;
+		promise.then(undefined, (err) => {
+			this.deferredError = err;
+			if (!this.disposed) {
+				const message = err instanceof Error ? err.message : String(err);
+				console.error(`[AppInspect] Deferred inline string scan failed: ${message}`);
+			}
+		});
+		return promise;
+	}
+
+	/** Refresh the active result after deferred inline strings (and dependent fields) complete. */
+	private applyCompletedBinaryResult(binaryResult: BinaryAnalysisResult): void {
+		const result = this.result;
+		if (!result || this.activeBinaryIndex !== 0) return;
+		if (this.binaryFindings.size > 0 && this.appBundlePath && this.binaries[0]) {
+			this.binaryFindings.set(
+				0,
+				tagWithBinary(ownFindings(binaryResult, result.electron), this.binaries[0], this.appBundlePath)
+			);
+		}
+		const security = this.securityFor(0, binaryResult, result.electron);
+		result.strings = binaryResult.strings;
+		result.security = { ...security, findings: dedupeAndCapFindings(security.findings) };
+		result.hooks =
+			result.overview.sourceType === "deb"
+				? this.tweakHooks(this.binaries[0]!, binaryResult)
+				: binaryResult.hooks;
 	}
 
 	/** True when the full result is needed or one of `sections` was requested. */
@@ -185,19 +290,54 @@ export class AnalysisSession {
 	}
 
 	/** Analyse a binary using the session's preferred architecture slice. */
-	private analyseSlice(
+	private async analyseSlice(
 		binaryPath: string,
 		progressCallback: (phase: string, percent: number) => void,
 		basePercent: number,
-		options: ScanOptions = this.scanOptions()
+		options: ScanOptions = this.scanOptions(),
+		deferInlineStrings = false
 	): Promise<BinaryAnalysisResult> {
-		return analyseBinaryFile(
+		if (!deferInlineStrings) {
+			return analyseBinaryFile(
+				binaryPath,
+				progressCallback,
+				basePercent,
+				this.preferredArch?.cpuType,
+				this.preferredArch?.cpuSubtype,
+				options
+			);
+		}
+		const { result, deferred } = await analyseBinaryFileWithDeferred(
 			binaryPath,
 			progressCallback,
 			basePercent,
 			this.preferredArch?.cpuType,
 			this.preferredArch?.cpuSubtype,
 			options
+		);
+		if (deferred) {
+			this.deferredWork = {
+				binaryResult: result,
+				complete: deferred.complete,
+				promise: null,
+				timer: null
+			};
+		}
+		return result;
+	}
+
+	/** Analyse the main binary, deferring inline string scanning in GUI lazy mode. */
+	private analyseMainSlice(
+		binaryPath: string,
+		progressCallback: (phase: string, percent: number) => void,
+		basePercent: number
+	): Promise<BinaryAnalysisResult> {
+		return this.analyseSlice(
+			binaryPath,
+			progressCallback,
+			basePercent,
+			this.scanOptions(),
+			this.deferInlineStrings
 		);
 	}
 
@@ -311,6 +451,7 @@ export class AnalysisSession {
 
 	/** Build a dependency graph across all binaries in the container. */
 	async getLibraryGraph(): Promise<LibraryGraphData> {
+		await this.ensureComplete();
 		return buildLibraryGraph(this.binaries, this.result, this.activeBinaryIndex, this.preferredArch ?? undefined);
 	}
 
@@ -494,6 +635,7 @@ export class AnalysisSession {
 	): Promise<CrossBinarySearchResult[]> {
 		if (this.binaries.length === 0 || !query) return [];
 
+		await this.ensureComplete();
 		const index = await this.ensureSearchIndex(progressCallback);
 		const results: CrossBinarySearchResult[] = [];
 
@@ -600,7 +742,7 @@ export class AnalysisSession {
 		progressCallback("Reading binary...", 25);
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 25);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 25);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -722,6 +864,7 @@ export class AnalysisSession {
 			throw new Error(`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`);
 		}
 
+		await this.ensureComplete();
 		const binary = this.binaries[binaryIndex]!;
 		const request = ++this.switchRequest;
 		const arch = cpuType === undefined ? this.preferredArch : { cpuType, cpuSubtype };
@@ -759,6 +902,7 @@ export class AnalysisSession {
 			throw new Error(`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`);
 		}
 
+		await this.ensureComplete();
 		const binary = this.binaries[binaryIndex]!;
 		if (binaryIndex === this.activeBinaryIndex) {
 			return {
@@ -883,7 +1027,7 @@ export class AnalysisSession {
 		this.activeBinaryIndex = 0;
 
 		progressCallback("Analysing binary...", 10);
-		const binaryResult = await this.analyseSlice(filePath, progressCallback, 10);
+		const binaryResult = await this.analyseMainSlice(filePath, progressCallback, 10);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -954,7 +1098,7 @@ export class AnalysisSession {
 		progressCallback("Analysing binary...", 20);
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 20);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 20);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1046,7 +1190,7 @@ export class AnalysisSession {
 		progressCallback("Analysing object file...", 15);
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1212,7 +1356,7 @@ export class AnalysisSession {
 		progressCallback("Reading binary...", 15);
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1407,7 +1551,7 @@ export class AnalysisSession {
 		// Steps 3-12: Analyse main slice binary
 		progressCallback("Reading binary...", 15);
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1509,7 +1653,7 @@ export class AnalysisSession {
 
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1561,6 +1705,9 @@ export class AnalysisSession {
 		filePath: string,
 		progressCallback: (phase: string, percent: number) => void
 	): Promise<AnalysisResult> {
+		if (this.deferredWork?.timer != null) clearTimeout(this.deferredWork.timer);
+		this.deferredWork = null;
+		this.deferredError = null;
 		const fileType = detectFileType(filePath);
 
 		switch (fileType) {

@@ -281,3 +281,28 @@ export function convertLibraries(lcResult: LoadCommandsResult): LinkedLibrary[] 
 		weak: lib.weak
 	}));
 }
+
+/**
+ * Merge deferred inline Swift small-string hits into already-converted strings,
+ * matching `extractStrings` deduplication and ordering exactly.
+ */
+export function mergeSwiftSmallStringHits(
+	entries: StringEntry[],
+	hits: ReadonlyArray<{ value: string; offset: number; source: string }>
+): void {
+	const byValue = new Map<string, StringEntry>();
+	for (const entry of entries) byValue.set(entry.value, entry);
+	for (const hit of hits) {
+		const existing = byValue.get(hit.value);
+		if (existing) {
+			const sources = existing.sectionSource ? existing.sectionSource.split(", ") : [];
+			if (!sources.includes(hit.source)) {
+				existing.sectionSource = [...sources, hit.source].join(", ");
+			}
+		} else {
+			const entry: StringEntry = { value: hit.value, sectionSource: hit.source, offset: hit.offset };
+			entries.push(entry);
+			byValue.set(hit.value, entry);
+		}
+	}
+}

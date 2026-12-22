@@ -76,6 +76,10 @@ export function registerIPCHandlers(): void {
 		const sessionId = args.path;
 		try {
 			const session = new AnalysisSession();
+			// The GUI renders the Overview summary first; the expensive inline
+			// Swift string scan runs after the response and is awaited by
+			// get-section-data/export/binary-switch consumers.
+			session.setDeferredInlineStrings(true);
 			sessions.set(sessionId, session);
 			const result = await session.analyseFile(args.path, (phase, percent) => {
 				event.sender.send("update-progress", {
@@ -88,6 +92,7 @@ export function registerIPCHandlers(): void {
 
 			const summary = summarise(result);
 			event.sender.send("analysis-complete", { sessionId });
+			session.startDeferredWork();
 			return { sessionId, result: summary };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
@@ -133,6 +138,7 @@ export function registerIPCHandlers(): void {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
+			await session.ensureComplete();
 			const cached = session.getResult();
 			if (!cached) {
 				throw new Error("No analysis result available");
@@ -280,8 +286,10 @@ export function registerIPCHandlers(): void {
 	});
 
 	// ── get-size-tree ──
-	ipcMain.handle("get-size-tree", (_event, args: { sessionId: string }) => {
-		return getSession(args.sessionId).getSizeTree();
+	ipcMain.handle("get-size-tree", async (_event, args: { sessionId: string }) => {
+		const session = getSession(args.sessionId);
+		await session.ensureComplete();
+		return session.getSizeTree();
 	});
 
 	// ── read-hex ──
@@ -370,6 +378,7 @@ export function registerIPCHandlers(): void {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
+			await session.ensureComplete();
 			const cached = session.getResult();
 			if (!cached) {
 				throw new Error("No analysis result available");
@@ -411,6 +420,7 @@ export function registerIPCHandlers(): void {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
+			await session.ensureComplete();
 			const cached = session.getResult();
 			if (!cached) {
 				throw new Error("No analysis result available");
@@ -495,6 +505,7 @@ export function registerIPCHandlers(): void {
 
 	// ── close-session ──
 	ipcMain.handle("close-session", (_event, args: { sessionId: string }) => {
+		sessions.get(args.sessionId)?.dispose();
 		sessions.delete(args.sessionId);
 	});
 
