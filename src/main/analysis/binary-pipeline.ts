@@ -692,6 +692,10 @@ async function runBinaryAnalysis(
 		}
 	}
 
+	// Inline strings change the findings but not the code or tables this map comes from,
+	// so the second security pass reuses it.
+	let stringXrefs: Map<number, string[]> | null = null;
+
 	// Steps 12-12b: Security scan, then function-name attribution for string findings.
 	// Run again after deferred inline strings are merged so findings stay complete.
 	const runSecurityPass = async (reportProgress: boolean): Promise<void> => {
@@ -739,7 +743,7 @@ async function runBinaryAnalysis(
 			await yieldToEventLoop();
 			try {
 				if (textSeg) {
-					const stringXrefs = buildStringXrefMap(
+					stringXrefs ??= buildStringXrefMap(
 						buffer,
 						segments,
 						funcStarts,
