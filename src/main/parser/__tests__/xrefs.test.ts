@@ -1,7 +1,40 @@
 import { describe, expect, it } from "bun:test";
-import { CPU_TYPE_ARM } from "../../../shared/arch";
+import { CPU_TYPE_ARM, CPU_TYPE_ARM64_32 } from "../../../shared/arch";
 import type { Section64, Segment64 } from "../load-commands";
 import { buildStringXrefMap, parseFunctionStarts } from "../xrefs";
+
+/** A __TEXT segment at file offset 0 holding __text, then __cstring. */
+function textSegment(base: number, textSize: number, stringsSize: number): Segment64 {
+	const section = (sectname: string, offset: number, size: number): Section64 => ({
+		sectname,
+		segname: "__TEXT",
+		addr: BigInt(base + offset),
+		size: BigInt(size),
+		offset,
+		align: 0,
+		reloff: 0,
+		nreloc: 0,
+		flags: 0,
+		reserved1: 0,
+		reserved2: 0,
+		reserved3: 0
+	});
+	const size = BigInt(textSize + stringsSize);
+	return {
+		cmd: 1,
+		cmdsize: 0,
+		segname: "__TEXT",
+		vmaddr: BigInt(base),
+		vmsize: size,
+		fileoff: 0n,
+		filesize: size,
+		maxprot: 5,
+		initprot: 5,
+		nsects: 2,
+		flags: 0,
+		sections: [section("__text", 0, textSize), section("__cstring", textSize, stringsSize)]
+	};
+}
 
 describe("parseFunctionStarts", () => {
 	it("accumulates ULEB128 deltas from the text base until the zero terminator", () => {
@@ -27,34 +60,7 @@ describe("buildStringXrefMap", () => {
 			view.setUint16(i * 2, halfword, true);
 		});
 
-		const section = (sectname: string, offset: number, size: number): Section64 => ({
-			sectname,
-			segname: "__TEXT",
-			addr: BigInt(BASE + offset),
-			size: BigInt(size),
-			offset,
-			align: 0,
-			reloff: 0,
-			nreloc: 0,
-			flags: 0,
-			reserved1: 0,
-			reserved2: 0,
-			reserved3: 0
-		});
-		const text: Segment64 = {
-			cmd: 1,
-			cmdsize: 0,
-			segname: "__TEXT",
-			vmaddr: BigInt(BASE),
-			vmsize: BigInt(buffer.byteLength),
-			fileoff: 0n,
-			filesize: BigInt(buffer.byteLength),
-			maxprot: 5,
-			initprot: 5,
-			nsects: 2,
-			flags: 0,
-			sections: [section("__text", 0, TEXT_SIZE), section("__cstring", TEXT_SIZE, STRINGS_SIZE)]
-		};
+		const text = textSegment(BASE, TEXT_SIZE, STRINGS_SIZE);
 		const symbols = [
 			{ name: "_relative", address: 0x1000n, type: "local" as const, sectionIndex: 1 },
 			{ name: "_absolute", address: 0x100an, type: "local" as const, sectionIndex: 1 },
@@ -70,5 +76,18 @@ describe("buildStringXrefMap", () => {
 			[0x42, ["_highRegister"]],
 			[0x80, ["_absolute"]]
 		]);
+	});
+
+	it("follows 32-bit pointer loads on arm64_32", () => {
+		const buffer = new ArrayBuffer(0x100);
+		const view = new DataView(buffer);
+		view.setUint32(0, 0x90000008, true); // adrp x8, 0x1000
+		view.setUint32(4, 0xb9402100, true); // ldr w0, [x8, #0x20]
+
+		const text = textSegment(0x1000, 0x40, 0x40);
+		const symbols = [{ name: "_loads", address: 0x1000n, type: "local" as const, sectionIndex: 1 }];
+		const rebases = new Map([[0x20, 0x1050n]]);
+		const xrefs = buildStringXrefMap(buffer, [text], [0x1000n], symbols, true, rebases, CPU_TYPE_ARM64_32, false);
+		expect([...xrefs]).toEqual([[0x50, ["_loads"]]]);
 	});
 });

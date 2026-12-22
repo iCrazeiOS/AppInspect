@@ -77,6 +77,10 @@ export function cpuSubtypeName(cputype: number, cpusubtype: number): string | nu
 		if (sub === CPU_SUBTYPE_ARM64E) return "ARM64e";
 		if (sub === CPU_SUBTYPE_ARM64E_X1) return "ARM64e.x1";
 	}
+	if (cputype === CPU_TYPE_ARM64_32) {
+		// ARM64_32
+		if (sub === CPU_SUBTYPE_ARM64_V8) return "ARM64_32v8";
+	}
 	if (cputype === CPU_TYPE_X86_64) {
 		// x86_64
 		if (sub === CPU_SUBTYPE_X86_64_H) return "x86_64 (Haswell)";
