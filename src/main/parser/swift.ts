@@ -59,6 +59,7 @@ type BindMap = ChainedFixupsResult["bindMap"];
 /** Minimal symbol shape needed to name vtable, witness, and method addresses. */
 export interface SwiftSymbol {
 	name: string;
+	/** Absent when the name is not Swift or cannot be demangled. */
 	demangled?: string;
 	address: bigint;
 }
@@ -377,12 +378,6 @@ class SwiftMetadataReader {
 		return this.symbolByAddress.get(vmaddr);
 	}
 
-	private demangledSymbolName(symbol: SwiftSymbol | undefined): string | undefined {
-		if (!symbol) return undefined;
-		if (symbol.demangled) return symbol.demangled;
-		return demangleSwiftSymbol(symbol.name) ?? undefined;
-	}
-
 	// ── Symbol and metadata indexes ──────────────────────────────────
 
 	/** Map `Tq` method descriptors to their implementation addresses. */
@@ -390,7 +385,7 @@ class SwiftMetadataReader {
 		const marker = "method descriptor for ";
 		for (const symbol of this.symbols) {
 			if (symbol.address === 0n) continue;
-			const demangled = this.demangledSymbolName(symbol);
+			const demangled = symbol?.demangled;
 			if (!demangled?.startsWith(marker)) continue;
 
 			const fileOffset = vmaddrToFileOffset(symbol.address, this.segments);
@@ -471,7 +466,7 @@ class SwiftMetadataReader {
 		const fullMarker = "full type metadata for ";
 		for (const symbol of this.symbols) {
 			if (symbol.address === 0n) continue;
-			const demangled = this.demangledSymbolName(symbol);
+			const demangled = symbol?.demangled;
 			if (!demangled) continue;
 
 			let fullName: string;
@@ -625,7 +620,7 @@ class SwiftMetadataReader {
 			const name =
 				(descriptorVm === null ? undefined : this.methodNameByDescriptor.get(descriptorVm)) ??
 				this.methodNameByImpl.get(implVm) ??
-				this.demangledSymbolName(this.symbolAt(implVm)) ??
+				this.symbolAt(implVm)?.demangled ??
 				`vtable[${slot}]`;
 
 			const method: SwiftMethod = {
@@ -726,7 +721,7 @@ class SwiftMetadataReader {
 					const symbol = this.symbolAt(implVm);
 					if (symbol) {
 						requirement.symbol = symbol.name;
-						const demangled = this.demangledSymbolName(symbol);
+						const demangled = symbol?.demangled;
 						if (demangled) {
 							requirement.name = demangled.startsWith("default implementation of ")
 								? demangled.slice("default implementation of ".length)
@@ -748,7 +743,7 @@ class SwiftMetadataReader {
 		if (this.lazyWitnessAccessors === undefined) {
 			this.lazyWitnessAccessors = new Map();
 			for (const symbol of this.symbols) {
-				const demangled = this.demangledSymbolName(symbol);
+				const demangled = symbol?.demangled;
 				const conformance = demangled && lazyAccessorConformance(demangled);
 				if (conformance && !this.lazyWitnessAccessors.has(conformance)) {
 					this.lazyWitnessAccessors.set(conformance, { ...symbol, demangled });
@@ -800,7 +795,7 @@ class SwiftMetadataReader {
 		const tableSymbol = this.symbolAt(tableVm);
 		if (tableSymbol) {
 			table.symbol = tableSymbol.name;
-			const demangled = this.demangledSymbolName(tableSymbol);
+			const demangled = tableSymbol?.demangled;
 			if (demangled) table.name = demangled;
 		}
 
@@ -895,7 +890,7 @@ class SwiftMetadataReader {
 			if (relative) entry.relative = true;
 			if (symbol) entry.symbol = symbol.name;
 			if (symbol && isDeletedMethodStub(symbol.name)) entry.deleted = true;
-			const demangled = this.demangledSymbolName(symbol);
+			const demangled = symbol?.demangled;
 			if (demangled) entry.name = demangled;
 			if (kind) entry.kind = kind;
 			entries.push(entry);
@@ -1026,7 +1021,7 @@ class SwiftMetadataReader {
 
 		for (const symbol of this.symbols) {
 			if (symbol.address === 0n) continue;
-			let name = this.demangledSymbolName(symbol);
+			let name = symbol?.demangled;
 			if (!name) continue;
 
 			let isStatic = false;

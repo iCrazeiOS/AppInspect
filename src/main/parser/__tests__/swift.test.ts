@@ -540,7 +540,9 @@ describe("extractSwiftMetadata", () => {
 		writeRelative(buffer, PERSON_DESC + 4, ANONYMOUS);
 		writeRelative(buffer, PERSON_DESC + 8, 0x520);
 
-		const symbols = [{ name: "_$s4Test7AddressV4sendyyF", address: BASE + 0x900n }];
+		const symbols = [
+			{ name: "_$s4Test7AddressV4sendyyF", demangled: "Test.Address.send() -> ()", address: BASE + 0x900n }
+		];
 		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
 		const summary = result.types
 			.filter((type) => type.fullName === "Test.Address")
