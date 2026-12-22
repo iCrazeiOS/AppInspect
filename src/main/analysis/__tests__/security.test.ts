@@ -688,6 +688,49 @@ describe("base64-encoded secrets", () => {
 	});
 });
 
+describe("narrowing checks to texts that can match", () => {
+	const token = `ghp_${fill(36)}`;
+	const filler = (count: number): string[] => Array.from({ length: count }, (_, i) => `text ${i}`);
+
+	it("finds secrets on either side of a string group boundary", () => {
+		for (const before of [0, 998, 999, 1000, 1001, 2500]) {
+			expect(credentialFindings([...filler(before), token, ...filler(5)]), String(before)).toHaveLength(1);
+		}
+	});
+
+	it("reassembles a private key split across a string group boundary", () => {
+		const pem = ["-----BEGIN PRIVATE KEY-----", fill(64), fill(64), "-----END PRIVATE KEY-----"];
+		for (const before of [997, 998, 999, 1000]) {
+			const findings = credentialFindings([...filler(before), ...pem, ...filler(5)]);
+			expect(
+				findings.map((f) => f.message),
+				String(before)
+			).toEqual(["Private key embedded (full PEM block)"]);
+		}
+	});
+
+	it("finds secrets at the edges of any line in a file", () => {
+		for (const lines of [
+			[token, "a", "b"],
+			["a", token, "b"],
+			["a", "b", token],
+			["a", `SK${"0123456789abcdef".repeat(2)}`, "b"]
+		]) {
+			const findings = scanBundleFileContents([{ relativePath: "config.js", content: lines.join("\n") }]);
+			expect(findings, lines.join()).toHaveLength(1);
+		}
+	});
+
+	it("decodes base64 from 40 characters, wherever it sits in a line", () => {
+		const secret = b64(`AKIAZ7Q2M4X8P1L5K9R3 ${"x".repeat(9)}`);
+		expect(secret).toHaveLength(40);
+		for (const text of [secret, `a ${secret}`, `${"b".repeat(39)} ${secret};`, `=${secret}=`]) {
+			expect(credentialFindings([text]), text).toHaveLength(1);
+		}
+		expect(credentialFindings([secret.slice(0, 39)])).toEqual([]);
+	});
+});
+
 describe("dedupeAndCapFindings", () => {
 	function finding(overrides: Partial<SecurityFinding>): SecurityFinding {
 		return {

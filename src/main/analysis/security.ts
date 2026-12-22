@@ -24,6 +24,7 @@ const MH_OBJECT = 1;
 
 interface SecretPattern {
 	name: string;
+	/** Global, so every match on a line can be tried. */
 	pattern: RegExp;
 	severity?: SecurityFinding["severity"];
 	message: string;
@@ -107,121 +108,121 @@ function isPlausibleKeyAssignment(match: RegExpExecArray): boolean {
 const SECRET_PATTERNS: SecretPattern[] = [
 	{
 		name: "AWS Access Key",
-		pattern: /AKIA[0-9A-Z]{16}/,
+		pattern: /AKIA[0-9A-Z]{16}/g,
 		message: "AWS access key found in binary strings",
 		maxEvidence: 32,
 		validate: isPlausibleAwsKey
 	},
 	{
 		name: "API Key assignment",
-		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]['"]?\s*[:=]\s*['"][^'"]{8,}/,
+		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]['"]?\s*[:=]\s*['"][^'"]{8,}/g,
 		message: "Possible API key assignment found",
 		validate: isPlausibleKeyAssignment
 	},
 	{
 		name: "Bearer token",
-		pattern: /[Bb]earer\s+[A-Za-z0-9\-._~+/]{20,}/,
+		pattern: /[Bb]earer\s+[A-Za-z0-9\-._~+/]{20,}/g,
 		message: "Bearer token found in binary strings",
 		maxEvidence: 64
 	},
 	{
 		name: "MongoDB URI",
-		pattern: /mongodb(\+srv)?:\/\/[^\s'"]+/,
+		pattern: /mongodb(\+srv)?:\/\/[^\s'"]+/g,
 		message: "MongoDB connection URI found"
 	},
 	{
 		name: "PostgreSQL URI",
-		pattern: /postgres(ql)?:\/\/[^\s'"]+/,
+		pattern: /postgres(ql)?:\/\/[^\s'"]+/g,
 		message: "PostgreSQL connection URI found"
 	},
 	{
 		name: "MySQL URI",
-		pattern: /mysql:\/\/[^\s'"]+/,
+		pattern: /mysql:\/\/[^\s'"]+/g,
 		message: "MySQL connection URI found"
 	},
 	{
 		name: "Secret Key assignment",
-		pattern: /[sS]ecret[-_]?[kK]ey['"]?\s*[:=]\s*['"][^'"]{8,}/,
+		pattern: /[sS]ecret[-_]?[kK]ey['"]?\s*[:=]\s*['"][^'"]{8,}/g,
 		message: "Possible secret key assignment found",
 		validate: isPlausibleKeyAssignment
 	},
 	{
 		name: "Password assignment",
-		pattern: /[pP]assword\s*[:=]\s*['"][^'"]{4,}/,
+		pattern: /[pP]assword\s*[:=]\s*['"][^'"]{4,}/g,
 		message: "Possible hardcoded password found",
 		validate: isPlausiblePasswordAssignment
 	},
 	{
 		name: "URL with credentials",
-		pattern: /https?:\/\/[^\s/:@'"]{1,64}:[^\s/@'"]{1,64}@[^\s'"]+/,
+		pattern: /https?:\/\/[^\s/:@'"]{1,64}:[^\s/@'"]{1,64}@[^\s'"]+/g,
 		message: "URL with embedded credentials found"
 	},
 	{
 		name: "Google/Firebase API Key",
-		pattern: /AIza[0-9A-Za-z\-_]{35}/,
+		pattern: /AIza[0-9A-Za-z\-_]{35}/g,
 		severity: "warning",
 		message: "Google/Firebase/Gemini API key found",
 		maxEvidence: 48
 	},
 	{
 		name: "Slack token",
-		pattern: /xox[bapcrsd]-[0-9A-Za-z-]{10,}/,
+		pattern: /xox[bapcrsd]-[0-9A-Za-z-]{10,}/g,
 		message: "Slack token found in binary strings",
 		maxEvidence: 64
 	},
 	{
 		name: "OpenAI API Key",
-		pattern: /sk-[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/,
+		pattern: /sk-[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g,
 		message: "OpenAI API key found in binary strings",
 		maxEvidence: 64
 	},
 	{
 		name: "Anthropic API Key",
-		pattern: /sk-ant-[A-Za-z0-9-]{20,}/,
+		pattern: /sk-ant-[A-Za-z0-9-]{20,}/g,
 		message: "Anthropic API key found in binary strings",
 		maxEvidence: 72
 	},
 	{
 		name: "GitHub token",
-		pattern: /(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,255})/,
+		pattern: /(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,255})/g,
 		message: "GitHub token found in binary strings",
 		maxEvidence: 64
 	},
 	{
 		name: "Stripe live key",
-		pattern: /[sr]k_live_[A-Za-z0-9]{24,99}/,
+		pattern: /[sr]k_live_[A-Za-z0-9]{24,99}/g,
 		message: "Stripe live API key found",
 		maxEvidence: 64
 	},
 	{
 		name: "SendGrid API key",
-		pattern: /SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/,
+		pattern: /SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g,
 		message: "SendGrid API key found",
 		maxEvidence: 72
 	},
 	{
 		name: "Twilio API key SID",
-		pattern: /\bSK[0-9a-fA-F]{32}\b/,
+		pattern: /\bSK[0-9a-fA-F]{32}\b/g,
 		severity: "warning",
 		message: "Twilio API key SID found (the signing secret is stored separately)",
 		maxEvidence: 40
 	},
 	{
 		name: "Discord webhook",
-		pattern: /https:\/\/(?:discord(?:app)?)\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,90}/,
+		pattern: /https:\/\/(?:discord(?:app)?)\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,90}/g,
 		message: "Discord webhook URL found",
 		maxEvidence: 96
 	},
 	{
 		name: "JWT",
-		pattern: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/,
+		pattern: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g,
 		severity: "warning",
 		message: "JWT found in binary strings (may be a public anonymous key)",
 		maxEvidence: 96
 	},
 	{
 		name: "Azure Storage account key",
-		pattern: /AccountKey=[A-Za-z0-9+/]{86}==/,
+		pattern: /AccountKey=[A-Za-z0-9+/]{86}==/g,
 		message: "Azure Storage account key found",
 		maxEvidence: 48
 	}
@@ -384,6 +385,10 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 		const baseName = file.relativePath.split("/").pop() ?? "";
 		if (baseName === "package-lock.json" || baseName === "yarn.lock") continue;
 
+		const scope = secretScanScope(file.content);
+		const jailbreakPatterns = JAILBREAK_PATTERNS.filter((pattern) => pattern.test(file.content));
+		if (scope === null && jailbreakPatterns.length === 0) continue;
+
 		const lines = file.content.split("\n");
 
 		for (let li = 0; li < lines.length; li++) {
@@ -391,7 +396,7 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 			const source = file.relativePath;
 
 			// PEM private key reassembly across consecutive lines
-			const pem = collectPemBlock(line, (index) => lines[index], li);
+			const pem = scope?.pem ? collectPemBlock(line, (index) => lines[index], li) : null;
 			if (pem) {
 				const finding = pemFinding(pem, { source, suffix: BUNDLE_SUFFIX });
 				if (finding && !seen.has(findingKey(finding))) {
@@ -402,7 +407,8 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 				if (pem.foundEnd) li = pem.end - 1;
 			}
 
-			for (const finding of scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget)) {
+			const secrets = scope ? scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget, scope) : [];
+			for (const finding of secrets) {
 				const key = findingKey(finding);
 				if (seen.has(key)) continue;
 				seen.add(key);
@@ -410,7 +416,7 @@ export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFindin
 			}
 
 			// Check jailbreak detection patterns
-			for (const jbPattern of JAILBREAK_PATTERNS) {
+			for (const jbPattern of jailbreakPatterns) {
 				const match = jbPattern.exec(line);
 				if (match) {
 					const finding: SecurityFinding = {
@@ -592,11 +598,17 @@ export function adjustElectronHardeningFindings(findings: SecurityFinding[]): Se
 
 // ── Shared secret matching ──
 
-const BASE64_CANDIDATE_RE = /[A-Za-z0-9+/]{40,}={0,2}/g;
+const MIN_BASE64_CANDIDATE = 40;
+const BASE64_CHARS = new Uint8Array(128);
+for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") {
+	BASE64_CHARS[char.charCodeAt(0)] = 1;
+}
 const MAX_BASE64_CANDIDATE = 8192;
 const MAX_BASE64_CANDIDATES_PER_TEXT = 4;
 const MAX_BINARY_BASE64_DECODES = 250;
 const MAX_BUNDLE_BASE64_DECODES = 500;
+/** Binary strings are narrowed to the checks that can match in groups of this size. */
+const STRING_BATCH = 1000;
 const HEX_ONLY_RE = /^[0-9a-fA-F]+$/;
 
 const BUNDLE_SUFFIX = " (in bundle file)";
@@ -612,6 +624,27 @@ interface SecretScanBudget {
 	base64Decodes: number;
 }
 
+/**
+ * Every match of `/[A-Za-z0-9+/]{40,}={0,2}/g`. Checking each window from its far end
+ * skips most of the text, where the regex restarts at every character.
+ */
+function* base64Candidates(text: string): Generator<string> {
+	let start = 0;
+	while (start + MIN_BASE64_CANDIDATE <= text.length) {
+		let at = start + MIN_BASE64_CANDIDATE - 1;
+		while (at >= start && BASE64_CHARS[text.charCodeAt(at)]) at--;
+		if (at >= start) {
+			start = at + 1;
+			continue;
+		}
+		let end = start + MIN_BASE64_CANDIDATE;
+		while (BASE64_CHARS[text.charCodeAt(end)]) end++;
+		for (let padding = 0; padding < 2 && text[end] === "="; padding++) end++;
+		yield text.slice(start, end);
+		start = end;
+	}
+}
+
 function decodeBase64Text(value: string): string | null {
 	try {
 		const decoded = Buffer.from(value, "base64").toString("utf8");
@@ -624,20 +657,39 @@ function decodeBase64Text(value: string): string | null {
 	}
 }
 
+/** The checks worth running on a piece of a larger text. */
+interface SecretScanScope {
+	patterns: SecretPattern[];
+	pem: boolean;
+	base64: boolean;
+}
+
+const FULL_SCOPE: SecretScanScope = { patterns: SECRET_PATTERNS, pem: true, base64: true };
+
 /**
- * Find the first match that survives placeholder and validator checks. The
- * definition regex is cloned with a global flag so every candidate is examined,
- * not only the first one on the line.
+ * Checks that can match somewhere in `text`, or null when none can. Texts are scanned line by
+ * line, and a check that fails on the whole text fails on each line, so one pass here saves
+ * running every pattern on every line. That relies on the patterns having no `^` or `$`.
+ */
+function secretScanScope(text: string): SecretScanScope | null {
+	const patterns = SECRET_PATTERNS.filter((def) => text.search(def.pattern) !== -1);
+	const pem = text.includes("-----BEGIN ");
+	const base64 = !base64Candidates(text).next().done;
+	return patterns.length > 0 || pem || base64 ? { patterns, pem, base64 } : null;
+}
+
+/**
+ * Find the first match that survives placeholder and validator checks. Every
+ * candidate is examined, not only the first one on the line.
  */
 function findSecretMatch(def: SecretPattern, text: string): RegExpExecArray | null {
-	const flags = def.pattern.flags.includes("g") ? def.pattern.flags : `${def.pattern.flags}g`;
-	const pattern = new RegExp(def.pattern.source, flags);
+	def.pattern.lastIndex = 0;
 	for (;;) {
-		const match = pattern.exec(text);
+		const match = def.pattern.exec(text);
 		if (!match) return null;
 		// Zero-length matches would loop forever; advance and skip them.
 		if (match[0].length === 0) {
-			pattern.lastIndex++;
+			def.pattern.lastIndex++;
 			continue;
 		}
 		if (isPlaceholderToken(match[0])) continue;
@@ -654,10 +706,11 @@ function scanTextForSecrets(
 	text: string,
 	context: SecretContext,
 	budget: SecretScanBudget,
+	scope: SecretScanScope,
 	depth = 0
 ): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
-	for (const def of SECRET_PATTERNS) {
+	for (const def of scope.patterns) {
 		const match = findSecretMatch(def, text);
 		if (!match) continue;
 		const { severity, message } = classifySecret(def, match[0]);
@@ -670,18 +723,19 @@ function scanTextForSecrets(
 			...(context.source ? { source: context.source } : {})
 		});
 	}
-	for (const pem of inlinePemBlocks(text)) {
-		const finding = pemFinding(pem, context);
-		if (finding) findings.push(finding);
+	if (scope.pem) {
+		for (const pem of inlinePemBlocks(text)) {
+			const finding = pemFinding(pem, context);
+			if (finding) findings.push(finding);
+		}
 	}
 
-	if (depth >= 2) return findings;
+	if (depth >= 2 || !scope.base64) return findings;
 
 	let inspected = 0;
-	for (const candidate of text.matchAll(BASE64_CANDIDATE_RE)) {
+	for (const encoded of base64Candidates(text)) {
 		if (inspected >= MAX_BASE64_CANDIDATES_PER_TEXT || budget.base64Decodes <= 0) break;
 		inspected++;
-		const encoded = candidate[0]!;
 		if (encoded.length > MAX_BASE64_CANDIDATE) continue;
 		// SHA-1/SHA-256 hex digests are valid base64 and decode to binary; skip
 		// them to preserve budget for real candidates.
@@ -694,6 +748,7 @@ function scanTextForSecrets(
 				decoded,
 				{ ...context, suffix: `${context.suffix ?? ""} (base64 encoded)` },
 				budget,
+				FULL_SCOPE,
 				depth + 1
 			)
 		);
@@ -860,14 +915,25 @@ export function dedupeAndCapFindings(findings: SecurityFinding[]): SecurityFindi
 function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const budget: SecretScanBudget = { base64Decodes: MAX_BINARY_BASE64_DECODES };
+	let scope: SecretScanScope | null = null;
+	let batchEnd = 0;
 
 	for (let i = 0; i < strings.length; i++) {
+		if (i >= batchEnd) {
+			const batch = strings.slice(i, i + STRING_BATCH);
+			batchEnd = i + batch.length;
+			scope = secretScanScope(batch.map((entry) => entry.value).join("\n"));
+		}
+		if (scope === null) {
+			i = batchEnd - 1;
+			continue;
+		}
 		const entry = strings[i]!;
 
 		// ── PEM private key reassembly ──
 		// The header, base64 lines, and footer are separate null-terminated strings
 		// in the binary. Collect adjacent strings to reconstruct the full PEM block.
-		const pem = collectPemBlock(entry.value, (index) => strings[index]?.value, i);
+		const pem = scope.pem ? collectPemBlock(entry.value, (index) => strings[index]?.value, i) : null;
 		if (pem) {
 			const finding = pemFinding(pem, {
 				location: `offset=0x${entry.offset.toString(16)}`
@@ -878,7 +944,7 @@ function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 		}
 
 		findings.push(
-			...scanTextForSecrets(entry.value, { location: `offset=0x${entry.offset.toString(16)}` }, budget)
+			...scanTextForSecrets(entry.value, { location: `offset=0x${entry.offset.toString(16)}` }, budget, scope)
 		);
 	}
 
