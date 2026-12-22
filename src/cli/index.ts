@@ -3,28 +3,33 @@
  * AppInspect CLI
  *
  * Standalone headless entry point. Analyses a file and emits the full result
- * as JSON or the security findings as SARIF 2.1.0. Imports the analysis layer
- * directly — no Electron dependency.
+ * as JSON or the security findings as SARIF 2.1.0, or compares two versions of
+ * one. Imports the analysis layer directly — no Electron dependency.
  */
 
 import * as fs from "node:fs";
 import { version } from "../../package.json";
-import { AnalysisSession } from "../main/analysis/orchestrator";
+import { AnalysisSession, diffSessions, sectionsForDiff } from "../main/analysis/orchestrator";
+import { formatDiffLines } from "../main/export/diff-text";
 import { exportAnalysisChunks } from "../main/export/json";
 import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
 import { gatherChunks, writeFileChunks } from "../main/util/write-chunks";
 import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
+import { jsonChunks } from "../shared/json";
 import type { AnalysisResult } from "../shared/types";
 
 const FAIL_ON_LEVELS = ["critical", "warning", "info", "none"] as const;
 
 type FailOn = (typeof FAIL_ON_LEVELS)[number];
-type OutputFormat = "json" | "sarif";
+type OutputFormat = "json" | "sarif" | "text";
 
 export interface CliOptions {
 	file?: string;
+	/** Newer version to compare `file` with; set for the diff command only. */
+	newFile?: string;
+	command: "analyse" | "diff";
 	format: OutputFormat;
 	sections?: SectionName[];
 	binary?: number;
@@ -41,15 +46,19 @@ export interface CliOptions {
 export class UsageError extends Error {}
 
 const USAGE = `Usage: appinspect <file-or-folder> [options]
+       appinspect diff <old> <new> [options]
 
 Analyse an iOS/macOS binary (IPA, DEB, .app bundle, .xcframework, Mach-O, dylib, or
 static library), or scan a folder for binaries, static libraries and .deb packages.
+With diff, compare two versions of one and print a summary. Accepts --json, --section,
+--arch, --out, --no-clobber, --no-pretty and --quiet. To analyse a file that is itself
+called diff, write ./diff.
 
 Options:
-  --json                Emit the full analysis as JSON (default)
+  --json                Emit the full analysis (default), or the full diff, as JSON
   --sarif               Emit a SARIF 2.1.0 report of the security findings
   --section <name>      Analyse and emit only a section (repeatable), running
-                        just the parsers it needs. JSON output only:
+                        just the parsers it needs. JSON and diff output only:
                         overview|strings|headers|libraries|symbols|objc|swift|
                         entitlements|infoPlist|electron|hooks|security|files|size
   --binary <index>      Analyse a specific binary index instead of the main one
@@ -65,10 +74,15 @@ Options:
   --version             Print version
   --help, -h            Print this help`;
 
+/** Options that only make sense for the analysis of a single file. */
+const ANALYSE_ONLY_OPTIONS = ["--sarif", "--binary", "--fail-on"];
+
 /** Parse CLI arguments. Pure — throws UsageError on invalid input. */
 export function parseArgs(argv: string[]): CliOptions {
+	const isDiff = argv[0] === "diff";
 	const options: CliOptions = {
-		format: "json",
+		command: isDiff ? "diff" : "analyse",
+		format: isDiff ? "text" : "json",
 		noClobber: false,
 		pretty: true,
 		failOn: "none",
@@ -78,8 +92,9 @@ export function parseArgs(argv: string[]): CliOptions {
 	};
 	const sections: SectionName[] = [];
 
-	for (let i = 0; i < argv.length; i++) {
+	for (let i = isDiff ? 1 : 0; i < argv.length; i++) {
 		const arg = argv[i]!;
+		if (isDiff && ANALYSE_ONLY_OPTIONS.includes(arg)) throw new UsageError(`${arg} does not apply to diff`);
 		switch (arg) {
 			case "--json":
 				options.format = "json";
@@ -147,8 +162,9 @@ export function parseArgs(argv: string[]): CliOptions {
 			}
 			default:
 				if (arg.startsWith("-")) throw new UsageError(`Unknown option: ${arg}`);
-				if (options.file !== undefined) throw new UsageError(`Unexpected argument: ${arg}`);
-				options.file = arg;
+				if (options.file === undefined) options.file = arg;
+				else if (isDiff && options.newFile === undefined) options.newFile = arg;
+				else throw new UsageError(`Unexpected argument: ${arg}`);
 		}
 	}
 
@@ -159,6 +175,56 @@ export function parseArgs(argv: string[]): CliOptions {
 		options.sections = sections;
 	}
 	return options;
+}
+
+/** Write the output where `options` say. Returns the exit code. */
+async function writeOutput(output: Iterable<string>, options: CliOptions): Promise<number> {
+	if (options.out) {
+		try {
+			writeFileChunks(options.out, output, options.noClobber ? "wx" : "w");
+		} catch (err) {
+			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+			return 1;
+		}
+		return 0;
+	}
+	// Wait until the output is handed off: the caller exits the process
+	// right after, which would otherwise cut a large write to a pipe short.
+	for (const text of gatherChunks(output)) {
+		await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
+	}
+	return 0;
+}
+
+async function runDiff(
+	oldFile: string,
+	newFile: string,
+	options: CliOptions,
+	progress: (phase: string, percent: number) => void
+): Promise<number> {
+	const open = async (file: string, label: string) => {
+		const session = new AnalysisSession();
+		if (options.sections) session.setRequestedSections(sectionsForDiff(options.sections));
+		await session.analyseFile(file, (phase, percent) => progress(`${label}: ${phase}`, percent));
+		return session;
+	};
+	let output: Iterable<string>;
+	try {
+		const sessions = [await open(oldFile, "Old"), await open(newFile, "New")] as const;
+		const diff = await diffSessions(...sessions, { sections: options.sections, arch: options.arch }, progress);
+		output = (function* () {
+			if (options.format === "json") {
+				yield* jsonChunks(diff, options.pretty);
+				yield "\n";
+			} else {
+				for (const line of formatDiffLines(diff)) yield `${line}\n`;
+			}
+		})();
+	} catch (err) {
+		process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+		return 1;
+	}
+	return writeOutput(output, options);
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -180,13 +246,16 @@ async function main(argv: string[]): Promise<number> {
 		return 0;
 	}
 
-	const file = options.file;
-	if (!file) {
-		process.stderr.write(`error: no input file\n\n${USAGE}\n`);
+	const { file, newFile } = options;
+	if (!file || (options.command === "diff" && !newFile)) {
+		const missing =
+			options.command === "diff" ? "diff needs two files, the old one and the new one" : "no input file";
+		process.stderr.write(`error: ${missing}\n\n${USAGE}\n`);
 		return 2;
 	}
-	if (!fs.existsSync(file)) {
-		process.stderr.write(`error: file not found: ${file}\n`);
+	for (const input of newFile ? [file, newFile] : [file]) {
+		if (fs.existsSync(input)) continue;
+		process.stderr.write(`error: file not found: ${input}\n`);
 		return 2;
 	}
 
@@ -198,6 +267,8 @@ async function main(argv: string[]): Promise<number> {
 	const progress = options.quiet
 		? () => {}
 		: (phase: string, percent: number) => process.stderr.write(`${phase} (${percent}%)\n`);
+
+	if (newFile) return runDiff(file, newFile, options, progress);
 
 	const session = new AnalysisSession();
 	// With --binary, only that binary has to contain the --arch slice, not the main one.
@@ -231,20 +302,8 @@ async function main(argv: string[]): Promise<number> {
 		}
 		yield "\n";
 	};
-	if (options.out) {
-		try {
-			writeFileChunks(options.out, output(), options.noClobber ? "wx" : "w");
-		} catch (err) {
-			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
-			return 1;
-		}
-	} else {
-		// Wait until the output is handed off: the caller exits the process
-		// right after, which would otherwise cut a large write to a pipe short.
-		for (const text of gatherChunks(output())) {
-			await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
-		}
-	}
+	const exitCode = await writeOutput(output(), options);
+	if (exitCode !== 0) return exitCode;
 
 	if (options.failOn !== "none" && findingsAtOrAbove(result.security.findings, options.failOn) > 0) {
 		return 3;

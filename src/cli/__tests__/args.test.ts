@@ -96,4 +96,23 @@ describe("parseArgs", () => {
 		expect(parseArgs(["--help"]).help).toBe(true);
 		expect(parseArgs(["--version"]).version).toBe(true);
 	});
+
+	it("reads two files after diff, printing text unless told otherwise", () => {
+		const options = parseArgs(["diff", "old.ipa", "--section", "swift", "new.ipa", "--arch", "arm64"]);
+		expect(options).toMatchObject({ command: "diff", file: "old.ipa", newFile: "new.ipa", format: "text" });
+		expect(options.sections).toEqual(["swift"]);
+		expect(parseArgs(["diff", "old.ipa", "new.ipa", "--json"]).format).toBe("json");
+		expect(() => parseArgs(["diff", "a", "b", "c"])).toThrow(UsageError);
+	});
+
+	it("rejects options that only apply to one file with diff", () => {
+		for (const args of [["--sarif"], ["--binary", "1"], ["--fail-on", "info"]]) {
+			expect(() => parseArgs(["diff", "old.ipa", "new.ipa", ...args])).toThrow("does not apply to diff");
+		}
+	});
+
+	it("still analyses a file called diff when given as a path", () => {
+		expect(parseArgs(["./diff"])).toMatchObject({ command: "analyse", file: "./diff" });
+		expect(parseArgs(["diff", "./diff", "diff"])).toMatchObject({ file: "./diff", newFile: "diff" });
+	});
 });

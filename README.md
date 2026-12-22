@@ -52,6 +52,7 @@ File type is detected automatically by magic bytes.
 - **Security scan** — 20+ credential/secret patterns (AWS, GitHub, Stripe, SendGrid, Twilio, Slack, Discord webhooks, Azure Storage, Supabase `service_role`, Google/Firebase, OpenAI, Anthropic, JWTs, bearer tokens, private keys including PKCS#8, OpenSSH, encrypted and PGP, database URIs, hardcoded passwords), also checks base64-encoded text (including secrets embedded in larger blobs and double encoding), dedupes findings and caps each category with an "N omitted" note so a bundled SDK cannot flood the report, and scans bundle files (JS bundles, JSON configs, `.pem`/`.key`/`.p8` key files). Evidence is capped per pattern to bound how much of a secret reaches reports. Flags leaked build artifacts: DWARF debug info and retained debug symbols, developer source paths embedded in strings, and shipped source maps / Swift module interfaces / bitcode symbol maps. For Electron bundles it also flags runtime API misuse, dangerous command-line switches and debug flags, and remote content loaded over cleartext HTTP
 - **Function attribution** — security findings show which function references the flagged string (xref analysis for ARM64, ARM32/THUMB, x86_64, and x86, runs lazily only when needed)
 - **Cross-tab security references** — click a finding's function name, source path, string offset, or Electron fuse to jump to the matching item in Symbols, Files, Strings (falling back to Hex), Electron, or the Overview hardening card; ⌥-click copies the reference instead
+- **Version diff** — compare two versions of an app or binary from the [CLI](#comparing-two-versions): libraries, strings, symbols, Objective-C and Swift types down to their members, entitlements, Info.plist, hardening, hooks, security findings, files and size, for every binary in the package. Types an obfuscator renamed are matched by structure, so they show as likely renamed rather than as removed and added
 - **JSON export** — export all analysis data or just the sections you tick, filename derived from the analysed app
 - **ObjC header export** — write a `.h` file for every class, category (`Class+Category.h`), and protocol in the active binary to a folder of your choice, with properties, instance variables, and methods reconstructed, system framework imports, and forward declarations
 - **Drag-and-drop** — drop files or folders onto the window to start analysis
@@ -212,7 +213,7 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 
 ## CLI
 
-AppInspect also ships a standalone command-line entry point for headless and scripted use (CI, batch triage). It runs under Bun with no GUI or Electron, and emits either the full analysis as JSON or the security findings as a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) report.
+AppInspect also ships a standalone command-line entry point for headless and scripted use (CI, batch triage). It runs under Bun with no GUI or Electron, and emits the full analysis as JSON, the security findings as a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) report, or a comparison of two versions as text or JSON.
 
 ### Build
 
@@ -231,6 +232,7 @@ bun run cli -- /path/App.ipa --json --no-pretty --out analysis.json
 bun run cli -- /path/App.ipa --binary 1 --json        # analyse a specific binary
 bun run cli -- /path/App.ipa --arch x86_64 --json     # analyse the x86_64 slice
 bun run cli -- /path/App.ipa --binary 1 --arch arm64e --sarif  # both are composable
+bun run cli -- diff /path/Old.ipa /path/New.ipa       # compare two versions
 ```
 
 `appinspect <file> [options]`
@@ -249,13 +251,25 @@ bun run cli -- /path/App.ipa --binary 1 --arch arm64e --sarif  # both are compos
 | `--quiet` | Suppress progress output on stderr |
 | `--version` / `--help` | Print version / usage |
 
+### Comparing two versions
+
+`appinspect diff <old> <new> [options]`
+
+Prints what was added, removed, changed and renamed between two files of any supported kind, with long lists cut short. `--json` emits everything instead. `--section`, `--arch`, `--out`, `--no-clobber`, `--no-pretty` and `--quiet` work as above; `--sarif`, `--binary` and `--fail-on` do not apply. To analyse a file that is itself called `diff`, write `./diff`.
+
+- Main executables are compared with each other, and other binaries with the one at the same path, or the only one of that name. Each pair is compared on an architecture both have, arm64 if possible; it is an error when no pair has one
+- Addresses, offsets and order are ignored. A changed UUID is shown but not counted
+- Types whose names differ are paired when their members, conformances and use by other types single them out, and reported as likely renamed. Types that look too alike for that are listed together as renamed but not paired, and only a difference in their number counts as added or removed
+- Strings, Objective-C and Swift are skipped for a binary that is encrypted in either version
+- The app's own Info.plist is compared key by key; those of frameworks and extensions are compared as files
+
 ### Output & exit codes
 
 The machine-readable payload goes to stdout (or `--out <path>`); progress goes to stderr and is suppressed by `--quiet`.
 
 | Exit code | Meaning |
 |-----------|---------|
-| `0` | Success, or no findings at/above `--fail-on` |
+| `0` | Success, or no findings at/above `--fail-on`. A diff exits 0 whether or not there are differences |
 | `1` | Analysis failure |
 | `2` | Usage error (unknown flags, missing file) |
 | `3` | A finding at/above `--fail-on` exists |
@@ -264,12 +278,12 @@ The machine-readable payload goes to stdout (or `--out <path>`); progress goes t
 
 ```
 src/
-  cli/               # Standalone CLI (JSON and SARIF output)
+  cli/               # Standalone CLI (JSON and SARIF output, version diff)
   main/              # Electron main process
-    analysis/        # Orchestrator, security scan engine
+    analysis/        # Orchestrator, security scan engine, version diff
     deb/             # DEB archive extraction
     electron/        # Electron detection, ASAR parsing, fuse + archive scanning
-    export/          # JSON, SARIF and ObjC header export
+    export/          # JSON, SARIF, ObjC header and diff text export
     ipc/             # IPC handlers
     ipa/             # IPA extraction
     static-library/  # Static library (.a) archive parsing

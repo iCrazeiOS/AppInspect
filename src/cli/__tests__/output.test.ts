@@ -111,4 +111,40 @@ describe("CLI output", () => {
 		expect(version).toBe("1.2");
 		expect(Object.keys(data)).toEqual(["headers"]);
 	});
+
+	it("exits 0 for a diff with differences, 1 when nothing can be compared and 2 for a missing file", async () => {
+		const write = (name: string, text: string, cputype = CPU_TYPE_ARM64) => {
+			const data = new TextEncoder().encode(`${text}\0`);
+			const { buffer } = buildObjectFile({
+				cputype,
+				sections: [{ segname: "__TEXT", sectname: "__cstring", data }]
+			});
+			const file = path.join(dir, name);
+			fs.writeFileSync(file, new Uint8Array(buffer));
+			return file;
+		};
+		const run = async (...args: string[]) => {
+			const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), "diff", ...args, "--quiet"], {
+				stdout: "pipe",
+				stderr: "pipe"
+			});
+			const [stdout, stderr] = await Promise.all([proc.stdout, proc.stderr].map((s) => new Response(s).text()));
+			return { code: await proc.exited, stdout: stdout!, stderr: stderr! };
+		};
+		const old = write("v1.o", "shared text \u001b[31m");
+		const next = write("v2.o", "other text \u001b[31m");
+
+		const text = await run(old, next);
+		expect(text.code).toBe(0);
+		expect(text.stdout).toContain("+ other text");
+		expect(text.stdout).not.toContain("\u001b");
+
+		const json = await run(old, next, "--json", "--section", "strings");
+		expect(JSON.parse(json.stdout)).toMatchObject({ sections: ["strings"], counts: { added: 1, removed: 1 } });
+
+		const mismatch = await run(old, write("intel.o", "shared text", CPU_TYPE_X86_64));
+		expect(mismatch.code).toBe(1);
+		expect(mismatch.stderr).toContain("the old one has arm64, the new one x86_64");
+		expect((await run(old, path.join(dir, "absent"))).code).toBe(2);
+	});
 });
