@@ -3,6 +3,7 @@ import {
 	archMatches,
 	CPU_TYPE_ARM,
 	CPU_TYPE_ARM64,
+	CPU_TYPE_ARM64_32,
 	CPU_TYPE_X86,
 	CPU_TYPE_X86_64,
 	describeArchs,
@@ -26,6 +27,11 @@ describe("parseArch", () => {
 	it("resolves arm64e.x1 checked-pointer-arithmetic slices", () => {
 		expect(parseArch("arm64e.x1")).toEqual({ cpuType: CPU_TYPE_ARM64, cpuSubtype: 12 });
 		expect(parseArch("ARM64E.X1")).toEqual({ cpuType: CPU_TYPE_ARM64, cpuSubtype: 12 });
+	});
+
+	it("resolves the watchOS architecture", () => {
+		expect(parseArch("arm64_32")).toEqual({ cpuType: CPU_TYPE_ARM64_32 });
+		expect(formatArch(CPU_TYPE_ARM64_32, 1)).toBe("arm64_32");
 	});
 
 	it("accepts aliases", () => {

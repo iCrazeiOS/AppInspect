@@ -3,7 +3,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { buildFixupMap, DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_START_NONE } from "../chained-fixups";
+import {
+	buildFixupMap,
+	DYLD_CHAINED_PTR_32,
+	DYLD_CHAINED_PTR_64_OFFSET,
+	DYLD_CHAINED_PTR_START_NONE
+} from "../chained-fixups";
 import type { Segment64 } from "../load-commands";
 
 // ── Fixture Helpers ──────────────────────────────────────────────────
@@ -544,6 +549,51 @@ describe("chained-fixups", () => {
 				// Auth binds have no addend field of their own
 				expect(result.bindMap.get(segOffset + 8)!.addend).toBe(16n);
 			});
+		});
+
+		it("walks 32-bit chains, including pages with several and biased integers", () => {
+			const segmentOffset = 0x4000;
+			const maxPointer = 0x100000;
+			const bias = (0x04000000 + maxPointer) / 2;
+			const buf = buildFixupFixture({
+				dataOffset: 0x100,
+				// The page holds two chains, whose starts follow page_starts[] in entries 1 and 2
+				segmentFixups: [
+					{
+						segmentOffset,
+						pageSize: 0x1000,
+						pages: [{ startOffset: 0x8001 }, { startOffset: 0x10 }, { startOffset: 0x8200 }]
+					}
+				],
+				totalSegCount: 1,
+				segSlots: [0],
+				imports: [{ lib_ordinal: 1, weak: false, symbolName: "_imported" }],
+				pointerFormat: DYLD_CHAINED_PTR_32
+			});
+			const view = new DataView(buf);
+			const startsInSegment = 0x100 + 28 + 8;
+			view.setUint32(startsInSegment + 16, maxPointer, true);
+			view.setUint16(startsInSegment + 20, 1, true); // page_count
+			view.setUint32(segmentOffset + 0x10, 0x1234 | (2 << 26), true);
+			view.setUint32(segmentOffset + 0x18, (0x80000000 | (1 << 26) | (5 << 20)) >>> 0, true);
+			view.setUint32(segmentOffset + 0x1c, maxPointer + 8 + bias, true);
+			view.setUint32(segmentOffset + 0x200, 0x5678, true);
+
+			const { rebaseMap, bindMap } = buildFixupMap(
+				buf,
+				0x100,
+				0x200,
+				[dummySegment("__DATA", BigInt(segmentOffset))],
+				true
+			);
+			expect([...rebaseMap]).toEqual([
+				[segmentOffset + 0x10, 0x1234n],
+				[segmentOffset + 0x1c, BigInt(maxPointer + 8)],
+				[segmentOffset + 0x200, 0x5678n]
+			]);
+			expect([...bindMap]).toEqual([
+				[segmentOffset + 0x18, expect.objectContaining({ symbolName: "_imported", addend: 5n })]
+			]);
 		});
 
 		it("skips pages with DYLD_CHAINED_PTR_START_NONE", () => {

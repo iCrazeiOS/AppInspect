@@ -26,6 +26,7 @@ export const FAT_CIGAM = 0xbebafeca; // Fat binary, little-endian (rare)
 export {
 	CPU_TYPE_ARM,
 	CPU_TYPE_ARM64,
+	CPU_TYPE_ARM64_32,
 	CPU_TYPE_X86,
 	CPU_TYPE_X86_64
 } from "../../shared/arch";

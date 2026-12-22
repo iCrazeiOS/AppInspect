@@ -32,13 +32,10 @@
  * Reference: <mach-o/reloc.h>, <mach-o/arm64/reloc.h>, <mach-o/x86_64/reloc.h>.
  */
 
-import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../../shared/arch";
+import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_ARM64_32, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../../shared/arch";
 import type { BindEntry } from "./classic-fixups";
 import type { LoadCommandsResult, Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
-
-/** CPU_TYPE_ARM64_32 (watchOS): arm64 instructions and relocations, 32-bit pointers. */
-const CPU_TYPE_ARM64_32 = 0x0200000c;
 
 // Generic relocation_info layout (little-endian bitfields)
 const RELOC_SIZE = 8;

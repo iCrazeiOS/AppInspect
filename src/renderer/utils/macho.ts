@@ -7,6 +7,7 @@ import {
 	CPU_SUBTYPE_X86_64_H,
 	CPU_TYPE_ARM,
 	CPU_TYPE_ARM64,
+	CPU_TYPE_ARM64_32,
 	CPU_TYPE_X86,
 	CPU_TYPE_X86_64
 } from "../../shared/arch";
@@ -15,7 +16,8 @@ export const CPU_TYPE_NAMES: Record<number, string> = {
 	[CPU_TYPE_X86]: "x86",
 	[CPU_TYPE_ARM]: "ARM",
 	[CPU_TYPE_X86_64]: "x86_64",
-	[CPU_TYPE_ARM64]: "ARM64"
+	[CPU_TYPE_ARM64]: "ARM64",
+	[CPU_TYPE_ARM64_32]: "ARM64_32"
 };
 
 /** LC_BUILD_VERSION platform constants */

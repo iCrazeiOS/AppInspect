@@ -101,6 +101,9 @@ export interface ObjCMetadata {
 /** Mask to strip low 3 flag bits from ObjC data pointers. */
 const POINTER_MASK = ~0x7n;
 
+/** As POINTER_MASK, for the class data pointers of 32-bit binaries, where Swift classes set the low two bits. */
+const POINTER_MASK_32 = ~0x3n;
+
 // ── 32-bit vs 64-bit struct sizes and offsets ────────────────────────
 
 // class_t layout:
@@ -1603,7 +1606,7 @@ function readClassNameAt(
 	const roNameOffset = is64Bit ? CLASS_RO_NAME_OFFSET_64 : CLASS_RO_NAME_OFFSET_32;
 
 	let dataVmaddr = resolvePointer(view, classFileOffset + dataOffset, rebaseMap, le, segments, is64Bit);
-	if (is64Bit) dataVmaddr = dataVmaddr & POINTER_MASK;
+	dataVmaddr = dataVmaddr & (is64Bit ? POINTER_MASK : POINTER_MASK_32);
 	if (dataVmaddr === 0n) return "";
 
 	const roFileOffset = vmaddrToFileOffset(dataVmaddr, segments);
@@ -1689,10 +1692,7 @@ function parseClass(
 
 	const dataFieldOffset = classFileOffset + dataOffset;
 	let dataVmaddr = resolvePointer(view, dataFieldOffset, rebaseMap, le, segments, is64Bit);
-	// Only strip low 3 flag bits on 64-bit (tagged pointers); 32-bit uses direct pointers
-	if (is64Bit) {
-		dataVmaddr = dataVmaddr & POINTER_MASK;
-	}
+	dataVmaddr = dataVmaddr & (is64Bit ? POINTER_MASK : POINTER_MASK_32);
 
 	if (dataVmaddr === 0n) return null;
 
@@ -1759,9 +1759,7 @@ function parseClass(
 		const metaclassOff = vmaddrToFileOffset(isaVmaddr, segments);
 		if (metaclassOff !== null && metaclassOff + classSize <= view.byteLength) {
 			let metaDataVmaddr = resolvePointer(view, metaclassOff + dataOffset, rebaseMap, le, segments, is64Bit);
-			if (is64Bit) {
-				metaDataVmaddr = metaDataVmaddr & POINTER_MASK;
-			}
+			metaDataVmaddr = metaDataVmaddr & (is64Bit ? POINTER_MASK : POINTER_MASK_32);
 			if (metaDataVmaddr !== 0n) {
 				const metaRoOff = vmaddrToFileOffset(metaDataVmaddr, segments);
 				if (metaRoOff !== null && metaRoOff + minRoSize <= view.byteLength) {

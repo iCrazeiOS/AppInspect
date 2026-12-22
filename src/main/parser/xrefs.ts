@@ -9,7 +9,7 @@
 
 import { fileOffsetToVmaddr, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
-import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "./macho";
+import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_ARM64_32, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "./macho";
 import type { SymbolEntry } from "./symbols";
 import { readULEB128 } from "./symbols";
 
@@ -899,6 +899,7 @@ export function buildStringXrefMap(
 	// Dispatch to architecture-specific scanner
 	switch (cputype) {
 		case CPU_TYPE_ARM64:
+		case CPU_TYPE_ARM64_32:
 			scanARM64(ctx);
 			break;
 		case CPU_TYPE_X86_64:

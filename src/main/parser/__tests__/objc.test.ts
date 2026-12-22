@@ -389,6 +389,20 @@ describe("objc", () => {
 			expect(result.classes[0]!.name).toBe("FlaggedClass");
 		});
 
+		it("strips the Swift flags from a 32-bit class's data pointer", () => {
+			const buf = new ArrayBuffer(0x5000);
+			const view = new DataView(buf);
+			view.setUint32(0, 0x1000, true);
+			view.setUint32(0x1000 + 16, 0x2004 | 0x2, true); // data, only 4-byte aligned
+			view.setUint32(0x2004 + 16, 0x3000, true); // name
+			writeCString(view, 0x3000, "SwiftClass");
+
+			const classlist = makeSection("__DATA", "__objc_classlist", 0n, 4n, 0);
+			const segments = [makeSegment("__DATA", 0n, 0x5000n, 0n, 0x5000n)];
+			const result = extractObjCMetadata(buf, [classlist], segments, new Map(), true, false);
+			expect(result.classes.map((c) => c.name)).toEqual(["SwiftClass"]);
+		});
+
 		it("handles relative method lists", () => {
 			const buf = new ArrayBuffer(0x6000);
 			const view = new DataView(buf);

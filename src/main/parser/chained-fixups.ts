@@ -3,8 +3,8 @@
  *
  * Parses the dyld chained fixups data structure to resolve rebased pointers
  * and bind entries in __DATA segments. Supports DYLD_CHAINED_PTR_ARM64E (1),
- * DYLD_CHAINED_PTR_64 (2), DYLD_CHAINED_PTR_64_OFFSET (6), DYLD_CHAINED_PTR_ARM64E_USERLAND (9)
- * and DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12).
+ * DYLD_CHAINED_PTR_64 (2), DYLD_CHAINED_PTR_32 (3), DYLD_CHAINED_PTR_64_OFFSET (6),
+ * DYLD_CHAINED_PTR_ARM64E_USERLAND (9) and DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12).
  *
  * Reference: <mach-o/fixup-chains.h> in the macOS SDK.
  */
@@ -21,6 +21,9 @@ export const DYLD_CHAINED_PTR_ARM64E = 1;
 /** Pointer format: DYLD_CHAINED_PTR_64 (absolute vmaddr targets) */
 export const DYLD_CHAINED_PTR_64 = 2;
 
+/** Pointer format: DYLD_CHAINED_PTR_32 (32-bit pointers, absolute vmaddr targets) */
+export const DYLD_CHAINED_PTR_32 = 3;
+
 /** Pointer format: DYLD_CHAINED_PTR_64_OFFSET (image-base-relative targets) */
 export const DYLD_CHAINED_PTR_64_OFFSET = 6;
 
@@ -33,8 +36,17 @@ export const DYLD_CHAINED_PTR_ARM64E_USERLAND24 = 12;
 /** Sentinel: no fixups in this page */
 export const DYLD_CHAINED_PTR_START_NONE = 0xffff;
 
+/** Flag: the page has several chains, and the other bits index their starts in page_starts[] */
+const DYLD_CHAINED_PTR_START_MULTI = 0x8000;
+
+/** Flag: last chain start of a page that has several */
+const DYLD_CHAINED_PTR_START_LAST = 0x8000;
+
 /** Stride for DYLD_CHAINED_PTR_64 and DYLD_CHAINED_PTR_64_OFFSET */
 const STRIDE_64 = 4;
+
+/** Stride for DYLD_CHAINED_PTR_32 */
+const STRIDE_32 = 4;
 
 /** Stride for the arm64e formats */
 const STRIDE_ARM64E = 8;
@@ -307,6 +319,62 @@ function walkChainArm64e(
 }
 
 /**
+ * Walk a DYLD_CHAINED_PTR_32 fixup chain (4 bytes per entry). Chains also thread through
+ * plain integers, stored with a bias that puts them above `maxValidPointer`.
+ */
+function walkChain32(
+	view: DataView,
+	startOffset: number,
+	le: boolean,
+	imports: ChainedImport[],
+	rebaseMap: Map<number, bigint>,
+	bindMap: Map<number, BindEntry>,
+	maxValidPointer: number
+): void {
+	const bias = Math.floor((0x04000000 + maxValidPointer) / 2);
+	let currentOffset = startOffset;
+
+	while (currentOffset + 4 <= view.byteLength) {
+		if (rebaseMap.has(currentOffset) || bindMap.has(currentOffset)) break;
+
+		const raw = view.getUint32(currentOffset, le);
+		if (raw >>> 31 === 1) {
+			// Bind: ordinal(20) | addend(6) | next(5) | bind(1)
+			bindMap.set(currentOffset, bindEntry(imports, raw & 0xfffff, BigInt((raw >>> 20) & 0x3f)));
+		} else {
+			// Rebase: target(26) | next(5) | bind(1)
+			const target = raw & 0x3ffffff;
+			rebaseMap.set(currentOffset, BigInt(target > maxValidPointer ? (target - bias) >>> 0 : target));
+		}
+
+		const next = (raw >>> 26) & 0x1f;
+		if (next === 0) break;
+		currentOffset += next * STRIDE_32;
+	}
+}
+
+/** Offsets within a page of its chain starts; pages with several list them after page_starts[]. */
+function pageChainStarts(
+	view: DataView,
+	pageStartsOffset: number,
+	pageStart: number,
+	fixupsEnd: number,
+	le: boolean
+): number[] {
+	if (pageStart === DYLD_CHAINED_PTR_START_NONE) return [];
+	if ((pageStart & DYLD_CHAINED_PTR_START_MULTI) === 0) return [pageStart];
+
+	const starts: number[] = [];
+	let offset = pageStartsOffset + (pageStart & ~DYLD_CHAINED_PTR_START_MULTI) * 2;
+	for (; offset + 2 <= fixupsEnd; offset += 2) {
+		const start = view.getUint16(offset, le);
+		starts.push(start & ~DYLD_CHAINED_PTR_START_LAST);
+		if ((start & DYLD_CHAINED_PTR_START_LAST) !== 0) break;
+	}
+	return starts;
+}
+
+/**
  * Build fixup maps from the LC_DYLD_CHAINED_FIXUPS data.
  *
  * @param buffer               The full Mach-O file buffer
@@ -407,24 +475,33 @@ export function buildFixupMap(
 			fmt === DYLD_CHAINED_PTR_ARM64E ||
 			fmt === DYLD_CHAINED_PTR_ARM64E_USERLAND ||
 			fmt === DYLD_CHAINED_PTR_ARM64E_USERLAND24;
-		if (!arm64e && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) continue;
+		const is32 = fmt === DYLD_CHAINED_PTR_32;
+		if (!arm64e && !is32 && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) continue;
 
 		for (let pageIdx = 0; pageIdx < startsInSeg.page_count; pageIdx++) {
 			const pageStart = startsInSeg.page_starts[pageIdx]!;
 
-			// Skip pages with no fixups
-			if (pageStart === DYLD_CHAINED_PTR_START_NONE) continue;
-
 			// segment_offset is a VM offset from the image base; seg_info_offset[] is indexed in
 			// segment load-command order, so take that segment's file offset when we have it
 			const segFileOffset = Number(segments[segIdx]?.fileoff ?? startsInSeg.segment_offset);
-			const firstFixupOffset = segFileOffset + pageIdx * startsInSeg.page_size + pageStart;
+			const pageOffset = segFileOffset + pageIdx * startsInSeg.page_size;
+
+			if (is32) {
+				for (const start of pageChainStarts(view, startsInSegOffset + 22, pageStart, fixupsEnd, le)) {
+					const maxPointer = startsInSeg.max_valid_pointer;
+					walkChain32(view, pageOffset + start, le, imports, rebaseMap, bindMap, maxPointer);
+				}
+				continue;
+			}
+
+			// Skip pages with no fixups
+			if (pageStart === DYLD_CHAINED_PTR_START_NONE) continue;
 
 			if (arm64e) {
-				walkChainArm64e(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase, fmt);
+				walkChainArm64e(view, pageOffset + pageStart, le, imports, rebaseMap, bindMap, imageBase, fmt);
 			} else {
 				const isOffset = fmt === DYLD_CHAINED_PTR_64_OFFSET;
-				walkChain(view, firstFixupOffset, le, imports, rebaseMap, bindMap, imageBase, isOffset);
+				walkChain(view, pageOffset + pageStart, le, imports, rebaseMap, bindMap, imageBase, isOffset);
 			}
 		}
 	}

@@ -11,6 +11,8 @@ export const CPU_TYPE_X86 = 0x00000007;
 export const CPU_TYPE_ARM = 0x0000000c;
 export const CPU_TYPE_X86_64 = 0x01000007;
 export const CPU_TYPE_ARM64 = 0x0100000c;
+/** watchOS: arm64 instructions with 32-bit pointers. */
+export const CPU_TYPE_ARM64_32 = 0x0200000c;
 
 export const CPU_SUBTYPE_ARM64_V8 = 1;
 export const CPU_SUBTYPE_ARM64E = 2;
@@ -29,7 +31,8 @@ const CPU_TYPE_NAMES: Record<number, string> = {
 	[CPU_TYPE_X86]: "x86",
 	[CPU_TYPE_ARM]: "arm",
 	[CPU_TYPE_X86_64]: "x86_64",
-	[CPU_TYPE_ARM64]: "arm64"
+	[CPU_TYPE_ARM64]: "arm64",
+	[CPU_TYPE_ARM64_32]: "arm64_32"
 };
 
 const CPU_SUBTYPE_NAMES: Record<string, string> = {
@@ -55,7 +58,8 @@ export const ARCH_NAMES = [
 	"arm64",
 	"arm64v8",
 	"arm64e",
-	"arm64e.x1"
+	"arm64e.x1",
+	"arm64_32"
 ] as const;
 
 /** Aliases that resolve to one of the canonical names. */
@@ -76,7 +80,8 @@ const ARCH_BY_NAME: Record<string, ArchPreference> = {
 	arm64: { cpuType: CPU_TYPE_ARM64 },
 	arm64v8: { cpuType: CPU_TYPE_ARM64, cpuSubtype: CPU_SUBTYPE_ARM64_V8 },
 	arm64e: { cpuType: CPU_TYPE_ARM64, cpuSubtype: CPU_SUBTYPE_ARM64E },
-	"arm64e.x1": { cpuType: CPU_TYPE_ARM64, cpuSubtype: CPU_SUBTYPE_ARM64E_X1 }
+	"arm64e.x1": { cpuType: CPU_TYPE_ARM64, cpuSubtype: CPU_SUBTYPE_ARM64E_X1 },
+	arm64_32: { cpuType: CPU_TYPE_ARM64_32 }
 };
 
 /** Parse an architecture name (case-insensitive). Returns null when unknown. */
