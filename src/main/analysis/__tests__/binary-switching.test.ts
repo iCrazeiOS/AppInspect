@@ -142,7 +142,7 @@ describe("DEB packages", () => {
 	/** Run `check` on a session that has opened a DEB of the files under `dir`. */
 	async function withDeb(dir: string, check: (session: AnalysisSession) => Promise<void>): Promise<void> {
 		const tarPath = path.join(root, `${dir}.tar`);
-		execFileSync("tar", ["cf", tarPath, "-C", path.join(root, dir), "."]);
+		execFileSync("tar", ["cf", `${dir}.tar`, "-C", dir, "."], { cwd: root });
 		const debPath = write(
 			`${dir}.deb`,
 			arArchive([
