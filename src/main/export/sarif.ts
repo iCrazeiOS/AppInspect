@@ -106,8 +106,12 @@ function artifactPath(
 	const { bundlePath, binaries } = result.overview.ipa;
 	const file = finding.path ?? finding.source;
 	if (file === undefined) return { path: binaryPath, binary: true };
-	const path = join(bundlePath, file);
-	return { path, binary: binaries.some((entry) => entry.path === path) };
+	const artifact = join(bundlePath, file);
+	const normalized = artifact.replace(/\\/g, "/");
+	return {
+		path: artifact,
+		binary: binaries.some((entry) => entry.path.replace(/\\/g, "/") === normalized)
+	};
 }
 
 function buildLocation(finding: SecurityFinding, result: AnalysisResult, binaryPath: string): SarifLocation {

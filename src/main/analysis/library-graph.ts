@@ -98,9 +98,11 @@ function isLinkTarget(binary: BinaryInfo, libName: string): boolean {
 
 /** How many leading path components two paths share. */
 function sharedDepth(a: string, b: string): number {
-	const other = b.split(path.sep);
-	const differs = a.split(path.sep).findIndex((part, i) => part !== other[i]);
-	return differs === -1 ? other.length : differs;
+	const parts = a.split(/[\\/]/);
+	const other = b.split(/[\\/]/);
+	let shared = 0;
+	while (shared < parts.length && shared < other.length && parts[shared] === other[shared]) shared++;
+	return shared;
 }
 
 /**
