@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache, extractToCache, getCacheInfo, pruneCache } from "../cache";
+import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../../parser/swift-small-strings";
+import { cachedSwiftSmallStrings, clearCache, extractToCache, getCacheInfo, pruneCache } from "../cache";
 
 const tempDirs: string[] = [];
 
@@ -167,20 +168,104 @@ describe("extractToCache", () => {
 	});
 });
 
+describe("cachedSwiftSmallStrings", () => {
+	const slice = { offset: 0, size: 0, cputype: 0x0100000c, cpusubtype: 0 };
+	const hits: SmallStringHit[] = [
+		{ value: "alpha", offset: 4, source: SMALL_STRING_CODE_SOURCE },
+		{ value: "beta", offset: 8, source: SMALL_STRING_SOURCE }
+	];
+
+	function setup() {
+		const cacheDir = path.join(makeTempDir(), "cache");
+		const binary = path.join(makeTempDir(), "Binary");
+		fs.writeFileSync(binary, Buffer.from("binary bytes"));
+		return { cacheDir, binary };
+	}
+
+	it("reuses the cached hits when metadata and content hash match", () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = () => {
+			scans++;
+			return hits;
+		};
+
+		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(scans).toBe(1);
+		expect(fs.readdirSync(cacheDir)).toHaveLength(1);
+	});
+
+	it("rescans when metadata matches but the content hash differs", () => {
+		const { cacheDir, binary } = setup();
+		const firstBuffer = new Uint8Array(16).fill(1).buffer;
+		const secondBuffer = new Uint8Array(16).fill(2).buffer;
+		const replacement: SmallStringHit[] = [{ value: "changed", offset: 12, source: SMALL_STRING_CODE_SOURCE }];
+		let scans = 0;
+		const scan = () => {
+			scans++;
+			return scans === 1 ? hits : replacement;
+		};
+
+		expect(cachedSwiftSmallStrings(binary, slice, firstBuffer, scan, cacheDir)).toEqual(hits);
+		expect(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir)).toEqual(replacement);
+		expect(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir)).toEqual(replacement);
+		expect(scans).toBe(2);
+	});
+
+	it("misses when the metadata key changes", () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = () => {
+			scans++;
+			return hits;
+		};
+
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		fs.utimesSync(binary, new Date(), new Date(Date.now() + 5000));
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		expect(scans).toBe(2);
+	});
+
+	it("repairs corrupt cache entries", () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = () => {
+			scans++;
+			return hits;
+		};
+
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		const entry = path.join(cacheDir, fs.readdirSync(cacheDir)[0]!);
+		fs.writeFileSync(entry, "{not json");
+		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(scans).toBe(2);
+	});
+});
+
 describe("pruneCache", () => {
 	it("removes stale temp directories and old entries, keeps fresh ones", () => {
 		const base = makeTempDir();
 		makeEntry(base, "aaa-tmp-1", [10]);
 		makeEntry(base, "bbb-tmp-2", [10]);
 		const old = makeEntry(base, "ccc", [10]);
+		const oldFile = path.join(base, "scan-old.json");
+		const freshFile = path.join(base, "scan-fresh.json");
+		fs.writeFileSync(oldFile, "{}");
+		fs.writeFileSync(freshFile, "{}");
 
 		const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
 		const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
 		fs.utimesSync(path.join(base, "aaa-tmp-1"), hourAgo, hourAgo);
 		fs.utimesSync(old, eightDaysAgo, eightDaysAgo);
+		fs.utimesSync(oldFile, eightDaysAgo, eightDaysAgo);
 
 		pruneCache(7, base);
 
-		expect(fs.readdirSync(base)).toEqual(["bbb-tmp-2"]);
+		expect(fs.readdirSync(base).sort()).toEqual(["bbb-tmp-2", "scan-fresh.json"]);
 	});
 });

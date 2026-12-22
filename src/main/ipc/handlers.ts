@@ -552,7 +552,7 @@ export function registerIPCHandlers(): void {
 			const { response } = await dialog.showMessageBox(senderWindow(event), {
 				type: "warning",
 				title: "Clear cache",
-				message: `Clear ${formatSize(preview.removedBytes)} of cached extractions?`,
+				message: `Clear ${formatSize(preview.removedBytes)} of cached data?`,
 				detail:
 					`${formatCount(preview.removedEntries, "entry", "entries")} will be removed.` +
 					(preview.keptInUse

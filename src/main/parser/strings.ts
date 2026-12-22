@@ -16,7 +16,7 @@
 import { vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM64 } from "./macho";
-import { scanSwiftSmallStrings } from "./swift-small-strings";
+import { type SmallStringHit, scanSwiftSmallStrings } from "./swift-small-strings";
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -240,6 +240,8 @@ export interface ExtractStringsOptions {
 	functionStarts?: readonly bigint[];
 	/** Skip the inline Swift small-string scan; the caller runs and merges it separately. */
 	skipSwiftSmallStrings?: boolean;
+	/** Precomputed inline Swift small-string hits, normally from the scan cache. */
+	swiftSmallStringHits?: readonly SmallStringHit[];
 }
 
 /**
@@ -326,9 +328,10 @@ export function extractStrings(
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
-	const { cputype = CPU_TYPE_ARM64, functionStarts, skipSwiftSmallStrings = false } = options;
+	const { cputype = CPU_TYPE_ARM64, functionStarts, skipSwiftSmallStrings = false, swiftSmallStringHits } = options;
 	if (!skipSwiftSmallStrings) {
-		for (const hit of scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts)) {
+		const hits = swiftSmallStringHits ?? scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts);
+		for (const hit of hits) {
 			addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
 		}
 	}

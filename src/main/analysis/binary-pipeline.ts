@@ -37,7 +37,7 @@ import { buildFixupMap } from "../parser/chained-fixups";
 import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
-import type { LoadCommandsResult, Section64, Segment64 } from "../parser/load-commands";
+import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
 import { MH_OBJECT, parseFatHeader, parseMachOHeader } from "../parser/macho";
@@ -56,6 +56,7 @@ import { scanSwiftSmallStrings } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
 import { buildStringXrefMap, formatFunctionName, parseFunctionStarts } from "../parser/xrefs";
+import { cachedSwiftSmallStrings } from "./cache";
 import {
 	convertEntitlements,
 	convertLibraries,
@@ -466,22 +467,28 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 8: Extract strings (inline Swift small strings may be deferred)
-	let deferredScanInputs: {
-		buffer: ArrayBuffer;
-		segments: Segment64[];
-		littleEndian: boolean;
-		is64Bit: boolean;
-		cputype: number;
-		functionStarts: bigint[];
-	} | null = null;
+	let deferredScan: (() => ReturnType<typeof scanSwiftSmallStrings>) | null = null;
 	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
+			const scanSmallStrings = () =>
+				cachedSwiftSmallStrings(
+					binaryPath,
+					{
+						offset: fatSliceOffset,
+						size: fatSliceSize ?? buffer.byteLength,
+						cputype: header.cputype,
+						cpusubtype: header.cpusubtype
+					},
+					buffer,
+					() => scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts)
+				);
 			const extractOptions = {
-				cputype: machoFile.header.cputype,
+				cputype: header.cputype,
 				functionStarts: funcStarts,
-				skipSwiftSmallStrings: deferInlineStrings
+				skipSwiftSmallStrings: deferInlineStrings,
+				swiftSmallStringHits: deferInlineStrings ? undefined : scanSmallStrings()
 			};
 			const rawStrings = extractStrings(
 				buffer,
@@ -492,16 +499,7 @@ async function runBinaryAnalysis(
 				extractOptions
 			);
 			strings = convertStrings(rawStrings);
-			if (deferInlineStrings) {
-				deferredScanInputs = {
-					buffer,
-					segments,
-					littleEndian: machoFile.littleEndian,
-					is64Bit: machoFile.is64Bit,
-					cputype: machoFile.header.cputype,
-					functionStarts: funcStarts
-				};
-			}
+			if (deferInlineStrings) deferredScan = scanSmallStrings;
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`String extraction error: ${msg}`);
@@ -796,8 +794,8 @@ async function runBinaryAnalysis(
 
 	const out = result();
 	let deferred: DeferredBinaryWork | null = null;
-	if (deferredScanInputs) {
-		const inputs = deferredScanInputs;
+	if (deferredScan) {
+		const scanSmallStrings = deferredScan;
 		let completion: Promise<void> | null = null;
 		deferred = {
 			complete: () => {
@@ -805,13 +803,7 @@ async function runBinaryAnalysis(
 				completion = (async () => {
 					let hits: ReturnType<typeof scanSwiftSmallStrings>;
 					try {
-						hits = scanSwiftSmallStrings(
-							inputs.buffer,
-							inputs.segments,
-							inputs.cputype,
-							inputs.is64Bit,
-							inputs.functionStarts
-						);
+						hits = scanSmallStrings();
 					} catch (err) {
 						const msg = err instanceof Error ? err.message : String(err);
 						errors.push(`String extraction error: ${msg}`);

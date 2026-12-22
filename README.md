@@ -207,7 +207,7 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 - Large sections (strings, symbols, objc, swift, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`. Both apply to every list in the section, with the number of matches per list in `totals`
 - `objc` and `swift` entries carry every member, so list them with `namesOnly: true` first, then fetch the ones you need with `names: ["ClassName"]` (exact match)
 - Symbol entries include a `demangled` field with the readable name for Swift symbols; the original `name` is preserved as-is
-- Extracted IPA/DEB content is cached in `~/.appinspect/cache/` so re-analysing the same file skips extraction
+- Extracted IPA/DEB content and content-hash-verified inline Swift string scan results are cached in `~/.appinspect/cache/`
 - Settings are shared with the desktop app (`~/.appinspect/appinspect-settings.json`), with sensible defaults if no settings file exists
 
 ## CLI

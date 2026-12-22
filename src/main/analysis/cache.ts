@@ -1,16 +1,125 @@
 /**
- * Extraction cache management.
+ * Cache management.
  *
  * Stores extracted archive contents in ~/.appinspect/cache/ keyed by
- * MD5(path + size + mtime). Touches mtime on access for LRU-style pruning.
+ * MD5(path + size + mtime), plus content-verified inline Swift string scan
+ * results as JSON files in the same directory. Touches mtime on access for
+ * LRU-style pruning.
  */
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../parser/swift-small-strings";
 
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
+
+/** Bump when inline Swift string scanning changes so old cached hits are not reused. */
+const SCAN_CACHE_VERSION = 1;
+const SCAN_CACHE_PREFIX = "scan-";
+
+export interface SwiftScanSlice {
+	offset: number;
+	size: number;
+	cputype: number;
+	cpusubtype: number;
+}
+
+interface SwiftScanCacheEntry {
+	version: number;
+	hash: string;
+	hits: SmallStringHit[];
+}
+
+function isValidHits(value: unknown, bufferLength: number): value is SmallStringHit[] {
+	if (!Array.isArray(value)) return false;
+	return value.every((entry) => {
+		if (typeof entry !== "object" || entry === null) return false;
+		const hit = entry as Record<string, unknown>;
+		return (
+			typeof hit.value === "string" &&
+			typeof hit.offset === "number" &&
+			Number.isInteger(hit.offset) &&
+			hit.offset >= 0 &&
+			hit.offset < bufferLength &&
+			(hit.source === SMALL_STRING_SOURCE || hit.source === SMALL_STRING_CODE_SOURCE)
+		);
+	});
+}
+
+/**
+ * Scan inline Swift small strings, reusing a cached result for the same binary
+ * slice. The metadata key is only a lookup hint; a cache hit is accepted only
+ * when the SHA-256 of the current slice matches the digest stored in the
+ * entry. On a metadata miss the slice is not hashed for lookup; it is hashed
+ * once to store the new entry.
+ */
+export function cachedSwiftSmallStrings(
+	binaryPath: string,
+	slice: SwiftScanSlice,
+	buffer: ArrayBuffer,
+	scan: () => SmallStringHit[],
+	baseDir = CACHE_BASE
+): SmallStringHit[] {
+	let cacheFile: string | null = null;
+	let hash: string | null = null;
+	try {
+		const stat = fs.statSync(binaryPath);
+		const meta = [
+			path.resolve(binaryPath),
+			stat.size,
+			stat.mtimeMs,
+			slice.offset,
+			slice.size,
+			slice.cputype,
+			slice.cpusubtype,
+			buffer.byteLength
+		].join("\0");
+		const key = crypto.createHash("md5").update(meta).digest("hex");
+		cacheFile = path.join(baseDir, `${SCAN_CACHE_PREFIX}${key}.json`);
+		if (fs.existsSync(cacheFile)) {
+			const entry = JSON.parse(fs.readFileSync(cacheFile, "utf8")) as Partial<SwiftScanCacheEntry>;
+			if (
+				entry.version === SCAN_CACHE_VERSION &&
+				typeof entry.hash === "string" &&
+				isValidHits(entry.hits, buffer.byteLength)
+			) {
+				hash = crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+				if (entry.hash === hash) {
+					const now = new Date();
+					fs.utimesSync(cacheFile, now, now);
+					return entry.hits;
+				}
+			}
+		}
+	} catch {
+		// Missing/corrupt cache entries fall through to a fresh scan.
+	}
+
+	const hits = scan();
+	if (cacheFile !== null) {
+		try {
+			hash ??= crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+			const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
+			fs.mkdirSync(baseDir, { recursive: true });
+			const temp = `${cacheFile}-tmp-${crypto.randomUUID()}`;
+			try {
+				fs.writeFileSync(temp, JSON.stringify(payload));
+				fs.renameSync(temp, cacheFile);
+			} finally {
+				try {
+					fs.rmSync(temp, { force: true });
+				} catch {
+					/* best-effort */
+				}
+			}
+		} catch {
+			// Cache writes are best-effort.
+		}
+	}
+	return hits;
+}
 
 /**
  * Deterministic cache directory for an extracted archive.
@@ -109,7 +218,6 @@ export function pruneCache(maxAgeDays = 7, baseDir = CACHE_BASE): void {
 		try {
 			const entryPath = path.join(baseDir, entry);
 			const stat = fs.statSync(entryPath);
-			if (!stat.isDirectory()) continue;
 			const staleTemp = entry.includes("-tmp-") && now - stat.mtimeMs > TEMP_GRACE_MS;
 			if (staleTemp || now - stat.mtimeMs > maxAgeMs) {
 				fs.rmSync(entryPath, { recursive: true, force: true });
