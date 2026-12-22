@@ -17,6 +17,7 @@ import {
 	totalCount,
 	type VersionDiff
 } from "../shared/diff";
+import { describeUnlisted } from "../shared/diff-format";
 import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
@@ -343,14 +344,17 @@ function nonZeroCounts(counts: DiffCounts): Partial<DiffCounts> {
 function summariseDiffSections(sections: readonly DiffSection[]) {
 	const changed = sections.filter((s) => totalCount(s.counts) > 0);
 	const skipped = sections.filter((s) => s.skipped);
+	const noted = sections.filter((s) => s.notes);
 	return {
 		sections: Object.fromEntries(changed.map((s) => [s.section, nonZeroCounts(s.counts)])),
-		...(skipped.length > 0 && { skipped: Object.fromEntries(skipped.map((s) => [s.section, s.skipped])) })
+		...(skipped.length > 0 && { skipped: Object.fromEntries(skipped.map((s) => [s.section, s.skipped])) }),
+		...(noted.length > 0 && { notes: Object.fromEntries(noted.map((s) => [s.section, s.notes])) })
 	};
 }
 
 function summariseDiffBinary(binary: BinaryDiff) {
 	const { old, new: next, arch, status, isIdentical, notes } = binary;
+	const unlisted = describeUnlisted(binary);
 	const side = (info: BinaryDiff["old"]) =>
 		info && { size: info.size, uuid: info.uuid, architectures: info.architectures.join(", ") };
 	return {
@@ -363,6 +367,7 @@ function summariseDiffBinary(binary: BinaryDiff) {
 		...(old && { old: side(old) }),
 		...(next && { new: side(next) }),
 		...(notes.length > 0 && { notes }),
+		...(unlisted && { remark: unlisted }),
 		...(status === "compared" && summariseDiffSections(binary.sections))
 	};
 }
@@ -377,7 +382,7 @@ export function buildDiffOverview(
 	const isWorthListing = (b: BinaryDiff) =>
 		binary !== undefined ||
 		b.status !== "compared" ||
-		b.notes.length > 0 ||
+		!b.isIdentical ||
 		b.sections.some((s) => s.skipped || totalCount(s.counts) > 0);
 	const listed = selected.filter(isWorthListing);
 	const page = listed.slice(offset, offset + limit);
@@ -439,6 +444,7 @@ export function buildDiffSection(
 		if (!found) return;
 		isDescribed = true;
 		if (found.skipped) markNotCompared(found.skipped, name);
+		for (const note of found.notes ?? []) markNotCompared(note, name);
 		const items = found.items.filter(
 			(item) => (!change || item.change === change) && (!lower || diffItemMatches(item, lower))
 		);

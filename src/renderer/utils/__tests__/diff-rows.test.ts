@@ -10,7 +10,14 @@ import {
 	type VersionDiff
 } from "../../../shared/diff";
 import type { SectionName } from "../../../shared/ipc-types";
-import { buildDiffView, type DiffExpansion, type DiffFilter, distinctNames, groupDiff } from "../diff-rows";
+import {
+	buildDiffView,
+	type DiffExpansion,
+	type DiffFilter,
+	distinctNames,
+	groupDiff,
+	isSameThroughout
+} from "../diff-rows";
 
 const section = (name: SectionName, items: DiffItem[], skipped?: string): DiffSection => ({
 	section: name,
@@ -149,6 +156,19 @@ describe("buildDiffView", () => {
 		expect(labels(view(diff, { matches: (value) => value === "lib" }))).not.toContain("  Strings");
 	});
 
+	it("says which files could not be read, even when nothing else is there to list", () => {
+		const files = { ...section("files", []), notes: ["1 file could not be read"] };
+		const diff = { ...versions([files], [binary("Same", [], { isIdentical: true })]), hasDifferences: false };
+		expect(isSameThroughout(diff)).toBe(false);
+		expect(labels(view(diff))).toEqual([
+			"Package",
+			"  Files",
+			"    1 file could not be read",
+			"1 identical binary"
+		]);
+		expect(isSameThroughout({ ...diff, container: [section("files", [])] })).toBe(true);
+	});
+
 	it("puts binaries of one version and identical ones after those compared", () => {
 		const diff = versions(
 			[],
@@ -161,7 +181,7 @@ describe("buildDiffView", () => {
 		const shown = view(diff);
 		expect(labels(shown)).toEqual([
 			"App",
-			"  No differences beyond addresses, layout, UUID or signature",
+			expect.stringContaining("The bytes differ"),
 			"Binaries only in one version",
 			"  Binaries",
 			"    Gone",

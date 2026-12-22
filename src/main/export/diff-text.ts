@@ -15,6 +15,8 @@ import type {
 import { countItems, DIFF_CHANGES, totalCount } from "../../shared/diff";
 import {
 	CHANGE_LABELS,
+	describeOutcome,
+	describeUnlisted,
 	describeValue,
 	formatSizeChange,
 	isFullSignature,
@@ -72,35 +74,42 @@ function* capped(lines: readonly string[], limit: number, indent: string, what =
 	if (lines.length > limit) yield `${indent}  … and ${(lines.length - limit).toLocaleString()} ${what}`;
 }
 
-function* formatMembers(section: SectionName, members: readonly DiffItem[], indent: string): Generator<string> {
+const isRename = ({ change }: DiffItem) => change === "renamed" || change === "unpaired";
+
+function* formatMembers(section: SectionName, { change, members = [] }: DiffItem, indent: string): Generator<string> {
 	// Members renamed along with their type are the obfuscator's doing, and there can be dozens
-	const isNoise = ({ change }: DiffItem) => change === "renamed" || change === "unpaired";
+	const listed = change === "renamed" ? members.filter((member) => !isRename(member)) : members;
 	yield* capped(
-		members.filter((member) => !isNoise(member)).map((member) => formatItem(section, member)),
+		listed.map((member) => formatItem(section, member)),
 		MAX_MEMBERS,
 		indent
 	);
 }
 
 function renamedMembers(item: DiffItem): string {
+	if (item.change !== "renamed") return "";
 	const { renamed, unpaired } = countItems(item.members ?? []);
 	return renamed + unpaired > 0 ? ` (${formatCount(renamed + unpaired, "member")} renamed)` : "";
 }
 
-function* formatSection({ section, counts, items, skipped }: DiffSection, indent: string): Generator<string> {
+function* formatSection(
+	{ section, counts, items, skipped, notes = [] }: DiffSection,
+	indent: string
+): Generator<string> {
 	if (skipped) {
 		yield `${indent}${SECTION_TITLES[section]}: not compared. ${skipped}`;
 		return;
 	}
-	if (totalCount(counts) === 0) return;
-	yield `${indent}${SECTION_TITLES[section]}: ${describeCounts(counts)}`;
+	if (totalCount(counts) === 0 && notes.length === 0) return;
+	yield `${indent}${SECTION_TITLES[section]}: ${describeCounts(counts) || "no differences found"}`;
 	const inner = `${indent}  `;
+	for (const note of notes) yield `${inner}${printable(note)}`;
 
 	// Told in one line each: names the type sections already list, and files that signing rewrites
 	const metadata = section === "strings" ? items.filter((item) => item.kind === "name") : [];
-	const names = metadata.length > MAX_METADATA_NAMES ? metadata : [];
+	const names = new Set(metadata.length > MAX_METADATA_NAMES ? metadata : []);
 	const expected = items.filter((item) => item.isExpected);
-	const listed = items.filter((item) => !names.includes(item) && !item.isExpected);
+	const listed = items.filter((item) => !names.has(item) && !item.isExpected);
 	const isVague = (item: DiffItem) => Number(item.oldNames !== undefined);
 	listed.sort((a, b) => isVague(a) - isVague(b));
 	// Encrypted or packed data that passes for text is the least useful to read
@@ -110,13 +119,13 @@ function* formatSection({ section, counts, items, skipped }: DiffSection, indent
 		const matching = listed.filter((item) => item.change === change);
 		for (const item of matching.slice(0, limit)) {
 			yield `${inner}${formatItem(section, item)}${renamedMembers(item)}`;
-			yield* formatMembers(section, item.members ?? [], `${inner}    `);
+			yield* formatMembers(section, item, `${inner}    `);
 		}
 		const rest = matching.slice(limit).reduce((total, item) => total + (item.count ?? 1), 0);
 		if (rest > 0) yield `${inner}${MARKS[change]} … and ${rest.toLocaleString()} more ${CHANGE_LABELS[change]}`;
 	}
-	if (names.length > 0) {
-		yield `${inner}Names of types and members, covered by Objective-C and Swift: ${describeCounts(countItems(names))}`;
+	if (names.size > 0) {
+		yield `${inner}Names of types and members, covered by Objective-C and Swift: ${describeCounts(countItems([...names]))}`;
 	}
 	if (expected.length > 0) {
 		yield `${inner}Rewritten by signing: ${formatCount(expected.length, "file")} (${describeCounts(countItems(expected))})`;
@@ -140,11 +149,10 @@ function* formatBinary(diff: BinaryDiff): Generator<string> {
 	if (old.path !== next.path) yield `  Previously ${printable(old.path)}`;
 	if (old.size !== next.size) yield `  File size: ${formatSizeChange(old.size, next.size)}`;
 	if (old.uuid !== next.uuid) yield `  UUID: ${old.uuid ?? "none"} → ${next.uuid ?? "none"}`;
-	for (const note of diff.notes) yield `  ${note}`;
+	for (const note of diff.notes) yield `  ${printable(note)}`;
 	for (const section of diff.sections) yield* formatSection(section, "  ");
-	if (diff.sections.length > 0 && totalCount(diff.counts) === 0) {
-		yield "  No differences beyond addresses, layout, UUID or signature";
-	}
+	const unlisted = describeUnlisted(diff);
+	if (unlisted) yield `  ${unlisted}`;
 }
 
 function formatSide({ filePath, appName, version }: DiffSide): string {
@@ -156,23 +164,24 @@ export function* formatDiffLines(diff: VersionDiff): Generator<string> {
 	yield `Old: ${formatSide(diff.old)}`;
 	yield `New: ${formatSide(diff.new)}`;
 	yield "";
-	if (!diff.hasDifferences && diff.binaries.every((binary) => binary.isIdentical)) {
-		yield "No differences";
-		return;
-	}
-	yield totalCount(diff.counts) > 0 ? describeCounts(diff.counts) : "No differences in the sections compared";
+	yield describeCounts(diff.counts) || describeOutcome(diff);
 
-	const container = diff.container.filter((section) => totalCount(section.counts) > 0);
+	const container = diff.container.filter((section) => totalCount(section.counts) > 0 || section.notes);
 	if (container.length > 0) {
 		yield "";
 		yield "Package";
 		for (const section of container) yield* formatSection(section, "  ");
 	}
+	if (!diff.hasDifferences) return;
 
 	const paired = diff.binaries.filter(({ old, new: next }) => old && next);
-	const isWorthShowing = (binary: BinaryDiff) => !binary.isIdentical || totalCount(binary.counts) > 0;
+	// Without sections of their own, binaries are listed like any other file
+	const hasFiles = diff.container.some((section) => section.section === "files");
+	const isWorthShowing = (binary: BinaryDiff) =>
+		totalCount(binary.counts) > 0 ||
+		(!binary.isIdentical && !(hasFiles && binary.status === "compared" && binary.sections.length === 0));
 	for (const binary of paired) if (isWorthShowing(binary)) yield* formatBinary(binary);
-	const same = paired.filter((binary) => !isWorthShowing(binary)).length;
+	const same = paired.filter((binary) => binary.isIdentical && !isWorthShowing(binary)).length;
 	if (same > 0) {
 		yield "";
 		yield `${formatCount(same, "binary", "binaries")} ${plural(same, "is", "are")} identical`;

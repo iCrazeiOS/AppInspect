@@ -16,6 +16,7 @@ import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
 import { gatherChunks, writeFileChunks } from "../main/util/write-chunks";
 import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
+import { printable } from "../shared/diff-format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { jsonChunks } from "../shared/json";
 import type { AnalysisResult } from "../shared/types";
@@ -266,7 +267,7 @@ async function main(argv: string[]): Promise<number> {
 
 	const progress = options.quiet
 		? () => {}
-		: (phase: string, percent: number) => process.stderr.write(`${phase} (${percent}%)\n`);
+		: (phase: string, percent: number) => process.stderr.write(`${printable(phase)} (${percent}%)\n`);
 
 	if (newFile) return runDiff(file, newFile, options, progress);
 

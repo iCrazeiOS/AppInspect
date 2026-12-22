@@ -394,6 +394,17 @@ describe("version diff", () => {
 		expect(overview.binaries?.unchanged).toBe(3);
 	});
 
+	it("tells of files that could not be read and binaries whose bytes differ all the same", () => {
+		const files = { ...section("files", []), notes: ["1 file could not be read"] };
+		const rebuilt = { ...binary("App", "compared", [section("strings", [])]), isIdentical: false };
+		const limited = { ...diff, container: [files], binaries: [rebuilt, binary("Same", "compared")] };
+		const overview = buildDiffOverview(limited);
+		expect(overview.package?.notes).toEqual({ files: ["1 file could not be read"] });
+		expect(overview.binaries).toMatchObject({ unchanged: 1, data: [{ binary: "App" }] });
+		expect(overview.binaries!.data[0]!.remark).toContain("The bytes differ");
+		expect(buildDiffSection(limited, "files").notCompared![0]!.reason).toBe("1 file could not be read");
+	});
+
 	it("pages through the package and the binaries as one list", () => {
 		const first = buildDiffSection(diff, "strings", { limit: 2 });
 		expect(names(first)).toEqual([

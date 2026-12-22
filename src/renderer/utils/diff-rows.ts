@@ -17,6 +17,7 @@ import {
 import {
 	CHANGE_LABELS,
 	changedFields,
+	describeUnlisted,
 	formatSizeChange,
 	formatValue,
 	isGarbled,
@@ -47,6 +48,8 @@ export interface DiffPart {
 	section: SectionName | null;
 	title: string;
 	skipped?: string;
+	/** What could not be compared. */
+	notes: DiffNote[];
 	items: DiffItem[];
 	folds: DiffPart[];
 }
@@ -107,7 +110,7 @@ export interface DiffView {
 
 // ── Grouping ──
 
-function sectionPart(groupKey: string, { section, items, skipped }: DiffSection): DiffPart {
+function sectionPart(groupKey: string, { section, items, skipped, notes = [] }: DiffSection): DiffPart {
 	const key = `${groupKey}/${section}`;
 	const names = section === "strings" ? items.filter((item) => item.kind === "name") : [];
 	const hasNamesFold = names.length > MAX_METADATA_NAMES;
@@ -120,6 +123,7 @@ function sectionPart(groupKey: string, { section, items, skipped }: DiffSection)
 		key: `${key}/${name}`,
 		section,
 		title,
+		notes: [],
 		items,
 		folds: []
 	});
@@ -130,6 +134,7 @@ function sectionPart(groupKey: string, { section, items, skipped }: DiffSection)
 		section,
 		title: SECTION_TITLES[section],
 		...(skipped === undefined ? {} : { skipped }),
+		notes: notes.map((text) => ({ text: printable(text), isWarning: true })),
 		items: garbled.size > 0 ? [...listed.filter((item) => !garbled.has(item)), ...garbled] : listed,
 		folds: [
 			...(hasNamesFold
@@ -140,18 +145,19 @@ function sectionPart(groupKey: string, { section, items, skipped }: DiffSection)
 	};
 }
 
-const isListed = ({ counts, skipped }: DiffSection) => skipped !== undefined || totalCount(counts) > 0;
+const isListed = ({ counts, skipped, notes }: DiffSection) =>
+	skipped !== undefined || notes !== undefined || totalCount(counts) > 0;
 
-function binaryNotes({ old, new: next, notes, sections, counts }: BinaryDiff): DiffNote[] {
-	const lines = notes.map((text) => ({ text, isWarning: true }));
+function binaryNotes(binary: BinaryDiff): DiffNote[] {
+	const { old, new: next, notes } = binary;
+	const lines = notes.map((text) => ({ text: printable(text), isWarning: true }));
 	if (!old || !next) return lines;
 	const add = (text: string) => lines.push({ text, isWarning: false });
 	if (old.path !== next.path) add(`Previously ${printable(old.path)}`);
 	if (old.size !== next.size) add(`File size: ${formatSizeChange(old.size, next.size)}`);
 	if (old.uuid !== next.uuid) add(`UUID: ${old.uuid ?? "none"} → ${next.uuid ?? "none"}`);
-	if (sections.length > 0 && totalCount(counts) === 0) {
-		add("No differences beyond addresses, layout, UUID or signature");
-	}
+	const unlisted = describeUnlisted(binary);
+	if (unlisted) add(unlisted);
 	return lines;
 }
 
@@ -197,7 +203,14 @@ export function groupDiff(diff: VersionDiff): DiffGroup[] {
 		});
 	}
 	if (unmatched.length > 0) {
-		const part = { key: "unmatched/list", section: null, title: "Binaries", items: unmatched, folds: [] };
+		const part = {
+			key: "unmatched/list",
+			section: null,
+			title: "Binaries",
+			notes: [],
+			items: unmatched,
+			folds: []
+		};
 		add("unmatched", "Binaries only in one version", [], { parts: [part] });
 	}
 	if (identical.length > 0) {
@@ -208,9 +221,9 @@ export function groupDiff(diff: VersionDiff): DiffGroup[] {
 	return groups;
 }
 
-/** Whether two versions are the same byte for byte, which leaves nothing to list. */
-export function isSameThroughout({ hasDifferences, binaries }: VersionDiff): boolean {
-	return !hasDifferences && binaries.every((binary) => binary.isIdentical);
+/** Whether two versions are known to be the same byte for byte, which leaves nothing to list. */
+export function isSameThroughout({ hasDifferences, container }: VersionDiff): boolean {
+	return !hasDifferences && !container.some((section) => section.notes);
 }
 
 // ── Filtering ──
@@ -302,8 +315,9 @@ export function buildDiffView(groups: readonly DiffGroup[], filter: DiffFilter, 
 		const folds = part.folds.flatMap((fold) => listPart(fold, depth + 1, true) ?? []);
 		for (const fold of folds) for (const change of DIFF_CHANGES) partCounts[change] += fold.counts[change];
 
-		const isSkipShown = part.skipped !== undefined && (!isNarrowed || filter.section === part.section);
-		if (totalCount(partCounts) === 0 && !isSkipShown) return null;
+		const isLimited = part.skipped !== undefined || part.notes.length > 0;
+		const isLimitShown = isLimited && (!isNarrowed || filter.section === part.section);
+		if (totalCount(partCounts) === 0 && !isLimitShown) return null;
 		const open = isOpen(part.key, !isFold && found.length <= MAX_OPEN_ITEMS);
 		const isSkipped = part.skipped !== undefined;
 		const partRows: DiffRow[] = [
@@ -311,6 +325,7 @@ export function buildDiffView(groups: readonly DiffGroup[], filter: DiffFilter, 
 		];
 		if (!open || isSkipped) return { rows: partRows, counts: partCounts };
 
+		for (const note of part.notes) partRows.push({ type: "note", depth: depth + 1, note });
 		for (const { item, members, isInside } of found) {
 			const details = itemDetails(item, depth + 2);
 			const canOpen = members.length + details.length > 0;

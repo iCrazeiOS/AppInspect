@@ -647,7 +647,8 @@ server.registerTool(
 			"renamed (likely the same entry under another name, given in oldName) or unpaired (renamed, but which " +
 			"of oldNames became which of newNames is unknown). members holds the differences inside a type. " +
 			"An item with a count stands for that many entries: counts add those up, total is the number of items. " +
-			"Items with isExpected differ in every build. Addresses, offsets and order are not compared.",
+			"Items with isExpected differ in every build. Addresses, offsets and order are not compared. " +
+			"hasDifferences is also true when nothing is counted but the bytes of a binary differ.",
 		inputSchema: {
 			oldPath: z.string().describe("Absolute path to the older version"),
 			newPath: z.string().describe("Absolute path to the newer version"),

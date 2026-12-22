@@ -260,8 +260,8 @@ bun run cli -- diff /path/Old.ipa /path/New.ipa       # compare two versions
 Prints what was added, removed, changed and renamed between two files of any supported kind, with long lists cut short. `--json` emits everything instead. `--section`, `--arch`, `--out`, `--no-clobber`, `--no-pretty` and `--quiet` work as above; `--sarif`, `--binary` and `--fail-on` do not apply. To analyse a file that is itself called `diff`, write `./diff`.
 
 - Main executables are compared with each other, and other binaries with the one at the same path, or the only one of that name. Each pair is compared on an architecture both have, arm64 if possible; it is an error when no pair has one
-- Addresses, offsets and order are ignored. A changed UUID is shown but not counted
-- Types whose names differ are paired when their members, conformances and use by other types single them out, and reported as likely renamed. Types that look too alike for that are listed together as renamed but not paired, and only a difference in their number counts as added or removed
+- Addresses, offsets and order are ignored. A changed UUID is shown but not counted. A binary whose bytes differ without a difference to list is pointed out, and so is a changed architecture of a universal binary other than the one compared
+- Types whose names differ are paired when their members, conformances and use by other types single them out, and reported as likely renamed. Unless names were replaced throughout, as an obfuscator does, that takes members no other type has, so a new screen is not taken for an old one of the same shape. In obfuscated code, types that look too alike to pair are listed together as renamed but not paired, and only a difference in their number counts as added or removed
 - Strings, Objective-C and Swift are skipped for a binary that is encrypted in either version
 - The app's own Info.plist is compared key by key; those of frameworks and extensions are compared as files
 

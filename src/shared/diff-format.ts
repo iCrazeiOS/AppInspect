@@ -1,6 +1,6 @@
 /** Wording shared by everything that shows a version diff. */
 
-import type { DiffChange, DiffItem } from "./diff";
+import { type BinaryDiff, type DiffChange, type DiffItem, totalCount, type VersionDiff } from "./diff";
 import { formatSize } from "./format";
 import type { SectionName } from "./ipc-types";
 import type { PlistValue } from "./types";
@@ -118,4 +118,18 @@ export function listNames(names: readonly string[] = []): string {
 	const shown = names.slice(0, MAX_NAMES).map((name) => shorten(name));
 	const rest = names.length - shown.length;
 	return `${shown.join(", ")}${rest > 0 ? ` and ${rest.toLocaleString()} more` : ""}`;
+}
+
+/** What to say of a binary that no section lists a difference for, though it is not the same. */
+export function describeUnlisted({ status, isIdentical, sections, counts }: BinaryDiff): string | null {
+	if (status !== "compared" || isIdentical || sections.length === 0 || totalCount(counts) > 0) return null;
+	return "No differences in the sections compared. The bytes differ: code, addresses, UUID or signature";
+}
+
+/** How two versions compare when nothing is counted as different. */
+export function describeOutcome({ hasDifferences, container }: VersionDiff): string {
+	if (hasDifferences) return "Not the same, but no differences in the sections compared";
+	return container.some((section) => section.notes)
+		? "No differences found, but not everything could be read"
+		: "No differences";
 }
