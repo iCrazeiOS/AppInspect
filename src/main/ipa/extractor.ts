@@ -9,7 +9,7 @@ import { runSystemTool } from "../util/system-exec";
 export interface BinaryInfo {
 	name: string;
 	path: string;
-	type: "main" | "framework" | "extension" | "object";
+	type: "main" | "app" | "framework" | "extension" | "object";
 }
 
 export interface ExtractionResult {
@@ -180,9 +180,33 @@ function addExtensions(contentsDir: string, binaries: BinaryInfo[], seenRealPath
 	}
 }
 
+/** Add the Watch apps and App Clips embedded in an iOS app, each with its own frameworks and extensions. */
+function addEmbeddedApps(appBundlePath: string, binaries: BinaryInfo[], seenRealPaths: Set<string>): void {
+	for (const dirName of ["Watch", "AppClips"]) {
+		const appsDir = path.join(appBundlePath, dirName);
+		let entries: fs.Dirent[];
+		try {
+			entries = readDirSorted(appsDir);
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory() || !entry.name.endsWith(".app")) continue;
+			const appName = path.basename(entry.name, ".app");
+			for (const binary of discoverBinaries(path.join(appsDir, entry.name))) {
+				const embedded: BinaryInfo =
+					binary.type === "main"
+						? { ...binary, name: appName, type: "app" }
+						: { ...binary, name: `${appName}/${binary.name}` };
+				addBinary(embedded, binaries, seenRealPaths);
+			}
+		}
+	}
+}
+
 /**
- * Discover binaries in an app bundle: the main executable,
- * frameworks in Frameworks/, and app extensions in PlugIns/ and Extensions/.
+ * Discover binaries in an app bundle: the main executable, frameworks in Frameworks/,
+ * app extensions in PlugIns/ and Extensions/, and embedded Watch apps and App Clips.
  */
 export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 	const binaries: BinaryInfo[] = [];
@@ -267,6 +291,7 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 	}
 
 	addExtensions(appBundlePath, binaries, seenRealPaths);
+	addEmbeddedApps(appBundlePath, binaries, seenRealPaths);
 
 	return binaries;
 }

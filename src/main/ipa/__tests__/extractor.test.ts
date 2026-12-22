@@ -235,6 +235,34 @@ describe("discoverBinaries", () => {
 		});
 	});
 
+	it("should find Watch apps and App Clips with their own frameworks and extensions", () => {
+		const tmpDir = makeTempDir("embedded");
+		tempDirs.push(tmpDir);
+		const files = [
+			"TestApp",
+			"Frameworks/Kit.framework/Kit",
+			"Watch/Mini.app/Mini",
+			"Watch/Mini.app/Frameworks/Kit.framework/Kit",
+			"Watch/Mini.app/PlugIns/Face.appex/Face",
+			"AppClips/Clip.app/Clip"
+		];
+		const appBundle = path.join(tmpDir, "TestApp.app");
+		for (const file of files) {
+			const full = path.join(appBundle, file);
+			fs.mkdirSync(path.dirname(full), { recursive: true });
+			fs.writeFileSync(full, new Uint8Array([0xfe, 0xed, 0xfa, 0xce]));
+		}
+
+		expect(discoverBinaries(appBundle)).toEqual([
+			{ name: "TestApp", type: "main", path: path.join(appBundle, files[0]!) },
+			{ name: "Kit", type: "framework", path: path.join(appBundle, files[1]!) },
+			{ name: "Mini", type: "app", path: path.join(appBundle, files[2]!) },
+			{ name: "Mini/Kit", type: "framework", path: path.join(appBundle, files[3]!) },
+			{ name: "Mini/Face", type: "extension", path: path.join(appBundle, files[4]!) },
+			{ name: "Clip", type: "app", path: path.join(appBundle, files[5]!) }
+		]);
+	});
+
 	it("should return an empty list for a directory with no binaries", () => {
 		const tmpDir = makeTempDir("nobinaries");
 		tempDirs.push(tmpDir);

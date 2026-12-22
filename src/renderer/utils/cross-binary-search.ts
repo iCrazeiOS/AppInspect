@@ -143,6 +143,8 @@ export function binaryTypeBadge(type: string): string {
 	switch (type) {
 		case "main":
 			return "Main";
+		case "app":
+			return "App";
 		case "framework":
 			return "Framework";
 		case "object":

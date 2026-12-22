@@ -32,6 +32,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 const NODE_RADIUS: Record<string, number> = {
 	"binary:main": 24,
+	"binary:app": 20,
 	"binary:framework": 18,
 	"binary:extension": 18,
 	"binary:object": 14,
@@ -55,6 +56,7 @@ function nodeClass(n: LibraryGraphNode): string {
 // Colors matching CSS for gradient stops
 const NODE_COLOR: Record<string, string> = {
 	"binary:main": "#58a6ff",
+	"binary:app": "#58a6ff",
 	"binary:framework": "#8b5cf6",
 	"binary:extension": "#8b5cf6",
 	"binary:object": "#8b5cf6",
@@ -698,6 +700,7 @@ function buildLegend(data: LibraryGraphData, onToggle: () => void): LegendResult
 	// [dotClass, label, show condition, category keys to toggle]
 	const items: [string, string, () => boolean, string[]][] = [
 		["gr-legend-dot--binary-main", "Main binary", () => hasType.has("binary:main"), ["binary:main"]],
+		["gr-legend-dot--binary-main", "Embedded apps", () => hasType.has("binary:app"), ["binary:app"]],
 		[
 			"gr-legend-dot--binary-fw",
 			"Frameworks",

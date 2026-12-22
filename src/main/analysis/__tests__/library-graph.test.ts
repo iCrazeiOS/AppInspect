@@ -31,4 +31,19 @@ describe("buildLibraryGraph", () => {
 		];
 		expect(targets(libraries)).toEqual(libraries);
 	});
+
+	it("links an embedded app to its own copy of a framework its host also ships", () => {
+		const host = "/Home.app/Frameworks/Kit.framework/Kit";
+		const embedded = "/Home.app/Watch/Mini.app/Frameworks/Kit.framework/Kit";
+		const binaries: BinaryInfo[] = [
+			{ name: "Home", path: "/Home.app/Home", type: "main" },
+			{ name: "Kit", path: host, type: "framework" },
+			{ name: "Mini", path: "/Home.app/Watch/Mini.app/Mini", type: "app" },
+			{ name: "Kit", path: embedded, type: "framework" }
+		];
+		const libraries = [{ name: "@rpath/Kit.framework/Kit", currentVersion: "1", compatVersion: "1", weak: false }];
+		const target = (index: number) =>
+			buildLibraryGraph(binaries, { libraries } as unknown as AnalysisResult, index).edges[0]?.target;
+		expect([target(0), target(2)]).toEqual([host, embedded]);
+	});
 });

@@ -96,6 +96,23 @@ function isLinkTarget(binary: BinaryInfo, libName: string): boolean {
 	return path.basename(binary.path) === fileName && binary.path.includes(framework) === libName.includes(framework);
 }
 
+/** How many leading path components two paths share. */
+function sharedDepth(a: string, b: string): number {
+	const other = b.split(path.sep);
+	const differs = a.split(path.sep).findIndex((part, i) => part !== other[i]);
+	return differs === -1 ? other.length : differs;
+}
+
+/**
+ * The binary `libName` refers to. An embedded app can ship a framework of the same
+ * name as its host's, so the one nearest to `from` wins.
+ */
+function findLinkTarget(binaries: BinaryInfo[], from: BinaryInfo, libName: string): BinaryInfo | undefined {
+	return binaries
+		.filter((b) => b !== from && isLinkTarget(b, libName))
+		.sort((a, b) => sharedDepth(b.path, from.path) - sharedDepth(a.path, from.path))[0];
+}
+
 /**
  * Build a dependency graph across all binaries in the container. For each
  * binary, parses only its load commands (lightweight) to extract linked
@@ -133,7 +150,7 @@ export function buildLibraryGraph(
 		nodes.set(binId, { id: binId, label: bin.name, type: "binary", binaryType });
 
 		for (const lib of libs) {
-			const matchedBinary = binaries.find((b) => b !== bin && isLinkTarget(b, lib.name));
+			const matchedBinary = findLinkTarget(binaries, bin, lib.name);
 
 			if (matchedBinary) {
 				edges.push({ source: binId, target: nodeId(matchedBinary), weak: lib.weak });

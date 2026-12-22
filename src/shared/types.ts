@@ -45,8 +45,8 @@ export interface IPAInfo {
 export interface BinaryInfo {
 	name: string;
 	path: string;
-	/** "object" is a relocatable object file, e.g. a static library member */
-	type: "main" | "framework" | "extension" | "object";
+	/** "app" is an embedded Watch app or App Clip; "object" is a relocatable object file, e.g. a static library member */
+	type: "main" | "app" | "framework" | "extension" | "object";
 	size: number;
 }
 
@@ -433,7 +433,7 @@ export interface LibraryGraphNode {
 	/** 'binary' = analysable binary in the container; 'library' = external dependency */
 	type: "binary" | "library";
 	/** Only for binary nodes */
-	binaryType?: "main" | "framework" | "extension" | "object" | "tweak";
+	binaryType?: "main" | "app" | "framework" | "extension" | "object" | "tweak";
 	/** Only for library nodes */
 	category?: "system" | "framework" | "swift" | "embedded";
 	weak?: boolean;

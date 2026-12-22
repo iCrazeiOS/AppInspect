@@ -250,7 +250,8 @@
   transition: filter 0.15s;
 }
 
-.gr-node--binary-main .gr-node-circle {
+.gr-node--binary-main .gr-node-circle,
+.gr-node--binary-app .gr-node-circle {
   fill: var(--accent);
   stroke: #79c0ff;
 }
@@ -320,6 +321,7 @@
 }
 
 .gr-node--binary-main .gr-node-label,
+.gr-node--binary-app .gr-node-label,
 .gr-node--binary-framework .gr-node-label,
 .gr-node--binary-extension .gr-node-label,
 .gr-node--binary-object .gr-node-label,

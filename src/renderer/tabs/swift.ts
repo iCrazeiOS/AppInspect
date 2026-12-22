@@ -124,7 +124,9 @@ export function renderSwift(
 	// Folder binaries are named by relative path, so compare only the basename.
 	const binaryBaseName = binary?.name.split(/[\\/]/).pop() ?? "";
 	const mainModuleName =
-		binary?.type === "main" ? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "") : "";
+		binary?.type === "main" || binary?.type === "app"
+			? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "")
+			: "";
 	// Private and local types can share a full name, so conformances are matched by descriptor
 	const typeByAddress = new Map(allTypes.map((type) => [type.descriptorAddress, type]));
 	const protocolByAddress = new Map(data.protocols.map((protocol) => [protocol.descriptorAddress, protocol]));

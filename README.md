@@ -8,7 +8,7 @@ Cross-platform for macOS, Windows, and Linux. Built with Electron and TypeScript
 
 ### File format support
 
-- **IPA** — extracts the app bundle, discovers the main executable plus embedded frameworks and app extensions
+- **IPA** — extracts the app bundle, discovers the main executable plus embedded frameworks, app extensions, Watch apps and App Clips
 - **macOS .app** — supports macOS app bundles (`.app/Contents/MacOS/` layout), discovers main executable, helper binaries, versioned frameworks, and plugins
 - **Electron .app** — parses bundled `Resources/app.asar` as a read-only virtual filesystem for browsing, previewing and extracting files, with `package.json`, fuses, ASAR header integrity, source maps, archive secrets and a Size treemap breakdown. Fuses are validated against default/secure states, unsupported Electron majors are flagged, and ASAR integrity covers the header hash only. Full analysis needs a macOS `.app`; ASAR/fuse/metadata work cross-platform, but PE/ELF executables and runtime-fetched JavaScript are not analysed
 - **DEB** — extracts Debian packages (jailbreak tweaks), parses package metadata, discovers dylibs and bundle binaries
@@ -43,7 +43,7 @@ File type is detected automatically by magic bytes.
 ### Other capabilities
 
 - **Tabbed multi-file sessions** — open multiple files simultaneously in separate tabs, each with independent analysis state (scroll position, filters, search, and tree expansions are per tab)
-- **Multi-binary switching** — select between main app, frameworks, extensions, multiple dylibs in a DEB, or every binary found in a folder
+- **Multi-binary switching** — select between main app, frameworks, extensions, Watch apps, App Clips, multiple dylibs in a DEB, or every binary found in a folder
 - **Cross-binary search** — search Objective-C classes, Swift types, strings, symbols, or libraries across all binaries in a container at once
 - **Fat binary architecture selector** — choose which slice to analyse in universal binaries
 - **Jailbreak tweak detection** — identifies binaries linking hooking frameworks (Substrate, Libhooker, Substitute, ElleKit) and marks them as tweaks in the dependency graph
