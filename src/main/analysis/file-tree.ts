@@ -10,14 +10,15 @@ import * as path from "node:path";
 
 import type { FileEntry } from "../../shared/types";
 import { withoutAsar } from "../util/no-asar";
+import { type ListDir, listDir } from "../util/read-dir";
 
-export function buildFileTree(dirPath: string): FileEntry[] {
-	return withoutAsar(() => buildTree(dirPath));
+export function buildFileTree(dirPath: string, list: ListDir = listDir): FileEntry[] {
+	return withoutAsar(() => buildTree(dirPath, list));
 }
 
-function buildTree(dirPath: string): FileEntry[] {
+function buildTree(dirPath: string, list: ListDir): FileEntry[] {
 	try {
-		const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+		const entries = list(dirPath);
 		const result: FileEntry[] = [];
 
 		for (const entry of entries) {
@@ -32,7 +33,7 @@ function buildTree(dirPath: string): FileEntry[] {
 			}
 
 			if (entry.isDirectory()) {
-				const children = buildTree(fullPath);
+				const children = buildTree(fullPath, list);
 				let size = 0;
 				// Ignore the directory's own mtime: extraction tools often stamp it
 				// with the unpack time, so the contents are more meaningful.

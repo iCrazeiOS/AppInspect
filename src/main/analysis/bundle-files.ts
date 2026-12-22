@@ -12,7 +12,7 @@ import type { LocalisationString, SecurityFinding } from "../../shared/types";
 import { decodeBomText, parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
 import { withoutAsar } from "../util/no-asar";
-import { readDirSorted } from "../util/read-dir";
+import { type ListDir, listDir, readDirSorted } from "../util/read-dir";
 import type { BundleFileEntry } from "./security";
 import { isScannableFile, scanBundleFileContents } from "./security";
 
@@ -60,11 +60,15 @@ export function readBundleFiles(appBundlePath: string, plists: PlistCache = new 
 }
 
 /** Scan the files `readBundleFiles` returns, holding only one in memory at a time. */
-export function scanBundleFiles(appBundlePath: string, plists: PlistCache = new Map()): SecurityFinding[] {
-	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists)));
+export function scanBundleFiles(
+	appBundlePath: string,
+	plists: PlistCache = new Map(),
+	list: ListDir = listDir
+): SecurityFinding[] {
+	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists, list)));
 }
 
-function* readFiles(appBundlePath: string, plists: PlistCache): Generator<BundleFileEntry> {
+function* readFiles(appBundlePath: string, plists: PlistCache, list: ListDir = listDir): Generator<BundleFileEntry> {
 	let totalSize = 0;
 	const { maxTotal, maxSingle } = getBundleSizeLimits();
 
@@ -73,7 +77,7 @@ function* readFiles(appBundlePath: string, plists: PlistCache): Generator<Bundle
 
 		let entries: fs.Dirent[];
 		try {
-			entries = readDirSorted(dir);
+			entries = readDirSorted(dir, list);
 		} catch {
 			return;
 		}
@@ -178,7 +182,11 @@ function parseStringsFile(fullPath: string, plists: PlistCache): Record<string, 
  * Walk the app bundle for .lproj directories and extract localisation strings
  * from all .strings files within them.
  */
-export function extractLocalisationStrings(rootPath: string, plists: PlistCache = new Map()): LocalisationString[] {
+export function extractLocalisationStrings(
+	rootPath: string,
+	plists: PlistCache = new Map(),
+	list: ListDir = listDir
+): LocalisationString[] {
 	const results: LocalisationString[] = [];
 	const { maxTotal, maxSingle } = getBundleSizeLimits();
 	let totalSize = 0;
@@ -205,7 +213,7 @@ export function extractLocalisationStrings(rootPath: string, plists: PlistCache 
 
 		let entries: fs.Dirent[];
 		try {
-			entries = readDirSorted(dir);
+			entries = readDirSorted(dir, list);
 		} catch {
 			return;
 		}
@@ -230,7 +238,7 @@ export function extractLocalisationStrings(rootPath: string, plists: PlistCache 
 
 		let entries: fs.Dirent[];
 		try {
-			entries = readDirSorted(dir);
+			entries = readDirSorted(dir, list);
 		} catch {
 			return;
 		}

@@ -6,10 +6,11 @@
  * maps / module interfaces / symbol maps shipped inside the app bundle.
  */
 
-import * as fs from "node:fs";
+import type * as fs from "node:fs";
 import * as path from "node:path";
 import { formatCount } from "../../shared/format";
 import type { SecurityFinding, StringEntry } from "../../shared/types";
+import { type ListDir, listDir } from "../util/read-dir";
 
 export interface DebugArtifactParams {
 	segmentNames: string[];
@@ -114,7 +115,7 @@ function isVendorPath(relativePath: string): boolean {
 	return VENDOR_SEGMENT.test(relativePath);
 }
 
-export function findBundleDebugArtifacts(rootPath: string): SecurityFinding[] {
+export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listDir): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>();
 	let visited = 0;
@@ -148,7 +149,7 @@ export function findBundleDebugArtifacts(rootPath: string): SecurityFinding[] {
 
 		let entries: fs.Dirent[];
 		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
+			entries = [...list(dir)];
 		} catch {
 			return;
 		}

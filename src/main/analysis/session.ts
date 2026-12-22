@@ -55,6 +55,7 @@ import {
 } from "../ipa/extractor";
 import { parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
+import { cachedListDir } from "../util/read-dir";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
 import {
@@ -749,6 +750,7 @@ export class AnalysisSession {
 		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(appBundlePath, libNames) : [];
 
 		const plists: PlistCache = new Map();
+		const list = cachedListDir();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -756,7 +758,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = scanBundleFiles(appBundlePath, plists);
+				bundleFindings = scanBundleFiles(appBundlePath, plists, list);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Bundle file scan error: ${msg}`);
@@ -764,7 +766,7 @@ export class AnalysisSession {
 
 			// Step 14c: Flag leaked development artifacts shipped in the bundle
 			try {
-				bundleArtifactFindings = findBundleDebugArtifacts(appBundlePath);
+				bundleArtifactFindings = findBundleDebugArtifacts(appBundlePath, list);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Debug artifact scan error: ${msg}`);
@@ -775,7 +777,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(appBundlePath, plists);
+				localisationStrings = extractLocalisationStrings(appBundlePath, plists, list);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Localisation extraction error: ${msg}`);
@@ -794,7 +796,7 @@ export class AnalysisSession {
 		if (this.needsSection("files")) {
 			progressCallback("Building file tree...", 95);
 			await yieldToEventLoop();
-			files = buildFileTree(appBundlePath);
+			files = buildFileTree(appBundlePath, list);
 		}
 
 		// Assemble final result
@@ -1087,13 +1089,14 @@ export class AnalysisSession {
 
 		// Step 3: Scan packaged files and merge all security findings
 		const plists: PlistCache = new Map();
+		const list = cachedListDir();
 		let packageFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
 			progressCallback("Scanning package files...", 80);
 			await yieldToEventLoop();
 			packageFindings = [
-				...scanBundleFiles(extraction.dataDir, plists),
-				...findBundleDebugArtifacts(extraction.dataDir)
+				...scanBundleFiles(extraction.dataDir, plists, list),
+				...findBundleDebugArtifacts(extraction.dataDir, list)
 			];
 		}
 		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback);
@@ -1102,7 +1105,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(extraction.dataDir, plists);
+				localisationStrings = extractLocalisationStrings(extraction.dataDir, plists, list);
 			} catch {
 				// Non-critical
 			}
@@ -1112,7 +1115,7 @@ export class AnalysisSession {
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
 			progressCallback("Building file tree...", 90);
-			files = buildFileTree(extraction.dataDir);
+			files = buildFileTree(extraction.dataDir, list);
 		}
 
 		const result = buildAnalysisResult(
@@ -1349,6 +1352,7 @@ export class AnalysisSession {
 		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(bundleRoot, libNames) : [];
 
 		const plists: PlistCache = new Map();
+		const list = cachedListDir();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -1356,14 +1360,18 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = locateInBundle(scanBundleFiles(bundleRoot, plists), bundleRoot, bundlePath);
+				bundleFindings = locateInBundle(scanBundleFiles(bundleRoot, plists, list), bundleRoot, bundlePath);
 			} catch {
 				// Non-critical
 			}
 
 			// Flag leaked development artifacts shipped in the bundle
 			try {
-				bundleArtifactFindings = locateInBundle(findBundleDebugArtifacts(bundleRoot), bundleRoot, bundlePath);
+				bundleArtifactFindings = locateInBundle(
+					findBundleDebugArtifacts(bundleRoot, list),
+					bundleRoot,
+					bundlePath
+				);
 			} catch {
 				// Non-critical
 			}
@@ -1378,7 +1386,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(bundleRoot, plists);
+				localisationStrings = extractLocalisationStrings(bundleRoot, plists, list);
 			} catch {
 				// Non-critical
 			}
@@ -1397,7 +1405,7 @@ export class AnalysisSession {
 		if (this.needsSection("files")) {
 			progressCallback("Building file tree...", 95);
 			await yieldToEventLoop();
-			files = buildFileTree(bundlePath);
+			files = buildFileTree(bundlePath, list);
 			if (
 				isMacOS &&
 				files.length === 1 &&
@@ -1536,6 +1544,7 @@ export class AnalysisSession {
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const plists: PlistCache = new Map();
+		const list = cachedListDir();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -1543,7 +1552,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = locateInBundle(scanBundleFiles(libraryDir, plists), libraryDir, xcframeworkPath);
+				bundleFindings = locateInBundle(scanBundleFiles(libraryDir, plists, list), libraryDir, xcframeworkPath);
 			} catch {
 				// Non-critical
 			}
@@ -1551,7 +1560,7 @@ export class AnalysisSession {
 			// Flag leaked development artifacts — walk the whole XCFramework, since
 			// dSYMs sit beside the library in each slice directory
 			try {
-				bundleArtifactFindings = findBundleDebugArtifacts(xcframeworkPath);
+				bundleArtifactFindings = findBundleDebugArtifacts(xcframeworkPath, list);
 			} catch {
 				// Non-critical
 			}
@@ -1560,7 +1569,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(libraryDir, plists);
+				localisationStrings = extractLocalisationStrings(libraryDir, plists, list);
 			} catch {
 				// Non-critical
 			}
@@ -1576,7 +1585,7 @@ export class AnalysisSession {
 		if (this.needsSection("files")) {
 			progressCallback("Building file tree...", 95);
 			await yieldToEventLoop();
-			files = buildFileTree(xcframeworkPath);
+			files = buildFileTree(xcframeworkPath, list);
 		}
 
 		const result = buildAnalysisResult(
@@ -1639,10 +1648,11 @@ export class AnalysisSession {
 			: null;
 		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, electronInfo);
 
+		const list = cachedListDir();
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(folderPath);
+				localisationStrings = extractLocalisationStrings(folderPath, undefined, list);
 			} catch {
 				// Non-critical
 			}
@@ -1652,7 +1662,7 @@ export class AnalysisSession {
 		if (this.needsSection("files")) {
 			progressCallback("Building file tree...", 95);
 			await yieldToEventLoop();
-			files = buildFileTree(folderPath);
+			files = buildFileTree(folderPath, list);
 		}
 
 		const result = buildAnalysisResult(
