@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -56,6 +56,25 @@ function buildDeb(files: Array<{ name: string; data: Buffer }>): Buffer {
 	return Buffer.concat([Buffer.from("!<arch>\n", "ascii"), ...parts]);
 }
 
+/** Write a .deb holding Tweak.dylib and the given files beside it. */
+function writeTweakDeb(root: string, name: string, siblings: Record<string, string>): string {
+	const dir = "./Library/MobileSubstrate/DynamicLibraries";
+	const tar = buildTar([
+		{ name: `${dir}/Tweak.dylib`, data: MACHO },
+		...Object.entries(siblings).map(([file, text]) => ({ name: `${dir}/${file}`, data: Buffer.from(text) }))
+	]);
+	const debPath = write(
+		root,
+		name,
+		buildDeb([
+			{ name: "debian-binary", data: Buffer.from("2.0\n", "ascii") },
+			{ name: "data.tar", data: tar }
+		])
+	);
+	cacheDirs.push(getCacheDir(debPath));
+	return debPath;
+}
+
 describe("discoverFolderBinaries", () => {
 	it("finds extensionless executables, dylibs and framework binaries", async () => {
 		const root = makeTempDir();
@@ -79,16 +98,7 @@ describe("discoverFolderBinaries", () => {
 
 	it("extracts .deb packages and names their binaries relative to the package", async () => {
 		const root = makeTempDir();
-		const debPath = write(root, "Tweak.deb", buildDeb([]));
-		const tar = buildTar([{ name: "./Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", data: MACHO }]);
-		fs.writeFileSync(
-			debPath,
-			buildDeb([
-				{ name: "debian-binary", data: Buffer.from("2.0\n", "ascii") },
-				{ name: "data.tar", data: tar }
-			])
-		);
-		cacheDirs.push(getCacheDir(debPath));
+		writeTweakDeb(root, "Tweak.deb", {});
 
 		const binaries = await discoverFolderBinaries(root, noop);
 
@@ -169,6 +179,44 @@ describe("analyseFolder", () => {
 		const { security } = await new AnalysisSession().analyseFile(root, noop);
 		const found = security.findings.filter((f) => f.evidence.includes(key));
 		expect(found.map((f) => f.path)).toEqual(["Contents/Resources/app/main.js"]);
+	});
+
+	it("reads the target bundles of every tweak package, whichever binary is active", async () => {
+		const root = makeTempDir();
+		const xml = (id: string) =>
+			`<plist version="1.0"><dict><key>Filter</key><dict><key>Bundles</key><array><string>${id}</string></array></dict></dict></plist>`;
+		writeTweakDeb(root, "a.deb", { "Tweak.plist": '{ Filter = { Bundles = ( "com.example.a" ); }; }' });
+		writeTweakDeb(root, "b.deb", { "Tweak.plist": xml("com.example.b") });
+		writeTweakDeb(root, "c.deb", { "Tweak.plist": '{ Filter = { Bundles = ( "com.example.c" ); }; }' });
+
+		const session = new AnalysisSession();
+		const initial = await session.analyseFile(root, noop);
+		expect(initial.hooks.targetBundles).toEqual(["com.example.a"]);
+		expect((await session.resolveBinary(1)).result.hooks.targetBundles).toEqual(["com.example.b"]);
+		expect((await session.analyseBinary(2, noop)).hooks.targetBundles).toEqual(["com.example.c"]);
+	});
+});
+
+describe("tweak filter plists", () => {
+	it("logs a filter that cannot be parsed, but not a missing one", async () => {
+		const root = makeTempDir();
+		const broken = writeTweakDeb(root, "broken.deb", {
+			"Tweak.plist": '{ Filter = { Bundles = ( "com.example.a" }; }'
+		});
+		const missing = writeTweakDeb(root, "missing.deb", {});
+		const errors = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const { hooks } = await new AnalysisSession().analyseFile(missing, noop);
+			expect(hooks.targetBundles).toEqual([]);
+			expect(errors).not.toHaveBeenCalled();
+
+			const result = await new AnalysisSession().analyseFile(broken, noop);
+			expect(result.hooks.targetBundles).toEqual([]);
+			expect(errors).toHaveBeenCalledTimes(1);
+			expect(errors.mock.calls[0]![0]).toContain("Tweak.plist");
+		} finally {
+			errors.mockRestore();
+		}
 	});
 });
 

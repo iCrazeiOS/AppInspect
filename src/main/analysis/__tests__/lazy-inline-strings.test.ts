@@ -120,6 +120,23 @@ describe("deferred inline Swift string scanning", () => {
 		expect(payload(completed)).toBe(payload(full));
 	});
 
+	it("keeps the target bundles of a tweak in a folder once the scan completes", async () => {
+		const folder = path.join(TMP_DIR, "folder");
+		mkdirSync(folder);
+		writeFileSync(path.join(folder, "Tweak.dylib"), buildBinary());
+		writeFileSync(path.join(folder, "Tweak.plist"), "{ Filter = { Bundles = ( com.example.target ); }; }");
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+
+		const initial = await session.analyseFile(folder, () => {});
+		expect(initial.hooks.targetBundles).toEqual(["com.example.target"]);
+		expect(initial.strings.map((s) => s.value)).not.toContain("mongodb://abc");
+
+		await session.ensureComplete();
+		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
+		expect(session.getResult()!.hooks.targetBundles).toEqual(["com.example.target"]);
+	});
+
 	it("runs the scan in the background after startDeferredWork", async () => {
 		const session = new AnalysisSession();
 		session.setDeferredInlineStrings(true);

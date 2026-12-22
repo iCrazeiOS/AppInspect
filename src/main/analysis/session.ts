@@ -53,7 +53,8 @@ import {
 	isMacOSAppBundle,
 	resolveWrappedAppBundle
 } from "../ipa/extractor";
-import { parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
+import { decodeBomText, isBinaryPlist, parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
+import { parseOpenStepPlist } from "../parser/plist-openstep";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import { cachedListDir } from "../util/read-dir";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
@@ -100,6 +101,20 @@ function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: s
 
 function ownFindings({ security }: BinaryAnalysisResult, electron: ElectronInfo | null): SecurityFinding[] {
 	return electron ? adjustElectronHardeningFindings(security.findings) : security.findings;
+}
+
+/** Parse a tweak's filter plist. Unlike other plists it is often OpenStep text. Throws when it is malformed. */
+function parseFilterPlist(buf: Buffer): Record<string, unknown> {
+	try {
+		return parsePlistBuffer(buf);
+	} catch (err) {
+		const text = decodeBomText(buf);
+		if (isBinaryPlist(buf) || text.includes("<plist")) throw err;
+		const parsed = parseOpenStepPlist(text);
+		if (!parsed.ok) throw new Error(parsed.error);
+		if (typeof parsed.data === "string" || Array.isArray(parsed.data)) throw new Error("Plist is not a dictionary");
+		return parsed.data;
+	}
 }
 
 export class AnalysisSession {
@@ -241,10 +256,7 @@ export class AnalysisSession {
 		const security = this.securityFor(0, binaryResult, result.electron);
 		result.strings = binaryResult.strings;
 		result.security = { ...security, findings: dedupeAndCapFindings(security.findings) };
-		result.hooks =
-			result.overview.sourceType === "deb"
-				? this.tweakHooks(this.binaries[0]!, binaryResult)
-				: binaryResult.hooks;
+		result.hooks = { ...binaryResult.hooks, targetBundles: result.hooks.targetBundles };
 	}
 
 	/** True when the full result is needed or one of `sections` was requested. */
@@ -926,10 +938,9 @@ export class AnalysisSession {
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,
-				hooks:
-					base.overview.sourceType === "deb"
-						? this.tweakHooks(this.binaries[binaryIndex]!, binaryResult)
-						: undefined,
+				hooks: ["deb", "folder"].includes(base.overview.sourceType)
+					? this.tweakHooks(this.binaries[binaryIndex]!, binaryResult)
+					: undefined,
 				security: this.securityFor(binaryIndex, binaryResult, base.electron)
 			}
 		);
@@ -1042,12 +1053,15 @@ export class AnalysisSession {
 	/** Hooks of a packaged binary, with the target bundles its tweak filter plist names. */
 	private tweakHooks(binary: BinaryInfo, { hooks }: BinaryAnalysisResult): HookInfo {
 		if (!this.needsSection("hooks")) return hooks;
+		const filterPath = path.join(path.dirname(binary.path), `${path.basename(binary.path, ".dylib")}.plist`);
+		if (!fs.existsSync(filterPath)) return hooks;
 		try {
-			const filterPath = path.join(path.dirname(binary.path), `${path.basename(binary.path, ".dylib")}.plist`);
-			const filter = parsePlistBuffer(fs.readFileSync(filterPath)).Filter as Record<string, unknown> | undefined;
-			return Array.isArray(filter?.Bundles) ? { ...hooks, targetBundles: filter.Bundles } : hooks;
-		} catch {
-			// Not a tweak, or its filter plist can't be parsed
+			const filter = parseFilterPlist(fs.readFileSync(filterPath)).Filter as Record<string, unknown> | undefined;
+			if (!Array.isArray(filter?.Bundles)) return hooks;
+			return { ...hooks, targetBundles: filter.Bundles.filter((bundle) => typeof bundle === "string") };
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			console.error(`[AppInspect] Failed to parse tweak filter: ${message} (at ${filterPath})`);
 			return hooks;
 		}
 	}
@@ -1677,7 +1691,13 @@ export class AnalysisSession {
 				},
 				...binaryOverviewFields(binaryResult)
 			},
-			{ localisationStrings, security, files, electron: electronInfo }
+			{
+				localisationStrings,
+				security,
+				files,
+				electron: electronInfo,
+				hooks: this.tweakHooks(mainBinary, binaryResult)
+			}
 		);
 
 		this.result = result;
