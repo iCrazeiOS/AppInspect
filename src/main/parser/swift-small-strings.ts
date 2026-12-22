@@ -185,6 +185,7 @@ function scanCode(
 		functionStarts:
 			functionStarts.length > 0 ? functionStarts.map((addr) => start + Number(addr - textAddr)) : undefined,
 		minimumConstant: isArm64_32 ? 0n : 0x100n,
+		minimumTag: isArm64_32 ? 0xa0n : 0xa000000000000000n,
 		isCalleeSaved: isX86 ? isX86CalleeSaved : isArm64CalleeSaved,
 		wordSize,
 		wordCount: isArm64_32 ? 3 : 2,
@@ -192,10 +193,7 @@ function scanCode(
 		// The arm64_32 tag is also built or stored on its own
 		mayBuildTag: isArm64_32
 			? (value) => (value & tagMask) === tagValue || isTagByte(value)
-			: (value) => {
-					if (value >= 0n && value < 0xa000000000000000n) return false;
-					return (value & tagMask) === tagValue;
-				},
+			: (value) => (value & tagMask) === tagValue,
 		onWords: (words, offset) => {
 			if (wordSize === 8) {
 				scratchView.setBigUint64(0, words[0]!, true);

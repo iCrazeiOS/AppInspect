@@ -111,8 +111,8 @@ export function arm64Step(
 			if ((insn & 0x3a000000) === 0x38000000) {
 				const opc = (insn >>> 22) & 3;
 				const isScaled = (insn & 0x01000000) !== 0;
-				if (!isVector && isScaled && ((insn >>> 10) & 3) === 0) {
-					// The common scaled immediate form
+				if (!isVector && isScaled) {
+					// The common unsigned immediate form
 					const size = 1 << (insn >>> 30);
 					const displacement = ((insn >>> 10) & 0xfff) * size;
 					if (opc === 0) {
@@ -121,7 +121,7 @@ export function arm64Step(
 							tracker.store(rn, displacement, Math.min(size, wordSize), tracker.split(held, size));
 						}
 					} else if (opc === 1) {
-						if (rt !== ZERO_OR_SP) tracker.replace(rt, tracker.load(rn, displacement, size));
+						if (rt !== ZERO_OR_SP) tracker.loadInto(rt, rn, displacement, size);
 					} else if (rt !== ZERO_OR_SP) {
 						tracker.clear(rt);
 					}
@@ -149,7 +149,7 @@ export function arm64Step(
 								: (readWords(page + BigInt(displacement), size, offset) ?? undefined)
 						);
 					} else if (rt !== ZERO_OR_SP) {
-						if (opc === 1 && isOffset) tracker.replace(rt, tracker.load(rn, displacement, size));
+						if (opc === 1 && isOffset) tracker.loadInto(rt, rn, displacement, size);
 						else tracker.clear(rt);
 					}
 				} else if (isOffset) {
@@ -210,7 +210,7 @@ export function arm64Step(
 			}
 			let imm21 = ((insn >>> 5) & 0x7ffff) * 4 + ((insn >>> 29) & 3);
 			if (imm21 & 0x100000) imm21 |= ~0x1fffff;
-			pages[rd] = cachedPageBase + (BigInt(imm21) << 12n);
+			pages[rd] = cachedPageBase + BigInt(imm21 * 4096);
 			tracker.clear(rd);
 			return next;
 		}
@@ -220,10 +220,14 @@ export function arm64Step(
 		if ((insn & 0x7fe00800) === 0x1a800000) {
 			const increment = (insn >>> 10) & 1 ? 1n : 0n;
 			const other = read(tracker, rm, offset);
-			const whenFalse = other && {
-				constant: mapConstant(other.constant, (v) => BigInt.asUintN(width, v + increment)),
-				offset: other.offset
-			};
+			let whenFalse: Known | undefined;
+			if (other) {
+				const constant =
+					typeof other.constant === "bigint"
+						? BigInt.asUintN(width, other.constant + increment)
+						: mapConstant(other.constant, (v) => BigInt.asUintN(width, v + increment));
+				whenFalse = { constant, offset: other.offset };
+			}
 			tracker.select(rd, (insn >>> 12) & 15, read(tracker, rn, offset), whenFalse);
 			return next;
 		}
@@ -232,17 +236,29 @@ export function arm64Step(
 			const moveKind = insn & 0x7f800000;
 			if (moveKind === 0x52800000 || moveKind === 0x12800000 || moveKind === 0x72800000) {
 				const lane = (insn >>> 21) & 3;
-				const shift = SHIFT_BIG[lane]!;
 				const width16 = (insn >>> 5) & 0xffff;
-				const raw = width16 < 256 ? SMALL_BIG[width16]! : BigInt(width16);
-				const imm = lane === 0 ? raw : raw << shift;
+				const imm =
+					lane === 0
+						? width16 < 256
+							? SMALL_BIG[width16]!
+							: BigInt(width16)
+						: lane === 3
+							? (width16 < 256 ? SMALL_BIG[width16]! : BigInt(width16)) << 48n
+							: BigInt(width16 * LANE_MULT[lane]!);
 				if (moveKind === 0x52800000) tracker.set(rd, { constant: imm, offset });
 				else if (moveKind === 0x12800000) tracker.set(rd, { constant: BigInt.asUintN(width, ~imm), offset });
 				else {
 					const old = tracker.get(rd);
-					const laneImmediate = MOVK_MASKS[lane]!;
-					const constant = old && mapConstant(old.constant, (v) => (v & ~laneImmediate) | imm);
-					tracker.set(rd, constant === undefined ? undefined : { constant, offset: old!.offset });
+					if (!old) {
+						tracker.clear(rd);
+					} else {
+						const laneImmediate = MOVK_MASKS[lane]!;
+						const constant =
+							typeof old.constant === "bigint"
+								? (old.constant & ~laneImmediate) | imm
+								: mapConstant(old.constant, (v) => (v & ~laneImmediate) | imm);
+						tracker.set(rd, { constant, offset: old.offset });
+					}
 				}
 				return next;
 			}
@@ -255,7 +271,7 @@ export function arm64Step(
 			const source = rn === ZERO_OR_SP ? undefined : tracker.get(rn);
 			if (source)
 				tracker.copyConstant(rd, rn, delta, deriveConstant(source.constant, width, delta), source.offset);
-			else tracker.copyConstant(rd, rn, delta, undefined, 0);
+			else tracker.copyUnknown(rd, rn, delta);
 		} else if ((insn & 0x7fe0ffe0) === 0x2a0003e0) {
 			// MOV, an ORR with the zero register
 			if (rm === ZERO_OR_SP) {
@@ -263,7 +279,7 @@ export function arm64Step(
 			} else {
 				const source = tracker.get(rm);
 				if (source) tracker.copyConstant(rd, rm, 0, identityConstant(source.constant, width), source.offset);
-				else tracker.copyConstant(rd, rm, 0, undefined, 0);
+				else tracker.copyUnknown(rd, rm, 0);
 			}
 		} else if ((insn & 0x7fe00000) === 0x2a000000 || (insn & 0x7fe00000) === 0x0b000000) {
 			// ORR and ADD with a register, optionally shifted left
@@ -296,9 +312,10 @@ export function arm64Step(
 
 const TWO_64 = 1n << 64n;
 const ADRP_MASK = 0x90000000 | 0;
-const SHIFT_BIG = [0n, 16n, 32n, 48n] as const;
+const LANE_MULT = [1, 0x10000, 0x100000000, 0] as const;
 const MOVK_MASKS = [0xffffn, 0xffff0000n, 0xffff00000000n, 0xffff000000000000n] as const;
 const SMALL_BIG = Array.from({ length: 256 }, (_, i) => BigInt(i));
+const BIG_SHIFTS = Array.from({ length: 64 }, (_, i) => BigInt(i));
 const BITMASK_CACHE: (bigint | undefined)[] = new Array(8192);
 
 function deriveConstant(source: Constant, width: number, delta: number): Constant {
@@ -326,25 +343,41 @@ function combineKnown(
 	shift: number
 ): Known | undefined {
 	if (!left || !right) return undefined;
-	const combine = (a: bigint, b: bigint) =>
-		BigInt.asUintN(width, isAdd ? a + (b << BigInt(shift)) : a | (b << BigInt(shift)));
+	if (typeof left.constant === "bigint" && typeof right.constant === "bigint") {
+		const shifted = shift === 0 ? right.constant : right.constant << BIG_SHIFTS[shift]!;
+		const constant = BigInt.asUintN(width, isAdd ? left.constant + shifted : left.constant | shifted);
+		return { constant, offset: left.offset };
+	}
+	const shiftBig = BIG_SHIFTS[shift]!;
+	const combine = (a: bigint, b: bigint) => BigInt.asUintN(width, isAdd ? a + (b << shiftBig) : a | (b << shiftBig));
 	const constant = combineConstants(left.constant, right.constant, combine);
 	return constant === undefined ? undefined : { constant, offset: left.offset };
 }
 
 function deriveLogical(source: Known | undefined, width: number, operation: number, mask: bigint): Known | undefined {
 	if (!source) return undefined;
+	if (typeof source.constant === "bigint") {
+		const value = source.constant;
+		const constant = BigInt.asUintN(
+			width,
+			operation === 1 ? value | mask : operation === 2 ? value ^ mask : value & mask
+		);
+		return { constant, offset: source.offset };
+	}
 	const apply = (v: bigint) =>
 		BigInt.asUintN(width, operation === 1 ? v | mask : operation === 2 ? v ^ mask : v & mask);
-	const constant = typeof source.constant === "bigint" ? apply(source.constant) : mapConstant(source.constant, apply);
-	return { constant, offset: source.offset };
+	return { constant: mapConstant(source.constant, apply), offset: source.offset };
 }
 
 function deriveShift(source: Known | undefined, width: number, isRight: boolean, shift: number): Known | undefined {
 	if (!source) return undefined;
-	const apply = (v: bigint) => BigInt.asUintN(width, isRight ? v >> BigInt(shift) : v << BigInt(shift));
-	const constant = typeof source.constant === "bigint" ? apply(source.constant) : mapConstant(source.constant, apply);
-	return { constant, offset: source.offset };
+	const shiftBig = BIG_SHIFTS[shift]!;
+	if (typeof source.constant === "bigint") {
+		const constant = BigInt.asUintN(width, isRight ? source.constant >> shiftBig : source.constant << shiftBig);
+		return { constant, offset: source.offset };
+	}
+	const apply = (v: bigint) => BigInt.asUintN(width, isRight ? v >> shiftBig : v << shiftBig);
+	return { constant: mapConstant(source.constant, apply), offset: source.offset };
 }
 
 /** The repeating pattern a logical instruction encodes: a run of ones, rotated right, in elements of 2 to 64 bits. */
