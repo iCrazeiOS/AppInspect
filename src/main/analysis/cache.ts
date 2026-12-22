@@ -17,7 +17,7 @@ import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } fr
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
 
 /** Bump when inline Swift string scanning changes so old cached hits are not reused. */
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 3;
 const SCAN_CACHE_PREFIX = "scan-";
 const SCAN_CACHE_SUFFIX = ".deflate";
 /** Cache only scans expensive enough that writing the entry is worthwhile. */
@@ -120,7 +120,7 @@ export function cachedSwiftSmallStrings(
 				fs.mkdirSync(baseDir, { recursive: true });
 				const temp = `${cacheFile}-tmp-${crypto.randomUUID()}`;
 				try {
-					fs.writeFileSync(temp, compressed);
+					fs.writeFileSync(temp, compressed, { mode: 0o600 }); // may hold secrets found in the binary
 					fs.renameSync(temp, cacheFile);
 				} finally {
 					try {
