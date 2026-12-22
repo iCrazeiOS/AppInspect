@@ -466,6 +466,55 @@ describe("expanded credential patterns", () => {
 	});
 });
 
+describe("assignments whose value a specific pattern recognises", () => {
+	const google = (seed: number) => `AIza${fill(35, ALNUM.slice(seed))}`;
+	const summary = (text: string) => credentialFindings([text]).map((f) => [f.severity, f.message, f.evidence]);
+
+	it("reports the value once, at the specific pattern's severity", () => {
+		const key = google(0);
+		const warning = ["warning", "Google/Firebase/Gemini API key found", key];
+		expect(summary(`"API_KEY": "${key}"`)).toEqual([warning]);
+		expect(summary(`secretKey = '${key}'`)).toEqual([warning]);
+		expect(summary(`password = "${key}"`)).toEqual([warning]);
+		expect(
+			scanBundleFileContents([
+				{ relativePath: "GoogleService-Info.plist", content: `{\n"API_KEY": "${key}"\n}` }
+			]).map((f) => f.severity)
+		).toEqual(["warning"]);
+		// AWS is matched before the assignment patterns, Google after them
+		expect(summary('apiKey: "AKIAQ3EGR7TB5XWZ2LMN"').map(([, message]) => message)).toEqual([
+			"AWS access key found in binary strings"
+		]);
+	});
+
+	it("keeps looking for an unrecognised key later on the line", () => {
+		const other = `client-${fill(24)}`;
+		expect(summary(`{"apiKey": "${google(0)}", "api_key": "${other}"}`)).toEqual([
+			["critical", "Possible API key assignment found", `api_key": "${other}`],
+			["warning", "Google/Firebase/Gemini API key found", google(0)]
+		]);
+	});
+
+	it("reports every recognised value it skips, though a pattern reports only its first match", () => {
+		const text = `{ios: {apiKey: "${google(0)}"}, android: {apiKey: "${google(3)}"}}`;
+		expect(summary(text).map(([severity, , evidence]) => [severity, evidence])).toEqual([
+			["warning", google(0)],
+			["warning", google(3)]
+		]);
+	});
+
+	it("keeps the assignment when the specific pattern rejects the value or matches only part of it", () => {
+		const generic = ["Possible API key assignment found"];
+		const messages = (text: string) => summary(text).map(([, message]) => message);
+		// Mostly one repeated character, so not an AWS key
+		expect(messages(`apiKey: "AKIA${"A".repeat(13)}7QZ"`)).toEqual(generic);
+		expect(messages(`apiKey: "${google(0)}.${fill(20)}"`)).toEqual([
+			...generic,
+			"Google/Firebase/Gemini API key found"
+		]);
+	});
+});
+
 describe("password assignment precision", () => {
 	function passwordFindings(text: string): SecurityFinding[] {
 		return credentialFindings([text]).filter((f) => f.message.includes("password"));

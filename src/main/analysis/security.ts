@@ -30,6 +30,8 @@ interface SecretPattern {
 	pattern: RegExp;
 	severity?: SecurityFinding["severity"];
 	message: string;
+	/** Goes by the name a value is assigned to, not its format. Gives way to a pattern that recognises the value. */
+	generic?: boolean;
 	/** Characters of the match kept as evidence. Default 500. */
 	maxEvidence?: number;
 	/** Reject a candidate match as a false positive. Called for each match in turn. */
@@ -84,8 +86,13 @@ function isCommentPrefix(prefix: string): boolean {
 	return lineComment !== -1 && !prefix.slice(0, lineComment).endsWith(":");
 }
 
+/** The quoted value at the end of an assignment match. */
+function assignedValue(match: RegExpExecArray): string {
+	return /['"]([^'"]*)$/.exec(match[0])?.[1] ?? "";
+}
+
 function isPlausiblePasswordAssignment(match: RegExpExecArray, text: string): boolean {
-	const value = /['"]([^'"]*)$/.exec(match[0])?.[1];
+	const value = assignedValue(match);
 	if (!value) return false;
 	// CSS selectors / bracket expressions, e.g. "[type=password]".
 	if (value.startsWith("[") || value.startsWith(".") || value.startsWith("#")) return false;
@@ -103,7 +110,7 @@ function isPlausiblePasswordAssignment(match: RegExpExecArray, text: string): bo
 
 /** Keys are unbroken ASCII. Spaces, other letters or a `%@` placeholder make it text about a key, such as a label. */
 function isPlausibleKeyAssignment(match: RegExpExecArray): boolean {
-	const value = /['"]([^'"]*)$/.exec(match[0])![1]!.trim();
+	const value = assignedValue(match).trim();
 	return /^[\x21-\x7e]+$/.test(value) && !value.includes("%@");
 }
 
@@ -119,6 +126,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 		name: "API Key assignment",
 		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]['"]?\s*[:=]\s*['"][^'"]{8,}/g,
 		message: "Possible API key assignment found",
+		generic: true,
 		validate: isPlausibleKeyAssignment
 	},
 	{
@@ -146,6 +154,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 		name: "Secret Key assignment",
 		pattern: /[sS]ecret[-_]?[kK]ey['"]?\s*[:=]\s*['"][^'"]{8,}/g,
 		message: "Possible secret key assignment found",
+		generic: true,
 		validate: isPlausibleKeyAssignment
 	},
 	{
@@ -153,6 +162,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 		literal: "assword",
 		pattern: /[pP]assword\s*[:=]\s*['"][^'"]{4,}/g,
 		message: "Possible hardcoded password found",
+		generic: true,
 		validate: isPlausiblePasswordAssignment
 	},
 	{
@@ -688,10 +698,14 @@ function secretScanScope(text: string): SecretScanScope | null {
 }
 
 /**
- * Find the first match that survives placeholder and validator checks. Every
- * candidate is examined, not only the first one on the line.
+ * Find the first match that survives placeholder and validator checks and `skip`.
+ * Every candidate is examined, not only the first one on the line.
  */
-function findSecretMatch(def: SecretPattern, text: string): RegExpExecArray | null {
+function findSecretMatch(
+	def: SecretPattern,
+	text: string,
+	skip?: (match: RegExpExecArray) => boolean
+): RegExpExecArray | null {
 	def.pattern.lastIndex = 0;
 	for (;;) {
 		const match = def.pattern.exec(text);
@@ -703,6 +717,7 @@ function findSecretMatch(def: SecretPattern, text: string): RegExpExecArray | nu
 		}
 		if (isPlaceholderToken(match[0])) continue;
 		if (def.validate && !def.validate(match, text)) continue;
+		if (skip?.(match)) continue;
 		return match;
 	}
 }
@@ -719,19 +734,39 @@ function scanTextForSecrets(
 	depth = 0
 ): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
-	for (const def of scope.patterns) {
-		const match = findSecretMatch(def, text);
-		if (!match) continue;
-		const { severity, message } = classifySecret(def, match[0]);
+	const report = (def: SecretPattern, value: string): void => {
+		const { severity, message } = classifySecret(def, value);
 		findings.push({
 			severity,
 			category: "credential-leak",
 			message: `${message}${context.suffix ?? ""}`,
-			evidence: secretEvidence(def, match[0]),
+			evidence: secretEvidence(def, value),
 			...(context.location ? { location: context.location } : {}),
 			...(context.source ? { source: context.source } : {})
 		});
+	};
+
+	// Values skipped by a generic pattern, with the pattern that recognises each one.
+	const recognised = new Map<string, SecretPattern>();
+	const reported = new Set<string>();
+	const skipRecognised = (match: RegExpExecArray): boolean => {
+		const value = assignedValue(match).trim();
+		// The whole value has to match: a key inside a longer value doesn't explain the rest of it.
+		const def = scope.patterns.find((d) => !d.generic && findSecretMatch(d, value)?.[0] === value);
+		if (def) recognised.set(value, def);
+		return def !== undefined;
+	};
+	for (const def of scope.patterns) {
+		const match = findSecretMatch(def, text, def.generic ? skipRecognised : undefined);
+		if (!match) continue;
+		report(def, match[0]);
+		reported.add(match[0]);
 	}
+	// A pattern reports only its first match, so a skipped value further along still needs reporting.
+	for (const [value, def] of recognised) {
+		if (!reported.has(value)) report(def, value);
+	}
+
 	if (scope.pem) {
 		for (const pem of inlinePemBlocks(text)) {
 			const finding = pemFinding(pem, context);
