@@ -410,6 +410,16 @@ describe("scanSwiftSmallStrings pairing", () => {
 		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
 	});
 
+	it("pairs words stored through copies of a pointer", () => {
+		const str = (rt: number, base: number, offset: number): number =>
+			0xf9000000 | ((offset / 8) << 10) | (base << 5) | rt;
+		const insns = [
+			...[...materialize(8, firstLow), ...materialize(9, firstHigh), mov(20, 19)],
+			...[str(8, 19, 16), str(9, 20, 24), RET]
+		];
+		expect(values(insns)).toEqual(["firstvalue"]);
+	});
+
 	it("follows words kept across a call and moved into arguments", () => {
 		const insns = [
 			...[...materialize(20, firstLow), ...materialize(21, firstHigh), BL],

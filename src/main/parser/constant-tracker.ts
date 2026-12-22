@@ -9,7 +9,7 @@
  */
 
 /** A constant, or the two a conditional select picks from. An unknown side is undefined. */
-type Constant = bigint | Select;
+export type Constant = bigint | Select;
 
 interface Select {
 	/** Identifies the condition, so words selected by the same one are paired up. */
@@ -22,11 +22,32 @@ export interface Known {
 	constant: Constant;
 	/** File offset of the instruction that produced it. */
 	offset: number;
+	/** What a register held when this was split off to be stored. */
+	source?: Known;
+	/** Already stored as part of a value or selected from, so if it is still in a register it is probably left over. */
+	isUsed?: boolean;
+}
+
+/** What set the flags: an instruction, and what the registers it read held. */
+interface Comparison {
+	id: number;
+	first: number;
+	firstOffset: number;
+	second: number;
+	secondOffset: number;
+}
+
+/** A register of which only some bits are known. */
+interface Partial {
+	constant: Constant;
+	mask: bigint;
 }
 
 interface Slot {
 	known: Known;
 	size: number;
+	/** Part of a value already seen or written before a call, so not to be joined with later stores. */
+	isSettled?: boolean;
 }
 
 export interface TrackerOptions {
@@ -42,10 +63,16 @@ export interface TrackerOptions {
 	/** Whether a register could hold a tag or the piece of one it is assembled from. */
 	mayBuildTag: (value: bigint) => boolean;
 	onWords: (words: bigint[], offset: number) => void;
+	/** Branches are only followed when some constant is at least this: small numbers are everywhere. */
+	minimumConstant: bigint;
+	/** Registers that address the stack frame, whose contents a call leaves alone. */
+	frameRegisters: readonly number[];
+	/** Offsets at which functions start, when known. */
+	functionStarts?: ReadonlySet<number>;
 }
 
 /** How an instruction leaves the straight line. */
-export type Flow = "next" | "call" | "return" | "jump" | "branch" | "stop";
+export type Flow = "next" | "call" | "return" | "jump" | "branch" | "table" | "stop";
 
 /** Applies the instruction at `offset` to the tracker and returns the offset of the next one. */
 export type Step = (tracker: ConstantTracker, offset: number) => number;
@@ -54,35 +81,65 @@ export type Step = (tracker: ConstantTracker, offset: number) => number;
 const BRANCH_LOOKAHEAD = 24;
 
 /** Enough for either architecture. */
-const REGISTER_COUNT = 32;
+const REGISTER_COUNT = 33;
+
+/** Pseudo-register for an address computed within one instruction. */
+export const ADDRESS = 32;
+
+/** Register state to start from; copied before use. */
+const NONE = new Array<undefined>(REGISTER_COUNT).fill(undefined);
+const ZEROS = new Array<number>(REGISTER_COUNT).fill(0);
+const INITIAL_ORIGINS = ZEROS.map((_, register) => -register - 1);
 
 /** Longest function followed as if it were inline: the optimiser moves shared instructions into tiny ones. */
 const MAX_INLINE_LENGTH = 16;
 
+/** Largest piece a store is split into. */
+const MAX_SLOT_SIZE = 8;
+
+/** Branch targets to remember at a time. */
+const MAX_ARRIVALS = 1000;
+
 /** Selects nest once per case of a switch; deeper ones are dropped. */
 const MAX_SELECT_DEPTH = 8;
+
+/** Flows after which the next instruction runs too. */
+const FALLS_THROUGH: ReadonlySet<Flow> = new Set<Flow>(["next", "call", "branch"]);
 
 export class ConstantTracker {
 	/** Set by the decoder for the instruction just applied. */
 	flow: Flow = "next";
 	target = 0;
+	/** Register a branch tested against zero, and whether it is zero where the branch leads or where it does not. */
+	zeroTest: { register: number; isZeroAtTarget: boolean } | undefined;
 
-	private registers = new Array<Known | undefined>(REGISTER_COUNT).fill(undefined);
-	private vectors = new Array<Known[] | undefined>(REGISTER_COUNT).fill(undefined);
-	/** Stored constants by base register and displacement. */
+	private registers: (Known | undefined)[] = NONE;
+	private vectors: (Known[] | undefined)[] = NONE;
+	/**
+	 * Address each register holds, as an unknown origin plus a displacement, so stores
+	 * through copies of a pointer land in the same place.
+	 */
+	private origins = INITIAL_ORIGINS;
+	private displacements = ZEROS;
+	/** Origins of the sums of two registers. */
+	private sums = new Map<string, number>();
+	/** Registers of which only the bits in `mask` are known. */
+	private partials = new Map<number, Partial>();
+	/** Stored constants by origin and displacement. */
 	private slots = new Map<number, Map<number, Slot>>();
 	/** Identifies the comparison that last set the flags. */
-	private flags = { comparison: 0, first: 0, second: 0 };
-	/** Counts writes, and records which one last set each register. */
+	private flags: Comparison = { id: 0, first: 0, firstOffset: 0, second: 0, secondOffset: 0 };
+	/** Counts register writes, to give each new value an origin. */
 	private writes = 0;
-	private writtenAt = new Array<number>(REGISTER_COUNT).fill(0);
-	private lastCall = 0;
 	private compared: Known[] = [];
 	/** State a branch arrives with at code ahead that nothing falls through to. */
 	private arrivals = new Map<number, ConstantTracker>();
+	/** State at the last jump table of the current function, whose cases follow it. */
+	private table: ConstantTracker | undefined;
 	/** Whether there is anything to forget. */
 	private isDirty = false;
-	/** Whether any register holds a constant other than a small number. */
+	private readonly callerSaved: readonly number[];
+	/** Whether any register holds a constant worth following a branch for. */
 	private hasConstants = false;
 	/** Whether a tag may be held, i.e. whether anything could be offered. */
 	private active = false;
@@ -94,8 +151,14 @@ export class ConstantTracker {
 		private readonly start: number,
 		private readonly end: number,
 		/** End of each function short enough to follow as if inline, by start; null for the others. */
-		private readonly inlineEnds = new Map<number, number | null>()
-	) {}
+		private readonly inlineEnds = new Map<number, number | null>(),
+		/** Tracker to copy the state of. */
+		source?: ConstantTracker
+	) {
+		this.callerSaved = source?.callerSaved ?? callerSavedRegisters(options);
+		if (source) this.adopt(source);
+		else this.restart();
+	}
 
 	get(register: number): Known | undefined {
 		return this.registers[register];
@@ -103,12 +166,51 @@ export class ConstantTracker {
 
 	set(register: number, known: Known | undefined): void {
 		this.registers[register] = known;
-		this.writtenAt[register] = ++this.writes;
-		if (this.slots.size > 0) this.slots.delete(register);
+		this.origins[register] = ++this.writes;
+		this.displacements[register] = 0;
+		if (this.partials.size > 0) this.partials.delete(register);
 		if (!known) return;
 		this.isDirty = true;
-		if (!this.hasConstants) this.hasConstants = anyValue(known.constant, isLarge);
+		if (!this.hasConstants) this.hasConstants = anyValue(known.constant, (v) => v >= this.options.minimumConstant);
 		if (!this.active) this.active = this.holdsTagPart(known.constant);
+	}
+
+	/** Set `register` to `known`, which is the value of `source` plus `delta`. */
+	copy(register: number, source: number, delta: number, known: Known | undefined): void {
+		const origin = this.origins[source]!;
+		const displacement = this.displacements[source]! + delta;
+		this.set(register, known && { ...known, isUsed: false });
+		this.origins[register] = origin;
+		this.displacements[register] = displacement;
+		this.isDirty = true;
+	}
+
+	/** Set `register` to the address `base` + (`index` << `shift`) + `delta`, or to its value when `known`. */
+	index(register: number, base: number, index: number, shift: number, delta: number, known?: Known): void {
+		// The same sum always has the same origin, which only matters once there is something to store
+		if (!this.hasConstants) {
+			this.set(register, known);
+			return;
+		}
+		const sum = `${this.origins[base]},${this.origins[index]},${this.displacements[index]},${shift}`;
+		const displacement = this.displacements[base]! + delta;
+		const origin = this.sums.get(sum) ?? ++this.writes;
+		this.sums.set(sum, origin);
+		this.set(register, known);
+		this.origins[register] = origin;
+		this.displacements[register] = displacement;
+		this.isDirty = true;
+	}
+
+	getPartial(register: number): Partial | undefined {
+		return this.partials.get(register);
+	}
+
+	setPartial(register: number, partial: Partial | undefined): void {
+		this.set(register, undefined);
+		if (!partial) return;
+		this.partials.set(register, partial);
+		this.isDirty = true;
 	}
 
 	setVector(register: number, words: Known[] | undefined): void {
@@ -125,58 +227,88 @@ export class ConstantTracker {
 	 * Record what set the flags. Repeating the same comparison of unchanged registers gives
 	 * the same outcome, so values selected by either still pair up.
 	 */
-	setFlags(comparison: number, first = -1, second = -1): void {
-		this.flags.comparison = comparison;
-		this.flags.first = this.lastWrite(first);
-		this.flags.second = this.lastWrite(second);
+	setFlags(id: number, first = -1, second = -1): void {
+		const { flags, origins, displacements } = this;
+		flags.id = id;
+		flags.first = first < 0 ? 0 : origins[first]!;
+		flags.firstOffset = first < 0 ? 0 : displacements[first]!;
+		flags.second = second < 0 ? 0 : origins[second]!;
+		flags.secondOffset = second < 0 ? 0 : displacements[second]!;
 	}
 
-	/** When `register` last changed, which a call may also have done. */
-	private lastWrite(register: number): number {
-		const written = this.writtenAt[register] ?? 0;
-		return this.options.isCalleeSaved(register) ? written : Math.max(written, this.lastCall);
-	}
-
-	/** Set `register` to `whenTrue` or `whenFalse`; an odd `condition` is the inverse of the even one before it. */
+	/** Set `register` to `whenTrue` or `whenFalse`; see `choose`. */
 	select(register: number, condition: number, whenTrue: Known | undefined, whenFalse: Known | undefined): void {
 		const known = whenTrue ?? whenFalse;
-		const inverted = (condition & 1) === 1;
-		const { comparison, first, second } = this.flags;
-		const constant: Select = {
-			condition: `${comparison},${first},${second}:${condition >> 1}`,
-			whenTrue: (inverted ? whenFalse : whenTrue)?.constant,
-			whenFalse: (inverted ? whenTrue : whenFalse)?.constant
-		};
+		for (const input of [whenTrue, whenFalse]) if (input) input.isUsed = true;
+		const constant = this.choose(condition, whenTrue?.constant, whenFalse?.constant);
 		this.set(
 			register,
 			known && depth(constant) <= MAX_SELECT_DEPTH ? { constant, offset: known.offset } : undefined
 		);
 	}
 
+	/** One of two constants by a condition on the flags; an odd `condition` is the inverse of the even one before it. */
+	choose(condition: number, whenTrue: Constant | undefined, whenFalse: Constant | undefined): Constant {
+		const inverted = (condition & 1) === 1;
+		return {
+			condition: `${Object.values(this.flags).join()}:${condition >> 1}`,
+			whenTrue: inverted ? whenFalse : whenTrue,
+			whenFalse: inverted ? whenTrue : whenFalse
+		};
+	}
+
+	/** As `choose`, by the flags `comparison` of `register` would set. */
+	chooseBy(
+		comparison: number,
+		register: number,
+		condition: number,
+		whenTrue: Constant,
+		whenFalse: Constant
+	): Constant {
+		const flags = { ...this.flags };
+		this.setFlags(comparison, register);
+		const constant = this.choose(condition, whenTrue, whenFalse);
+		this.flags = flags;
+		return constant;
+	}
+
 	/** Whether storing `known` at `base` matters: it is a constant, or overwrites one. */
 	isStoreRelevant(base: number, known: unknown): boolean {
-		return known !== undefined || this.slots.has(base);
+		return known !== undefined || this.slots.has(this.origins[base]!);
 	}
 
 	/** Record a store of consecutive pieces of `size` bytes, and offer the values it completes. */
-	store(base: number, displacement: number, size: number, pieces: (Known | undefined)[]): void {
-		let slots = this.slots.get(base);
+	store(base: number, offset: number, size: number, pieces: (Known | undefined)[]): void {
+		const displacement = this.displacements[base]! + offset;
+		let slots = this.slots.get(this.origins[base]!);
 		if (!slots) {
 			slots = new Map();
-			this.slots.set(base, slots);
+			this.slots.set(this.origins[base]!, slots);
+		}
+		if (slots.size > 0) {
+			for (let at = displacement + 1 - MAX_SLOT_SIZE; at < displacement + pieces.length * size; at++) {
+				if (at + (slots.get(at)?.size ?? 0) > displacement) slots.delete(at);
+			}
 		}
 		pieces.forEach((known, i) => {
 			if (known) slots.set(displacement + i * size, { known, size });
-			else slots.delete(displacement + i * size);
 		});
 
 		const { wordSize, wordCount } = this.options;
 		if (!this.active) return;
 		const valueSize = wordSize * wordCount;
 		for (let at = displacement + size - valueSize; at < displacement + pieces.length * size; at += size) {
-			const words = Array.from({ length: wordCount }, (_, i) => readSlots(slots, at + i * wordSize, wordSize));
-			// Words that made up a value must not combine with whatever overwrites part of it
-			if (this.offer(words)) for (let i = 0; i < valueSize; i++) slots.delete(at + i);
+			const words = Array.from({ length: wordCount }, (_, i) =>
+				readSlots(slots, at + i * wordSize, wordSize, true)
+			);
+			if (this.offer(words)) {
+				for (let i = 0; i < valueSize; i++) {
+					const slot = slots.get(at + i);
+					if (!slot) continue;
+					slot.isSettled = true;
+					if (slot.known.source) slot.known.source.isUsed = true;
+				}
+			}
 		}
 	}
 
@@ -195,7 +327,8 @@ export class ConstantTracker {
 			pieces.push(
 				known && {
 					constant: mapConstant(known.constant, (v) => BigInt.asUintN(pieceSize * 8, v >> shift)),
-					offset: known.offset
+					offset: known.offset,
+					source: known
 				}
 			);
 		}
@@ -210,10 +343,19 @@ export class ConstantTracker {
 		for (let offset = this.start; offset < this.end; ) {
 			const next = this.apply(offset);
 			const { flow } = this;
+			const isFunctionStart = this.options.functionStarts?.has(next) ?? false;
+			const { zeroTest } = this;
 			if (flow === "jump" || flow === "branch") this.follow(next);
+			// Without function starts, the end of the cases of a jump table is unknown
+			else if (flow === "table" && this.options.functionStarts) this.table = this.fork();
+			if (zeroTest && !zeroTest.isZeroAtTarget) this.setZero(zeroTest.register, next);
+			if (isFunctionStart) {
+				this.table = undefined;
+				this.arrivals.clear();
+			}
 			if (flow === "call") this.clobber();
-			else if (flow !== "next" && flow !== "branch") this.reset();
-			if (this.arrivals.size > 0) this.arrive(next);
+			if (isFunctionStart || !FALLS_THROUGH.has(flow)) this.reset();
+			if (!FALLS_THROUGH.has(flow)) this.arrive(next);
 			offset = next;
 		}
 	}
@@ -221,11 +363,12 @@ export class ConstantTracker {
 	/** Apply the instruction at `offset`. A call to a tiny function applies that function's instead. */
 	private apply(offset: number): number {
 		this.flow = "next";
+		this.zeroTest = undefined;
 		const next = this.step(this, offset);
 		const flow = this.flow as Flow; // the decoder may have changed it
 		if (flow === "call" && this.isInline(this.target)) {
 			this.applyInline(this.target);
-		} else if (flow === "call" || (flow === "jump" && !this.isInRange(this.target))) {
+		} else if (flow === "call" || flow === "table" || (flow === "jump" && !this.isInRange(this.target))) {
 			this.offerRegisters(this.options.argumentRegisters);
 		} else if (flow === "return") {
 			this.offerRegisters(this.options.resultRegisters, this.options.wordCount);
@@ -269,10 +412,16 @@ export class ConstantTracker {
 
 	/** Follow a branch: apply the code it leads to, and keep the state for when `run` gets there. */
 	private follow(next: number): void {
-		if (!this.hasConstants || !this.isInRange(this.target)) return;
-		if (this.target > next && !this.arrivals.has(this.target)) this.arrivals.set(this.target, this.fork());
-		if (!this.active && !this.isInline(this.target)) return;
+		if (!this.hasConstants && !this.zeroTest?.isZeroAtTarget) return;
+		if (!this.isInRange(this.target)) return;
+		if (this.arrivals.size >= MAX_ARRIVALS) this.arrivals.clear(); // mostly passed already
+		const isNew = this.target > next && !this.arrivals.has(this.target);
+		const isWorthApplying = this.active || this.isInline(this.target);
+		if (!isNew && !isWorthApplying) return;
 		const ahead = this.fork();
+		if (this.zeroTest?.isZeroAtTarget) ahead.setZero(this.zeroTest.register, this.target);
+		if (isNew) this.arrivals.set(this.target, isWorthApplying ? ahead.fork() : ahead);
+		if (!isWorthApplying) return;
 		let offset = this.target;
 		for (let i = 0; i < BRANCH_LOOKAHEAD && this.isInRange(offset); i++) {
 			offset = ahead.apply(offset);
@@ -282,32 +431,44 @@ export class ConstantTracker {
 		}
 	}
 
+	/** Record that `register`, and any copy of it, is zero. */
+	private setZero(register: number, offset: number): void {
+		const origin = this.origins[register];
+		const displacement = this.displacements[register];
+		for (let copy = 0; copy < REGISTER_COUNT; copy++) {
+			if (this.origins[copy] !== origin || this.displacements[copy] !== displacement) continue;
+			this.registers[copy] = { constant: 0n, offset };
+			this.isDirty = true;
+		}
+	}
+
 	private fork(): ConstantTracker {
-		const fork = new ConstantTracker(this.options, this.step, this.start, this.end, this.inlineEnds);
-		fork.adopt(this);
-		return fork;
+		return new ConstantTracker(this.options, this.step, this.start, this.end, this.inlineEnds, this);
 	}
 
 	private adopt(other: ConstantTracker): void {
-		this.registers = [...other.registers];
-		this.vectors = [...other.vectors];
-		this.slots = new Map([...other.slots].map(([base, slots]) => [base, new Map(slots)]));
+		this.registers = other.registers.slice();
+		this.vectors = other.vectors.slice();
+		this.slots = new Map(
+			[...other.slots].map(([base, slots]) => [base, new Map([...slots].map(([at, slot]) => [at, { ...slot }]))])
+		);
+		this.origins = other.origins.slice();
+		this.displacements = other.displacements.slice();
+		this.partials = new Map(other.partials);
+		this.sums = other.sums.size > 0 ? new Map(other.sums) : this.sums;
 		this.compared = other.compared;
 		this.flags = { ...other.flags };
 		this.writes = other.writes;
-		this.writtenAt = [...other.writtenAt];
-		this.lastCall = other.lastCall;
 		this.active = other.active;
 		this.isDirty = other.isDirty;
 		this.hasConstants = other.hasConstants;
 	}
 
-	/** Continue at `offset` with the state of a branch that leads there, unless the code before falls through. */
+	/** Continue at `offset`, which nothing falls through to, with the state of a branch or jump table that leads there. */
 	private arrive(offset: number): void {
-		const arrival = this.arrivals.get(offset);
-		if (!arrival) return;
+		const arrival = this.arrivals.get(offset) ?? this.table;
 		this.arrivals.delete(offset);
-		if (this.flow !== "next" && this.flow !== "branch" && this.flow !== "call") this.adopt(arrival);
+		if (arrival) this.adopt(arrival);
 	}
 
 	/** Offer the values that start at every `step`th register. */
@@ -315,7 +476,9 @@ export class ConstantTracker {
 		if (!this.active) return;
 		const { wordCount } = this.options;
 		for (let i = 0; i + wordCount <= order.length; i += step) {
-			this.offer(order.slice(i, i + wordCount).map((register) => this.wordOf(register)));
+			const registers = order.slice(i, i + wordCount);
+			if (registers.some((register) => this.registers[register]?.isUsed)) continue;
+			this.offer(registers.map((register) => this.wordOf(register)));
 		}
 	}
 
@@ -346,34 +509,66 @@ export class ConstantTracker {
 
 	/** Forget what a call may change. */
 	private clobber(): void {
-		this.lastCall = ++this.writes;
 		if (!this.isDirty) return;
-		const saved = [...this.registers];
-		this.reset();
-		for (let register = 0; register < REGISTER_COUNT; register++) {
-			const known = saved[register];
-			if (known && this.options.isCalleeSaved(register)) this.set(register, known);
+		const { isCalleeSaved, frameRegisters } = this.options;
+		for (const register of this.callerSaved) {
+			this.registers[register] = undefined;
+			this.origins[register] = ++this.writes;
+			this.displacements[register] = 0;
+			this.vectors[register] = undefined;
 		}
+		if (this.partials.size > 0) {
+			for (const register of this.partials.keys()) if (!isCalleeSaved(register)) this.partials.delete(register);
+		}
+		if (this.slots.size > 0) {
+			for (const [origin, slots] of this.slots) {
+				if (!frameRegisters.some((register) => this.origins[register] === origin)) this.slots.delete(origin);
+				// Still readable, but no longer half of a value being written
+				else for (const slot of slots.values()) slot.isSettled = true;
+			}
+		}
+		this.compared = [];
+		if (this.active) this.active = this.registers.some((known) => known && this.holdsTagPart(known.constant));
+	}
+
+	/** The constant last stored at an address, if `size` is a whole word. */
+	load(base: number, offset: number, size: number): Known | undefined {
+		const slots = this.slots.get(this.origins[base]!);
+		if (!slots || size < this.options.wordSize) return undefined;
+		return readSlots(slots, this.displacements[base]! + offset, size, false);
 	}
 
 	private reset(): void {
-		if (!this.isDirty) return;
-		this.registers.fill(undefined);
-		this.vectors.fill(undefined);
-		if (this.slots.size > 0) this.slots.clear();
-		if (this.compared.length > 0) this.compared = [];
+		if (this.isDirty) this.restart();
+	}
+
+	private restart(): void {
+		this.registers = NONE.slice();
+		this.vectors = NONE.slice();
+		this.origins = INITIAL_ORIGINS.slice();
+		this.displacements = ZEROS.slice();
+		this.slots.clear();
+		this.partials.clear();
+		this.sums.clear();
+		this.compared = [];
 		this.active = false;
 		this.hasConstants = false;
 		this.isDirty = false;
 	}
 }
 
+function callerSavedRegisters({ isCalleeSaved, frameRegisters }: TrackerOptions): number[] {
+	return ZEROS.map((_, register) => register).filter(
+		(register) => !isCalleeSaved(register) && !frameRegisters.includes(register)
+	);
+}
+
 /** The word stored at `at`, joined from smaller pieces if need be. */
-function readSlots(slots: Map<number, Slot>, at: number, wordSize: number): Known | undefined {
+function readSlots(slots: Map<number, Slot>, at: number, wordSize: number, isUnsettled: boolean): Known | undefined {
 	let word: Known | undefined;
 	for (let i = 0; i < wordSize; ) {
 		const slot = slots.get(at + i);
-		if (!slot || i + slot.size > wordSize) return undefined;
+		if (!slot || i + slot.size > wordSize || (isUnsettled && slot.isSettled)) return undefined;
 		if (!word) {
 			word = slot.known;
 		} else {
@@ -412,11 +607,6 @@ function anyValue(constant: Constant | undefined, test: (value: bigint) => boole
 	if (constant === undefined) return false;
 	if (typeof constant === "bigint") return test(constant);
 	return anyValue(constant.whenTrue, test) || anyValue(constant.whenFalse, test);
-}
-
-/** Small numbers are everywhere and seldom text, so they are not worth following a branch for. */
-function isLarge(value: bigint): boolean {
-	return value > 0xffn;
 }
 
 function depth(constant: Constant | undefined): number {

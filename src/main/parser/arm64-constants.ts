@@ -1,10 +1,19 @@
 /** Decodes arm64 and arm64_32 instructions for the constant tracker. */
 
-import { type ConstantTracker, combineConstants, type Known, mapConstant, type Step } from "./constant-tracker";
+import {
+	ADDRESS,
+	type ConstantTracker,
+	combineConstants,
+	type Known,
+	mapConstant,
+	type Step
+} from "./constant-tracker";
 import { decodeADRP } from "./xrefs";
 
 /** x0-x7 carry arguments and results. */
 export const ARM64_ARGUMENTS = [0, 1, 2, 3, 4, 5, 6, 7];
+/** The frame pointer and stack pointer. */
+export const ARM64_FRAME = [29, 31];
 export const isArm64CalleeSaved = (register: number): boolean => register >= 19 && register <= 28;
 
 const ZERO_OR_SP = 31;
@@ -29,7 +38,7 @@ export function arm64Step(
 
 	const loadOrStore = (tracker: ConstantTracker, insn: number, offset: number): void => {
 		const rt = insn & 31;
-		const rn = (insn >>> 5) & 31;
+		let rn = (insn >>> 5) & 31;
 		const isVector = (insn & 0x04000000) !== 0;
 		const held = (register: number): Known | Known[] | undefined =>
 			isVector ? tracker.getVector(register) : read(tracker, register, offset);
@@ -65,15 +74,25 @@ export function arm64Step(
 			const isRegisterOffset = !isScaled && (insn & 0x00200000) !== 0;
 			const mode = (insn >>> 10) & 3;
 			const size = isVector && opc >= 2 ? 16 : 1 << (insn >>> 30);
-			const displacement = isScaled ? ((insn >>> 10) & 0xfff) * size : (insn << 11) >> 23;
+			let displacement = isScaled ? ((insn >>> 10) & 0xfff) * size : (insn << 11) >> 23;
+			if (isRegisterOffset) {
+				const shift = (insn >>> 12) & 1 ? Math.log2(size) : 0;
+				tracker.index(ADDRESS, rn, (insn >>> 16) & 31, shift, 0);
+				rn = ADDRESS;
+				displacement = 0;
+			}
+			const isOffset = isScaled || isRegisterOffset || mode === 0;
 			const isStore = isVector ? (opc & 1) === 0 : opc === 0;
 			if (!isStore) {
 				const page = isScaled && isVector && size >= 8 ? pages[rn] : undefined;
+				const loaded = tracker.load(rn, displacement, size);
 				forget(rt);
 				if (page !== undefined) {
 					tracker.setVector(rt, readWords(page + BigInt(displacement), size, offset) ?? undefined);
+				} else if (!isVector && opc === 1 && rt !== ZERO_OR_SP && isOffset) {
+					tracker.set(rt, loaded);
 				}
-			} else if ((isScaled || (!isRegisterOffset && mode === 0)) && tracker.isStoreRelevant(rn, held(rt))) {
+			} else if (isOffset && tracker.isStoreRelevant(rn, held(rt))) {
 				tracker.store(rn, displacement, Math.min(size, wordSize), pieces(rt, size));
 			}
 			if (!isScaled && !isRegisterOffset && (mode & 1) === 1) tracker.set(rn, undefined);
@@ -98,10 +117,14 @@ export function arm64Step(
 				tracker.target = offset + ((insn << 6) >> 6) * 4;
 			} else if (insn >>> 25 === 0x6b) {
 				const kind = (insn >>> 21) & 7;
-				tracker.flow = kind === 1 ? "call" : kind === 2 ? "return" : "stop";
+				tracker.flow = kind === 1 ? "call" : kind === 2 ? "return" : "table";
+				tracker.target = -1;
 			} else if (insn >>> 24 === 0x54 || (insn & 0x7e000000) === 0x34000000) {
 				tracker.flow = "branch"; // B.cond, CBZ, CBNZ
 				tracker.target = offset + ((insn << 8) >> 13) * 4;
+				const isCompare = insn >>> 24 !== 0x54;
+				if (isCompare && rd !== ZERO_OR_SP)
+					tracker.zeroTest = { register: rd, isZeroAtTarget: (insn & 0x01000000) === 0 };
 			} else if ((insn & 0x7e000000) === 0x36000000) {
 				tracker.flow = "branch"; // TBZ, TBNZ
 				tracker.target = offset + ((insn << 13) >> 18) * 4;
@@ -119,7 +142,9 @@ export function arm64Step(
 		// SIMD and floating point; some forms write a general register
 		if ((insn & 0x0e000000) === 0x0e000000) {
 			tracker.setVector(rd, undefined);
-			tracker.set(rd, undefined);
+			// Conversions, FMOV, UMOV and SMOV
+			if ((insn & 0x5f20fc00) === 0x1e200000 || (insn & 0x5f20fc00) === 0x1e000000) tracker.set(rd, undefined);
+			else if ((insn & 0xbfe0ec00) >>> 0 === 0x0e002c00) tracker.set(rd, undefined);
 			if ((insn & 0x5f203c00) === 0x1e202000 || (insn & 0x5f200c00) === 0x1e200400)
 				tracker.setFlags(insn, rn, rm);
 			return next;
@@ -143,7 +168,8 @@ export function arm64Step(
 			return next;
 		}
 
-		if (rd === ZERO_OR_SP && (insn & 0x1f000000) !== 0x11000000) return next;
+		// Only ADD and SUB with an immediate, not setting the flags, write the stack pointer
+		if (rd === ZERO_OR_SP && (insn & 0x3f000000) !== 0x11000000) return next;
 
 		if ((insn & 0x9f000000) >>> 0 === 0x90000000) {
 			pages[rd] = decodeADRP(insn, BigInt(offset) + textDelta)?.target;
@@ -164,50 +190,94 @@ export function arm64Step(
 			return next;
 		}
 
-		let result: Known | undefined;
 		const moveKind = insn & 0x7f800000;
 		if (moveKind === 0x52800000 || moveKind === 0x12800000 || moveKind === 0x72800000) {
 			const shift = BigInt(((insn >>> 21) & 3) * 16);
 			const imm = BigInt((insn >>> 5) & 0xffff) << shift;
 			const old = tracker.get(rd);
-			if (moveKind === 0x52800000) result = { constant: imm, offset };
-			else if (moveKind === 0x12800000) result = { constant: BigInt.asUintN(width, ~imm), offset };
-			else if (old) {
-				result = {
-					constant: mapConstant(old.constant, (v) => (v & ~(0xffffn << shift)) | imm),
-					offset: old.offset
-				};
+			if (moveKind === 0x52800000) tracker.set(rd, { constant: imm, offset });
+			else if (moveKind === 0x12800000) tracker.set(rd, { constant: BigInt.asUintN(width, ~imm), offset });
+			else {
+				const constant = old && mapConstant(old.constant, (v) => (v & ~(0xffffn << shift)) | imm);
+				tracker.set(rd, constant === undefined ? undefined : { constant, offset: old!.offset });
 			}
-		} else if ((insn & 0x3f800000) === 0x11000000) {
-			// ADD and SUB with an immediate
-			const source = rn === ZERO_OR_SP ? undefined : tracker.get(rn);
-			const imm = BigInt(((insn >>> 10) & 0xfff) << ((insn >>> 22) & 1 ? 12 : 0));
+			return next;
+		}
+
+		/** Set the destination to a value computed from `source`. */
+		const derive = (source: Known | undefined, fn: (value: bigint) => bigint): Known | undefined =>
+			source && {
+				constant: mapConstant(source.constant, (v) => BigInt.asUintN(width, fn(v))),
+				offset: source.offset
+			};
+
+		if ((insn & 0x3f800000) === 0x11000000) {
+			// ADD and SUB with an immediate, where 31 is the stack pointer
+			const imm = ((insn >>> 10) & 0xfff) << ((insn >>> 22) & 1 ? 12 : 0);
 			const delta = (insn & 0x40000000) !== 0 ? -imm : imm;
-			if (source) {
-				result = { constant: mapConstant(source.constant, (v) => BigInt.asUintN(width, v + delta)), offset };
-			}
-		} else if ((insn & 0x7fe00000) === 0x2a000000) {
-			// ORR with an optional LSL; MOV is ORR with the zero register
+			const source = rn === ZERO_OR_SP ? undefined : tracker.get(rn);
+			tracker.copy(
+				rd,
+				rn,
+				delta,
+				derive(source, (v) => v + BigInt(delta))
+			);
+		} else if ((insn & 0x7fe0ffe0) === 0x2a0003e0) {
+			// MOV, an ORR with the zero register
+			const source = derive(read(tracker, rm, offset), (v) => v);
+			if (rm === ZERO_OR_SP) tracker.set(rd, source);
+			else tracker.copy(rd, rm, 0, source);
+		} else if ((insn & 0x7fe00000) === 0x2a000000 || (insn & 0x7fe00000) === 0x0b000000) {
+			// ORR and ADD with a register, optionally shifted left
+			const isAdd = (insn & 0x7fe00000) === 0x0b000000;
 			const left = read(tracker, rn, offset);
 			const right = read(tracker, rm, offset);
 			const shift = BigInt((insn >>> 10) & 63);
 			const constant =
 				left &&
 				right &&
-				combineConstants(left.constant, right.constant, (a, b) => BigInt.asUintN(width, a | (b << shift)));
-			if (constant !== undefined) {
-				result = { constant, offset: (rn === ZERO_OR_SP ? right : left)!.offset };
-			}
+				combineConstants(left.constant, right.constant, (a, b) =>
+					BigInt.asUintN(width, isAdd ? a + (b << shift) : a | (b << shift))
+				);
+			const known = constant === undefined ? undefined : { constant, offset: left!.offset };
+			if (isAdd) tracker.index(rd, rn, rm, Number(shift), 0, known);
+			else tracker.set(rd, known);
+		} else if ((insn & 0x1f800000) === 0x12000000) {
+			// AND, ORR, EOR and ANDS with an immediate
+			const mask = bitmaskImmediate(insn);
+			const operation = (insn >>> 29) & 3;
+			tracker.set(
+				rd,
+				derive(read(tracker, rn, offset), (v) =>
+					operation === 1 ? v | mask : operation === 2 ? v ^ mask : v & mask
+				)
+			);
 		} else if ((insn & 0x7f800000) === 0x53000000) {
-			// LSL #n is UBFM #-n, #(width - 1 - n)
-			const source = tracker.get(rn);
+			// UBFM as LSR #immr, or as LSL #n when it is #-n, #(width - 1 - n)
+			const immr = (insn >>> 16) & 63;
 			const imms = (insn >>> 10) & 63;
-			if (source && imms !== width - 1 && ((insn >>> 16) & 63) === imms + 1) {
-				const shift = BigInt(width - 1 - imms);
-				result = { constant: mapConstant(source.constant, (v) => BigInt.asUintN(width, v << shift)), offset };
-			}
+			const isRight = imms === width - 1;
+			const shift = BigInt(isRight ? immr : width - immr);
+			const isShift = isRight || immr === imms + 1;
+			tracker.set(rd, isShift ? derive(tracker.get(rn), (v) => (isRight ? v >> shift : v << shift)) : undefined);
+		} else {
+			tracker.set(rd, undefined);
 		}
-		tracker.set(rd, result);
 		return next;
 	};
+}
+
+/** The repeating pattern a logical instruction encodes: a run of ones, rotated right, in elements of 2 to 64 bits. */
+function bitmaskImmediate(insn: number): bigint {
+	const imms = (insn >>> 10) & 63;
+	const immr = (insn >>> 16) & 63;
+	const length = 31 - Math.clz32((((insn >>> 22) & 1) << 6) | (~imms & 63));
+	if (length < 1) return 0n;
+	const size = 1 << length;
+	const ones = (1n << BigInt((imms & (size - 1)) + 1)) - 1n;
+	const rotation = BigInt(immr & (size - 1));
+	const element = BigInt.asUintN(size, (ones >> rotation) | (ones << (BigInt(size) - rotation)));
+	let mask = 0n;
+	for (let at = 0; at < 64; at += size) mask |= element << BigInt(at);
+	return mask;
 }

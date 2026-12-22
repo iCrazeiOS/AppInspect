@@ -17,11 +17,11 @@
  */
 
 import { vmaddrToFileOffset } from "./address";
-import { ARM64_ARGUMENTS, arm64Step, isArm64CalleeSaved } from "./arm64-constants";
+import { ARM64_ARGUMENTS, ARM64_FRAME, arm64Step, isArm64CalleeSaved } from "./arm64-constants";
 import { ConstantTracker, type Known, type TrackerOptions } from "./constant-tracker";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM64_32, CPU_TYPE_X86_64 } from "./macho";
-import { isX86CalleeSaved, X86_64_ARGUMENTS, X86_64_RESULTS, x86_64Step } from "./x86-64-constants";
+import { isX86CalleeSaved, X86_64_ARGUMENTS, X86_64_FRAME, X86_64_RESULTS, x86_64Step } from "./x86-64-constants";
 
 export const SMALL_STRING_SOURCE = "__swift_small";
 export const SMALL_STRING_CODE_SOURCE = "__swift_small_code";
@@ -86,7 +86,8 @@ export function scanSwiftSmallStrings(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	cputype: number,
-	is64Bit: boolean
+	is64Bit: boolean,
+	functionStarts: readonly bigint[] = []
 ): SmallStringHit[] {
 	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
 	if (!is64Bit && !isArm64_32) return [];
@@ -101,7 +102,7 @@ export function scanSwiftSmallStrings(
 		const end = Math.min(start + Number(text.size), bytes.length);
 		if (start >= 0 && start < end) {
 			const view = new DataView(buffer);
-			scanCode(view, bytes, start, end, text.addr, segments, cputype, hits);
+			scanCode(view, bytes, start, end, text.addr, segments, cputype, functionStarts, hits);
 		}
 	}
 
@@ -156,6 +157,7 @@ function scanCode(
 	textAddr: bigint,
 	segments: Segment64[],
 	cputype: number,
+	functionStarts: readonly bigint[],
 	hits: SmallStringHit[]
 ): void {
 	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
@@ -177,6 +179,12 @@ function scanCode(
 	const options: TrackerOptions = {
 		argumentRegisters: isX86 ? X86_64_ARGUMENTS : ARM64_ARGUMENTS,
 		resultRegisters: isX86 ? X86_64_RESULTS : ARM64_ARGUMENTS,
+		frameRegisters: isX86 ? X86_64_FRAME : ARM64_FRAME,
+		functionStarts:
+			functionStarts.length > 0
+				? new Set(functionStarts.map((addr) => start + Number(addr - textAddr)))
+				: undefined,
+		minimumConstant: isArm64_32 ? 0n : 0x100n,
 		isCalleeSaved: isX86 ? isX86CalleeSaved : isArm64CalleeSaved,
 		wordSize,
 		wordCount: isArm64_32 ? 3 : 2,

@@ -12,6 +12,8 @@ function decode(...instruction: number[]): [length: number, flow: Flow] {
 			argumentRegisters: [],
 			resultRegisters: [],
 			isCalleeSaved: () => false,
+			frameRegisters: [],
+			minimumConstant: 0n,
 			wordSize: 8,
 			wordCount: 2,
 			isTag: () => false,

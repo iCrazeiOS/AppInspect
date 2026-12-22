@@ -236,6 +236,8 @@ function parseCFStrings(
 export interface ExtractStringsOptions {
 	/** CPU type used to pick the code scanner; defaults to ARM64. */
 	cputype?: number;
+	/** Addresses of functions, which bound the code that inline strings are followed through. */
+	functionStarts?: readonly bigint[];
 }
 
 /**
@@ -322,7 +324,8 @@ export function extractStrings(
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
-	for (const hit of scanSwiftSmallStrings(buffer, segments, options.cputype ?? CPU_TYPE_ARM64, is64Bit)) {
+	const { cputype = CPU_TYPE_ARM64, functionStarts } = options;
+	for (const hit of scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts)) {
 		addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
 	}
 

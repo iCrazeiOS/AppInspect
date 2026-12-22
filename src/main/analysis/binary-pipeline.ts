@@ -389,13 +389,30 @@ export async function analyseBinaryFile(
 	// Flatten all sections for convenience
 	const allSections: Section64[] = segments.flatMap((seg) => seg.sections);
 
+	// Step 7b: Function starts (feed inline strings, size attribution and string xrefs)
+	const textSeg = segments.find((s) => s.segname.trim() === "__TEXT");
+	let funcStarts: bigint[] = [];
+	if (
+		(!options.skipStrings || !options.skipSize || !options.skipSecurity) &&
+		textSeg &&
+		lcResult.functionStartsInfo
+	) {
+		funcStarts = parseFunctionStarts(
+			buffer,
+			lcResult.functionStartsInfo.offset,
+			lcResult.functionStartsInfo.size,
+			textSeg.vmaddr
+		);
+	}
+
 	// Step 8: Extract strings
 	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
 			const rawStrings = extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, {
-				cputype: machoFile.header.cputype
+				cputype: machoFile.header.cputype,
+				functionStarts: funcStarts
 			});
 			strings = convertStrings(rawStrings);
 		} catch (err) {
@@ -437,18 +454,6 @@ export async function analyseBinaryFile(
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`Symbol table parse error: ${msg}`);
 		}
-	}
-
-	// Step 9b: Function starts (feed size attribution and string xrefs)
-	const textSeg = segments.find((s) => s.segname.trim() === "__TEXT");
-	let funcStarts: bigint[] = [];
-	if ((!options.skipSize || !options.skipSecurity) && textSeg && lcResult.functionStartsInfo) {
-		funcStarts = parseFunctionStarts(
-			buffer,
-			lcResult.functionStartsInfo.offset,
-			lcResult.functionStartsInfo.size,
-			textSeg.vmaddr
-		);
 	}
 
 	// Step 10: Extract ObjC metadata
