@@ -413,13 +413,13 @@ export interface FileEntry {
 // ── Hooks (jailbreak tweaks) ──
 
 export interface HookInfo {
-	/** Hook framework detected (e.g. "Substrate", "Libhooker", "fishhook") */
+	/** Hook framework detected (e.g. "Substrate", "Dobby", "fishhook") */
 	frameworks: string[];
 	/** Target bundle filters from the tweak plist */
 	targetBundles: string[];
-	/** Hooked class names (system classes referenced via objc_getClass or classrefs) */
+	/** Classes named by Logos hook symbols, or else a guess: the system classes named in strings */
 	hookedClasses: string[];
-	/** Hook registration symbols found (e.g. _MSHookMessageEx) */
+	/** Hook framework functions found, imported or statically linked (e.g. _MSHookMessageEx) */
 	hookSymbols: string[];
 }
 
