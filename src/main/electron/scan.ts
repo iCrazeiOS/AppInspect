@@ -16,7 +16,7 @@ import type { BundleFileEntry } from "../analysis/security";
 import { isScannableFile } from "../analysis/security";
 import { loadSettings } from "../settings";
 import type { AsarArchive } from "./asar";
-import { readAsarFile } from "./asar";
+import { openAsarReader, readAsarFile } from "./asar";
 import { parseElectronMajor } from "./detect";
 import { findRuntimeApiFindings } from "./runtime";
 
@@ -748,28 +748,33 @@ export function readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits)
 	const files: BundleFileEntry[] = [];
 	let totalSize = 0;
 
-	for (const record of archive.files.values()) {
-		if (totalSize >= maxBundleSize) break;
-		// Links have no contents of their own; the target is scanned instead
-		if (record.link !== undefined) continue;
-		// Unpacked files live beside the archive; HTML is read separately for CSP
-		// checks, and other text is scanned from disk by readBundleFiles.
-		if (record.unpacked) continue;
-		if (record.size === 0 || record.size > maxFileSize) continue;
-		// Source maps are huge and already reported as shipped source maps
-		if (record.path.toLowerCase().endsWith(".map")) continue;
-		if (!isScannableFile(path.basename(record.path))) continue;
+	const reader = openAsarReader(archive);
+	try {
+		for (const record of archive.files.values()) {
+			if (totalSize >= maxBundleSize) break;
+			// Links have no contents of their own; the target is scanned instead
+			if (record.link !== undefined) continue;
+			// Unpacked files live beside the archive; HTML is read separately for CSP
+			// checks, and other text is scanned from disk by readBundleFiles.
+			if (record.unpacked) continue;
+			if (record.size === 0 || record.size > maxFileSize) continue;
+			// Source maps are huge and already reported as shipped source maps
+			if (record.path.toLowerCase().endsWith(".map")) continue;
+			if (!isScannableFile(path.basename(record.path))) continue;
 
-		const result = readAsarFile(archive, record.path, maxFileSize);
-		if (!result.ok) continue;
-		const data = result.data.data;
-		if (data.includes(0)) continue;
+			const result = reader.read(record.path, maxFileSize);
+			if (!result.ok) continue;
+			const data = result.data.data;
+			if (data.includes(0)) continue;
 
-		files.push({
-			relativePath: `app.asar/${record.path}`,
-			content: data.toString("utf8")
-		});
-		totalSize += record.size;
+			files.push({
+				relativePath: `app.asar/${record.path}`,
+				content: data.toString("utf8")
+			});
+			totalSize += record.size;
+		}
+	} finally {
+		reader.close();
 	}
 
 	return files;

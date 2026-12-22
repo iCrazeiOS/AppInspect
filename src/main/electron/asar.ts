@@ -168,11 +168,12 @@ function copyRange(sourceFd: number, offset: number, size: number, target: strin
 	}
 }
 
-function readAt(filePath: string, offset: number, length: number): Result<Buffer> {
+/** Read from `filePath`, or from `sharedFd` when the file is already open. */
+function readAt(filePath: string, offset: number, length: number, sharedFd: number | null = null): Result<Buffer> {
 	const data = Buffer.alloc(length);
-	let fd: number | null = null;
+	let fd: number | null = sharedFd;
 	try {
-		fd = fs.openSync(filePath, "r");
+		fd ??= fs.openSync(filePath, "r");
 		let read = 0;
 		while (read < length) {
 			const bytes = fs.readSync(fd, data, read, length - read, offset + read);
@@ -186,7 +187,7 @@ function readAt(filePath: string, offset: number, length: number): Result<Buffer
 		const message = err instanceof Error ? err.message : String(err);
 		return { ok: false, error: `Failed to read ASAR data: ${message}` };
 	} finally {
-		if (fd !== null) {
+		if (fd !== null && fd !== sharedFd) {
 			try {
 				fs.closeSync(fd);
 			} catch {
@@ -411,10 +412,39 @@ export function readAsarFile(
 	return withoutAsar(() => readAsarEntry(archive, entryPath, maxBytes));
 }
 
+export interface AsarReader {
+	/** Like `readAsarFile`. */
+	read(entryPath: string, maxBytes: number): Result<{ data: Buffer; truncated: boolean }>;
+	close(): void;
+}
+
+/** Keep the archive open to read many entries: opening it for each one costs more than the read. */
+export function openAsarReader(archive: AsarArchive): AsarReader {
+	let fd: number | null = null;
+	try {
+		fd = withoutAsar(() => fs.openSync(archive.path, "r"));
+	} catch {
+		// Each read tries again and reports the error
+	}
+	return {
+		read: (entryPath, maxBytes) => withoutAsar(() => readAsarEntry(archive, entryPath, maxBytes, fd)),
+		close: () => {
+			if (fd === null) return;
+			try {
+				fs.closeSync(fd);
+			} catch {
+				/* already closed */
+			}
+			fd = null;
+		}
+	};
+}
+
 function readAsarEntry(
 	archive: AsarArchive,
 	entryPath: string,
-	maxBytes: number
+	maxBytes: number,
+	archiveFd: number | null = null
 ): Result<{ data: Buffer; truncated: boolean }> {
 	try {
 		const limit = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : 0;
@@ -443,7 +473,7 @@ function readAsarEntry(
 		}
 
 		const toRead = Math.min(record.size, limit);
-		const data = readAt(archive.path, archive.dataOffset + record.offset, toRead);
+		const data = readAt(archive.path, archive.dataOffset + record.offset, toRead, archiveFd);
 		if (!data.ok) return data;
 		return { ok: true, data: { data: data.data, truncated: record.size > toRead } };
 	} catch (err) {
