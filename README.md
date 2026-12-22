@@ -162,7 +162,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 |------|-------------|
 | `analyse_file` | Analyse a file (IPA, Mach-O, DEB, .app, .xcframework, static library) or folder. Must be called first. Optional `arch` picks a fat-binary slice (`arm64`, `arm64e`, `x86_64`, `x86_64h`, `armv7`, ...). |
 | `get_overview` | Analysis summary — header, hardening, build version, hooks, frameworks |
-| `get_section` | Detailed data for a section (see below). Supports `filter`, `offset`, `limit` for large datasets. |
+| `get_section` | Detailed data for a section (see below). Supports `filter`, `offset`, `limit` for large datasets, plus `namesOnly` and `names` for `objc` and `swift`. |
 | `get_size_tree` | Bundle files as a size tree (what the Blocks treemap shows), with the active binary split into modules and an Electron `app.asar` split into its packed contents. Optional `maxDepth` (default 3). |
 | `list_asar` | List files inside an Electron `app.asar` (flat, sorted by path). Optional `filter`, `offset`, `limit` |
 | `read_asar_file` | Read a file from `app.asar` by archive-relative path (text up to `maxBytes`, 512 KB default and 32 MB max; images and other binary content return metadata only). Optional `maxBytes` |
@@ -205,6 +205,7 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 - The app does not need to be open — the MCP server is fully standalone
 - The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
 - Large sections (strings, symbols, objc, swift, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`. Both apply to every list in the section, with the number of matches per list in `totals`
+- `objc` and `swift` entries carry every member, so list them with `namesOnly: true` first, then fetch the ones you need with `names: ["ClassName"]` (exact match)
 - Symbol entries include a `demangled` field with the readable name for Swift symbols; the original `name` is preserved as-is
 - Extracted IPA/DEB content is cached in `~/.appinspect/cache/` so re-analysing the same file skips extraction
 - Settings are shared with the desktop app (`~/.appinspect/appinspect-settings.json`), with sensible defaults if no settings file exists

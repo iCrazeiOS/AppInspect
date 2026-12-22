@@ -272,3 +272,51 @@ describe("buildPaginatedResult swift filtering", () => {
 		expect(result.types[0]?.fullName).toBe("M.Person");
 	});
 });
+
+describe("buildPaginatedResult names", () => {
+	const objc = {
+		classes: [{ name: "Foo" }, { name: "FooBar" }],
+		categories: [
+			{ name: "Extras", className: "Foo" },
+			{ name: "Foo", className: "NSString" }
+		],
+		protocols: ["Foo", "FooDelegate"],
+		protocolDetails: [{ name: "Foo" }, { name: "FooDelegate" }]
+	};
+	const swift = {
+		types: [{ fullName: "M.Foo", methods: [{ name: "M.Foo.load()" }] }, { fullName: "M.FooBar" }],
+		protocols: [{ fullName: "M.Loader" }],
+		conformances: [],
+		unresolvedConformances: 0,
+		present: true
+	};
+
+	it("lists names in place of entries", () => {
+		const page = buildPaginatedResult(objc, "objc", undefined, 1, 1, { namesOnly: true });
+		expect(page).toMatchObject({
+			total: 2,
+			returned: 1,
+			classes: ["FooBar"],
+			categories: ["NSString (Foo)"],
+			protocols: ["FooDelegate"]
+		});
+		expect(page).not.toHaveProperty("protocolDetails");
+		expect(buildPaginatedResult(swift, "swift", "load", 0, 10, { namesOnly: true })).toMatchObject({
+			types: ["M.Foo"],
+			protocols: ["M.Loader"]
+		});
+	});
+
+	it("selects entries by exact name", () => {
+		expect(buildPaginatedResult(objc, "objc", undefined, 0, 10, { names: ["Foo"] })).toMatchObject({
+			classes: [{ name: "Foo" }],
+			categories: [{ name: "Extras", className: "Foo" }],
+			protocols: ["Foo"],
+			protocolDetails: [{ name: "Foo" }]
+		});
+		expect(buildPaginatedResult(swift, "swift", undefined, 0, 10, { names: ["M.Foo"] })).toMatchObject({
+			types: [{ fullName: "M.Foo" }],
+			protocols: []
+		});
+	});
+});

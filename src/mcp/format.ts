@@ -84,6 +84,13 @@ export function getSectionData(cached: AnalysisResult, section: DetailSectionNam
 	}
 }
 
+interface SelectionOptions {
+	/** Keep only entries with exactly these names, and categories on classes with these names. */
+	names?: string[];
+	/** Return names in place of full entries. */
+	namesOnly?: boolean;
+}
+
 /**
  * Filter every list in a section and take the same offset/limit window from each.
  * `total` and `returned` describe the section's main list; `totals` counts the matches in each.
@@ -93,14 +100,23 @@ export function buildPaginatedResult(
 	section: PaginatedSectionName,
 	filter?: string,
 	offset = 0,
-	limit = DEFAULT_LIMIT
+	limit = DEFAULT_LIMIT,
+	{ names, namesOnly }: SelectionOptions = {}
 ): Record<string, unknown> {
 	const lower = filter?.toLowerCase();
+	const wanted = names && new Set(names);
 	const totals: Record<string, number> = {};
-	const page = <T>(key: string, items: T[], fields: (item: T) => (string | undefined)[]): T[] => {
-		const matching = lower
-			? items.filter((item) => fields(item).some((value) => value?.toLowerCase().includes(lower)))
-			: items;
+	const page = <T>(
+		key: string,
+		items: T[],
+		fields: (item: T) => (string | undefined)[],
+		nameOf?: (item: T) => string
+	): T[] => {
+		const matching = items.filter(
+			(item) =>
+				(!lower || fields(item).some((value) => value?.toLowerCase().includes(lower))) &&
+				(!wanted || !nameOf || wanted.has(nameOf(item)))
+		);
 		totals[key] = matching.length;
 		return matching.slice(offset, offset + limit);
 	};
@@ -123,20 +139,62 @@ export function buildPaginatedResult(
 		}
 		case "objc": {
 			const objc = data as ObjCMetadata;
-			return result("classes", {
-				classes: page("classes", objc.classes, (c) => [c.name]),
-				categories: page("categories", objc.categories, (c) => [c.name, c.className]),
-				protocols: page("protocols", objc.protocols, (name) => [name]),
-				protocolDetails: page("protocolDetails", objc.protocolDetails, (p) => [p.name])
-			});
+			const classes = page(
+				"classes",
+				objc.classes,
+				(c) => [c.name],
+				(c) => c.name
+			);
+			const categories = page(
+				"categories",
+				objc.categories,
+				(c) => [c.name, c.className],
+				(c) => c.className
+			);
+			const protocols = page(
+				"protocols",
+				objc.protocols,
+				(name) => [name],
+				(name) => name
+			);
+			if (namesOnly) {
+				return result("classes", {
+					classes: classes.map((c) => c.name),
+					categories: categories.map((c) => `${c.className} (${c.name})`),
+					protocols
+				});
+			}
+			const protocolDetails = page(
+				"protocolDetails",
+				objc.protocolDetails,
+				(p) => [p.name],
+				(p) => p.name
+			);
+			return result("classes", { classes, categories, protocols, protocolDetails });
 		}
 		case "swift": {
 			const swift = data as SwiftMetadata;
-			const types = page("types", swift.types, (t) => [
-				t.fullName,
-				...(t.methods ?? []).flatMap((m) => [m.name, m.symbol])
-			]);
-			const protocols = page("protocols", swift.protocols, (p) => [p.fullName]);
+			const types = page(
+				"types",
+				swift.types,
+				(t) => [t.fullName, ...(t.methods ?? []).flatMap((m) => [m.name, m.symbol])],
+				(t) => t.fullName
+			);
+			const protocols = page(
+				"protocols",
+				swift.protocols,
+				(p) => [p.fullName],
+				(p) => p.fullName
+			);
+			if (namesOnly) {
+				return {
+					...result("types", {
+						types: types.map((t) => t.fullName),
+						protocols: protocols.map((p) => p.fullName)
+					}),
+					present: swift.present
+				};
+			}
 			// Private and local types can share a full name
 			const returnedTypes = new Set(types.map((t) => t.descriptorAddress));
 			return {

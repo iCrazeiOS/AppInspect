@@ -197,6 +197,8 @@ server.registerTool(
 			"apply to every list in the section (e.g. objc classes, categories and " +
 			"protocols), and `totals` gives the matches per list, so raise offset until it " +
 			"passes the largest. Swift conformances cover the returned types only. " +
+			"objc and swift entries are large: list them with namesOnly, then get the ones you " +
+			"need with names. " +
 			"Sections: strings (embedded binary strings + localisation), " +
 			"headers (Mach-O header + load commands), libraries (linked dylibs/" +
 			"frameworks), symbols (exported/imported/local), objc (ObjC classes " +
@@ -233,16 +235,33 @@ server.registerTool(
 					`Max items to return from each list (default: ${DEFAULT_LIMIT}). ` +
 						"strings/symbols/objc/swift/libraries only."
 				),
+			names: z
+				.array(z.string())
+				.optional()
+				.describe(
+					"Return only entries with exactly these names, as namesOnly lists them; a class name also " +
+						"returns its categories. objc/swift only."
+				),
+			namesOnly: z
+				.boolean()
+				.optional()
+				.describe(
+					'Return names in place of full entries, categories as "Class (Category)" (default: false). ' +
+						"objc/swift only."
+				),
 			binary: binaryParam,
 			path: pathParam
 		}
 	},
-	async ({ section, filter, offset, limit, binary, path }) => {
+	async ({ section, filter, offset, limit, names, namesOnly, binary, path }) => {
+		if ((names || namesOnly) && section !== "objc" && section !== "swift") {
+			throw new Error(`names and namesOnly apply to the objc and swift sections, not ${section}.`);
+		}
 		const cached = await resolveResult(path, binary);
 		const data = getSectionData(cached, section);
 
 		if (isPaginatedSection(section)) {
-			return ok(buildPaginatedResult(data, section, filter, offset, limit));
+			return ok(buildPaginatedResult(data, section, filter, offset, limit, { names, namesOnly }));
 		}
 
 		return ok(data);
