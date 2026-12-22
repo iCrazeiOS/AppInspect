@@ -11,6 +11,10 @@
  * mentions it, so matching repeats until nothing more is found. A shape shared by several
  * types is never guessed at, and neither is the order types are declared in, which
  * obfuscators shuffle.
+ *
+ * In an ordinary update most types missing from one side were really added or removed, and
+ * a new screen easily has the shape of an old one. So only names nothing else has count as
+ * evidence then, unless enough of the missing types pair up to show an obfuscator at work.
  */
 
 import { createHash } from "node:crypto";
@@ -37,6 +41,12 @@ export interface TypeShape {
 	members: TypeMember[];
 }
 
+/**
+ * What a text can refer to by a bare name. In "App.Foo.bar(baz: App.Qux)" the types and their members
+ * are paths, and "baz" is only an argument label that a member may happen to be called too.
+ */
+export type NameScope = "names" | "paths of types";
+
 export interface RenameMatches<T extends TypeShape> {
 	pairs: { old: T; new: T }[];
 	/** Types on both sides that share a shape, as many of each, with nothing to tell them apart. */
@@ -45,9 +55,14 @@ export interface RenameMatches<T extends TypeShape> {
 	uneven: { old: T[]; new: T[] }[];
 	added: T[];
 	removed: T[];
-	/** Text of the older version with each identified name replaced by what both sides call it. */
-	identifyOld(text: string): string;
-	identifyNew(text: string): string;
+	/** Whether names throughout were replaced, as an obfuscator does. */
+	isObfuscated: boolean;
+	/**
+	 * A name, signature or type of the older version with each identified name replaced by what both
+	 * sides call it. Not for free text: a word in a URL is no mention of the member of that name.
+	 */
+	identifyOld(text: string, scope?: NameScope): string;
+	identifyNew(text: string, scope?: NameScope): string;
 }
 
 /** What a shape must contain before being the only one of its kind says anything. See `Shape.evidence`. */
@@ -55,18 +70,39 @@ const MIN_EVIDENCE = 3;
 /** The same for a type that changed as well, and the share of members its two versions must have in common. */
 const MIN_CHANGED_EVIDENCE = 6;
 const MIN_SIMILARITY = 0.6;
+/** The same without signs of an obfuscator, counting only what `Side.specificEvidence` does. */
+const MIN_SPECIFIC_EVIDENCE = 3;
 /**
- * Share of the types missing from one side that must have been paired before types with next to
- * nothing in them are taken for renamed too. Otherwise they are simply added and removed.
+ * Signs of an obfuscator: this many types renamed, making up this share of the types missing from
+ * one side, which in turn make up this share of all types.
  */
-const MIN_RENAMED_SHARE = 0.25;
+const MIN_OBFUSCATED_PAIRS = 8;
+const MIN_PAIRED_SHARE = 0.25;
+const MIN_MISSING_SHARE = 0.1;
+/** Top-level types that must share their names for one module to be taken for another, renamed. */
+const MIN_MODULE_TYPES = 3;
 const MAX_ROUNDS = 16;
 
 const HIDDEN = "?";
 /** An identifier or dotted path such as "App.Foo.Bar". */
 const NAME_PATH = /[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*/gu;
-/** What compilers put in front of a name: ivar, property attribute and class symbol prefixes. */
-const NAME_PREFIXES = ["_OBJC_CLASS_$_", "_OBJC_METACLASS_$_", "_OBJC_IVAR_$_", "_OBJC_PROTOCOL_$_", "V_", "V", "_"];
+/** What compilers put in front of a name: ivar, property attribute and Objective-C metadata symbol prefixes. */
+const NAME_PREFIXES = [
+	...["_OBJC_CLASS_$_", "_OBJC_METACLASS_$_", "_OBJC_IVAR_$_", "_OBJC_PROTOCOL_$_", "_OBJC_EHTYPE_$_"],
+	...["__OBJC_CLASS_RO_$_", "__OBJC_METACLASS_RO_$_", "__OBJC_CLASS_PROTOCOLS_$_", "__OBJC_CLASSLIST_REFERENCES_$_"],
+	...["__OBJC_PROTOCOL_$_", "__OBJC_LABEL_PROTOCOL_$_", "__OBJC_PROTOCOL_REFERENCE_$_"],
+	...["__OBJC_$_INSTANCE_METHODS_", "__OBJC_$_CLASS_METHODS_", "__OBJC_$_INSTANCE_VARIABLES_"],
+	...["__OBJC_$_PROP_LIST_", "__OBJC_$_CLASS_PROP_LIST_", "__OBJC_$_CATEGORY_"],
+	...["__OBJC_$_CATEGORY_INSTANCE_METHODS_", "__OBJC_$_CATEGORY_CLASS_METHODS_"],
+	...["__OBJC_CATEGORY_PROTOCOLS_$_", "__OBJC_$_PROTOCOL_REFS_", "__OBJC_$_PROTOCOL_METHOD_TYPES_"],
+	...["__OBJC_$_PROTOCOL_INSTANCE_METHODS_", "__OBJC_$_PROTOCOL_CLASS_METHODS_"],
+	...["__OBJC_$_PROTOCOL_INSTANCE_METHODS_OPT_", "__OBJC_$_PROTOCOL_CLASS_METHODS_OPT_"],
+	...["_objc_msgSend$", "V_", "V", "_"]
+];
+/** Joins class and category in a metadata symbol. */
+const CATEGORY_SEPARATOR = "_$_";
+/** Longer names are left alone. Nobody writes them, and a crafted one must not cost much. */
+const MAX_NAME_LENGTH = 2048;
 
 /**
  * Names from Apple's frameworks. No obfuscator can rename these, so one that is on one side only
@@ -79,6 +115,51 @@ const SYSTEM_MODULES = new Set([
 	...["Security", "CryptoKit", "CoreNFC", "CoreLocation", "CoreData", "SwiftData", "WebKit", "StoreKit", "AppIntents"]
 ]);
 const SYSTEM_CLASS = /^(?:NS|UI|CG|CA|CF|CI|CL|CM|CN|CV|AV|WK|MTL|MTK|PH|MK|SK|LA|VN|NFC|OS_)[A-Z_]/;
+
+/** Members that so many unrelated types have that sharing them says nothing. */
+const COMMON_MEMBERS = new Set([
+	...["init", "initWithCoder", "initWithFrame", "initWithNibName:bundle", "dealloc", "load", "initialize", "new"],
+	...["viewDidLoad", "loadView", "viewWillAppear", "viewDidAppear", "viewWillDisappear", "viewDidDisappear"],
+	...[
+		"viewWillLayoutSubviews",
+		"viewDidLayoutSubviews",
+		"layoutSubviews",
+		"awakeFromNib",
+		"drawRect",
+		"prepareForReuse"
+	],
+	...["body", "main", "start", "stop", "run", "execute", "cancel", "reset", "update", "delegate", "dataSource"],
+	...[
+		"id",
+		"identifier",
+		"name",
+		"title",
+		"type",
+		"value",
+		"key",
+		"data",
+		"state",
+		"status",
+		"kind",
+		"count",
+		"index"
+	],
+	...[
+		"description",
+		"debugDescription",
+		"hash",
+		"isEqual",
+		"rawValue",
+		"error",
+		"url",
+		"URL",
+		"date",
+		"text",
+		"message"
+	],
+	...["view", "label", "button", "image", "imageView", "tableView", "window", "shared", "sharedInstance", "none"],
+	...["encodeWithCoder", "copyWithZone", "supportsSecureCoding", "cxx_destruct", "superclass", "completion", "queue"]
+]);
 
 /** A setter's selector, or a name that looks like one. */
 const IS_SETTER = /^set\P{Ll}/u;
@@ -115,39 +196,61 @@ function lastName(path: string): string {
 	return path.slice(path.lastIndexOf(".") + 1);
 }
 
-/**
- * Apply `resolve` to an identifier, looking through compiler prefixes, setter names and
- * mangled names to the identifiers inside. Null when nothing resolves.
- */
-function resolveInside(name: string, resolve: (name: string) => string | undefined): string | null {
+type Resolve = (name: string) => string | undefined;
+
+/** Replace the length-prefixed names in a mangled one. Null when none of them resolves. */
+function resolveMangled(name: string, resolve: Resolve): string | null {
+	if (!/^(?:_Tt|[CVOP])[A-Z]*\d/.test(name)) return null;
+	const digits = /[1-9]\d*/y;
+	let result = "";
+	let hasResolved = false;
+	for (let i = 0; i < name.length; ) {
+		digits.lastIndex = i;
+		const length = digits.exec(name)?.[0];
+		const start = i + (length?.length ?? 0);
+		const end = start + Number(length);
+		if (!length || end > name.length) {
+			result += name[i++];
+			continue;
+		}
+		const part = name.slice(start, end);
+		const inner = resolve(part);
+		hasResolved ||= inner !== undefined;
+		result += `${(inner ?? part).length}${inner ?? part}`;
+		i = end;
+	}
+	return hasResolved ? result : null;
+}
+
+/** A name without compiler prefixes: itself, a setter, or a mangled name. */
+function resolveBare(name: string, resolve: Resolve): string | null {
 	const direct = resolve(name);
 	if (direct !== undefined) return direct;
-	for (const prefix of NAME_PREFIXES) {
-		if (!name.startsWith(prefix) || name.length === prefix.length) continue;
-		const inner = resolveInside(name.slice(prefix.length), resolve);
-		if (inner !== null) return prefix + inner;
-	}
 	if (IS_SETTER.test(name)) {
 		const property = name.slice(3);
 		const inner = resolve(property) ?? resolve(lowerFirst(property));
 		if (inner !== undefined) return `set${inner.charAt(0).toUpperCase()}${inner.slice(1)}`;
 	}
-	if (/^(?:_Tt|[CVOP])[A-Z]*\d/.test(name)) {
-		let result = "";
-		let hasResolved = false;
-		for (let i = 0; i < name.length; ) {
-			const length = /^[1-9]\d*/.exec(name.slice(i))?.[0];
-			const part = length ? name.slice(i + length.length, i + length.length + Number(length)) : "";
-			if (!length || part.length !== Number(length)) {
-				result += name[i++];
-				continue;
-			}
-			const inner = resolve(part);
-			hasResolved ||= inner !== undefined;
-			result += `${(inner ?? part).length}${inner ?? part}`;
-			i += length.length + part.length;
-		}
-		if (hasResolved) return result;
+	return resolveMangled(name, resolve);
+}
+
+/**
+ * Apply `resolve` to an identifier, looking through a compiler prefix, setter names and
+ * mangled names to the identifiers inside. Null when nothing resolves.
+ */
+function resolveInside(name: string, resolve: Resolve): string | null {
+	if (name.length > MAX_NAME_LENGTH) return resolve(name) ?? null;
+	const bare = resolveBare(name, resolve);
+	if (bare !== null) return bare;
+	for (const prefix of NAME_PREFIXES) {
+		if (!name.startsWith(prefix) || name.length === prefix.length) continue;
+		const rest = name.slice(prefix.length);
+		const inner = resolveBare(rest, resolve);
+		if (inner !== null) return prefix + inner;
+		if (!prefix.startsWith("__OBJC_") || !rest.includes(CATEGORY_SEPARATOR)) continue;
+		const parts = rest.split(CATEGORY_SEPARATOR).map((part) => ({ part, inner: resolveBare(part, resolve) }));
+		if (parts.every((part) => part.inner === null)) continue;
+		return prefix + parts.map((part) => part.inner ?? part.part).join(CATEGORY_SEPARATOR);
 	}
 	return null;
 }
@@ -209,6 +312,12 @@ function digest(parts: readonly string[]): string {
 	return createHash("sha1").update(parts.join("\u0001")).digest("base64");
 }
 
+/** What a member is about: a property's name for its accessors and ivar, a selector without its last colon. */
+function subjectOf(name: string): string {
+	const bare = name.replace(/^[-+._]+/, "").replace(/:$/, "");
+	return IS_SETTER.test(bare) ? lowerFirst(bare.slice(3)) : bare;
+}
+
 class Side<T extends TypeShape> {
 	readonly nodes: Node<T>[];
 	readonly names = new Set<string>();
@@ -217,6 +326,8 @@ class Side<T extends TypeShape> {
 	private readonly nameLabels = new Map<string, string>();
 	/** Names present on both sides. */
 	private known: ReadonlySet<string> = new Set();
+	/** Member names by subject → the only type with one, or null when several have it. */
+	private readonly owners = new Map<string, string | null>();
 
 	constructor(types: readonly T[]) {
 		this.nodes = types.map((type) => {
@@ -237,7 +348,12 @@ class Side<T extends TypeShape> {
 			// An Objective-C class that Swift declares is the same type; the Swift side describes it better
 			if (node.type.swiftPath === undefined || !this.byPath.has(node.path)) this.byPath.set(node.path, node);
 			this.addNames(node.path);
-			for (const { name, type } of node.members) {
+			for (const { member, name, type } of node.members) {
+				if (!RELATION_KINDS.has(member.kind) && member.name !== "") {
+					const subject = subjectOf(member.name);
+					const owner = this.owners.get(subject);
+					this.owners.set(subject, owner === undefined || owner === node.path ? node.path : null);
+				}
 				for (const path of name.paths) this.addNames(path);
 				for (const path of type.paths) this.addNames(path);
 			}
@@ -279,6 +395,7 @@ class Side<T extends TypeShape> {
 
 	/** The type a path starts with, preferring the most deeply nested one. */
 	private resolve(path: string, isLabelled = false): { node: Node<T>; end: number } | null {
+		if (path.length > MAX_NAME_LENGTH) return null;
 		for (let end = path.length; end > 0; end = path.lastIndexOf(".", end - 1)) {
 			const node = this.byPath.get(path.slice(0, end));
 			if (node && (!isLabelled || node.label !== null)) return { node, end };
@@ -327,8 +444,10 @@ class Side<T extends TypeShape> {
 		return found.end === path.length ? start : `${start}.${showNames(path.slice(found.end + 1))}`;
 	}
 
-	identify(text: string): string {
-		return text.replace(NAME_PATH, (path) => this.show(path, false));
+	identify(text: string, scope: NameScope = "names"): string {
+		return text.replace(NAME_PATH, (path) =>
+			scope === "names" || this.resolve(path, true) ? this.show(path, false) : path
+		);
 	}
 
 	private showTemplate({ literals, paths }: Template, seen: Set<string> | null): string {
@@ -367,11 +486,48 @@ class Side<T extends TypeShape> {
 		};
 	}
 
+	private showMemberName({ name }: MemberTemplate): string {
+		return this.showTemplate(name, null);
+	}
+
+	private labelOf(node: Node<T>): string | null {
+		return this.byPath.get(node.path)?.label ?? node.label;
+	}
+
+	/**
+	 * Names of the node's own members that no other type of either version has, and identified types
+	 * it mentions or is mentioned by. Names of the system are left out, as is everything common.
+	 */
+	specificEvidence(node: Node<T>, other: Side<T>): { found: Set<string>; hidden: number } {
+		const found = new Set<string>();
+		let hidden = 0;
+		for (const { member, name, type } of node.members) {
+			for (const path of [...name.paths, ...type.paths]) {
+				const mentioned = this.resolve(path, true);
+				if (mentioned && mentioned.node.path !== node.path) found.add(`type ${mentioned.node.label}`);
+			}
+			if (RELATION_KINDS.has(member.kind) || member.name === "") continue;
+			if (name.paths.some((path) => this.show(path).includes(HIDDEN))) {
+				hidden++;
+				continue;
+			}
+			const subject = subjectOf(member.name);
+			if (COMMON_MEMBERS.has(subject) || !this.owners.get(subject) || !other.owners.get(subject)) continue;
+			found.add(`member ${subject}`);
+		}
+		for (const { user, member } of node.uses) {
+			const label = this.labelOf(user);
+			if (!label || user.path === node.path || this.showMemberName(member).includes(HIDDEN)) continue;
+			found.add(`user ${label}`);
+		}
+		return { found, hidden };
+	}
+
 	/** How the types that mention `node` do so. `describe` names a user that is not identified yet. */
 	usage(node: Node<T>, describe: (user: Node<T>) => string): { uses: string[]; evidence: number } {
 		let evidence = 0;
 		const uses = node.uses.map(({ user, member, at, isInName }) => {
-			const label = this.byPath.get(user.path)?.label ?? user.label;
+			const label = this.labelOf(user);
 			if (label) evidence++;
 			return `${user.type.kind} ${label ?? describe(user)} ${isInName} ${at} ${this.showMember(member, false)}`;
 		});
@@ -425,11 +581,18 @@ class Matcher<T extends TypeShape> {
 	private openNew: Node<T>[] = [];
 	/** Types whose name is missing from the other side: the smaller of the two counts. */
 	private readonly missing: number;
+	/** Pairs found by shape with nothing left of either name. */
+	private hiddenPairs = 0;
 	private readonly pairs: NodePair<T>[] = [];
 	private readonly kept: NodePair<T>[] = [];
 	private nextLabel = 0;
 
-	constructor(oldTypes: readonly T[], newTypes: readonly T[]) {
+	/** `isObfuscated` accepts evidence that is only convincing where names were replaced throughout. */
+	constructor(
+		oldTypes: readonly T[],
+		newTypes: readonly T[],
+		private readonly isObfuscated: boolean
+	) {
 		this.old = new Side(oldTypes);
 		this.new = new Side(newTypes);
 		const known = new Set([...this.old.names].filter((name) => this.new.names.has(name)));
@@ -452,6 +615,16 @@ class Matcher<T extends TypeShape> {
 		}
 	}
 
+	/** Whether what was found shows an obfuscator at work, rather than types that happen to look alike. */
+	hasFoundObfuscation(): boolean {
+		const types = Math.min(this.old.nodes.length, this.new.nodes.length);
+		return (
+			this.hiddenPairs >= MIN_OBFUSCATED_PAIRS &&
+			this.hiddenPairs >= this.missing * MIN_PAIRED_SHARE &&
+			this.missing >= types * MIN_MISSING_SHARE
+		);
+	}
+
 	run(): RenameMatches<T> {
 		// The outcome must not depend on which version is called the old one
 		this.kept.sort(byEitherName);
@@ -471,8 +644,9 @@ class Matcher<T extends TypeShape> {
 		return {
 			pairs: this.pairs.map((pair) => ({ old: pair.old.type, new: pair.new.type })),
 			...this.leftovers(),
-			identifyOld: (text) => this.old.identify(text),
-			identifyNew: (text) => this.new.identify(text)
+			isObfuscated: this.isObfuscated,
+			identifyOld: (text, scope) => this.old.identify(text, scope),
+			identifyNew: (text, scope) => this.new.identify(text, scope)
 		};
 	}
 
@@ -499,7 +673,9 @@ class Matcher<T extends TypeShape> {
 		this.new.labelHiddenName(newBare, label);
 	}
 
+	/** Members only change name along with everything else; elsewhere one went and another came. */
 	private alignNames(pairs: readonly NodePair<T>[]): void {
+		if (!this.isObfuscated) return;
 		for (const { old, new: next } of pairs) {
 			for (const [oldName, newName] of this.alignMembers(old, next)) this.pairNames(oldName, newName);
 		}
@@ -533,11 +709,35 @@ class Matcher<T extends TypeShape> {
 
 	/** Top-level Swift types that kept their own name while their module, usually the app's, was renamed. */
 	private matchByModule(): number {
-		const keyOf = (side: Side<T>) => (node: Node<T>) => {
-			const names = node.path.split(".");
-			return names.length === 2 && side.isHiddenName(names[0]!) ? `${node.type.kind} ${names[1]}` : null;
+		const topLevel = (side: Side<T>, open: readonly Node<T>[]) =>
+			uniqueBy(open, (node) => {
+				const names = node.path.split(".");
+				return names.length === 2 && side.isHiddenName(names[0]!) ? `${node.type.kind} ${names[1]}` : null;
+			});
+		const oldTypes = topLevel(this.old, this.openOld);
+		const newTypes = topLevel(this.new, this.openNew);
+		// Two unrelated modules can both have a "ContentView"
+		const shared = new Map<string, number>();
+		const modules = (key: string) => {
+			const [old, next] = [oldTypes.get(key), newTypes.get(key)];
+			return old && next ? `${old.path.split(".")[0]} ${next.path.split(".")[0]}` : null;
 		};
-		return this.pairUnique(uniqueBy(this.openOld, keyOf(this.old)), uniqueBy(this.openNew, keyOf(this.new)));
+		for (const key of oldTypes.keys()) {
+			const pair = modules(key);
+			if (pair) shared.set(pair, (shared.get(pair) ?? 0) + 1);
+		}
+		for (const key of oldTypes.keys()) {
+			const pair = modules(key);
+			if (!pair || shared.get(pair)! < MIN_MODULE_TYPES) oldTypes.delete(key);
+		}
+		return this.pairUnique(oldTypes, newTypes);
+	}
+
+	/** Whether being the only type of its shape says enough about a node. */
+	private isTelling(side: Side<T>, node: Node<T>, evidence: number): boolean {
+		if (this.isObfuscated) return evidence >= MIN_EVIDENCE;
+		const { found, hidden } = side.specificEvidence(node, side === this.old ? this.new : this.old);
+		return found.size >= MIN_SPECIFIC_EVIDENCE && hidden <= found.size;
 	}
 
 	private matchByShape(hasLayout: boolean, hasUsage: boolean): number {
@@ -554,11 +754,19 @@ class Matcher<T extends TypeShape> {
 			return uniqueBy(open, (node) => {
 				const shape = side.shape(node, hasLayout);
 				const usage = hasUsage ? side.usage(node, describe) : { uses: [], evidence: 0 };
-				if (shape.evidence + usage.evidence < MIN_EVIDENCE) return null;
+				if (!this.isTelling(side, node, shape.evidence + usage.evidence)) return null;
 				return digest([...shape.members, "", ...usage.uses]);
 			});
 		};
-		return this.pairUnique(keys(this.old, this.openOld), keys(this.new, this.openNew));
+		const oldKeys = keys(this.old, this.openOld);
+		const newKeys = keys(this.new, this.openNew);
+		for (const [key, old] of oldKeys) {
+			const next = newKeys.get(key);
+			if (!old || !next) continue;
+			if (this.old.isHiddenName(lastName(old.path)) && this.new.isHiddenName(lastName(next.path)))
+				this.hiddenPairs++;
+		}
+		return this.pairUnique(oldKeys, newKeys);
 	}
 
 	/**
@@ -621,6 +829,7 @@ class Matcher<T extends TypeShape> {
 				const alike = similarity(oldShape.members, newShape.members);
 				const evidence = Math.min(oldShape.evidence, newShape.evidence) + count;
 				if (alike < MIN_SIMILARITY || evidence < MIN_CHANGED_EVIDENCE) continue;
+				if (!this.isTelling(this.old, old, evidence) || !this.isTelling(this.new, next, evidence)) continue;
 				consider(old, next, count + alike);
 				consider(next, old, count + alike);
 			}
@@ -667,7 +876,11 @@ class Matcher<T extends TypeShape> {
 			for (const node of open) {
 				const shape = side.shape(node, false);
 				const key = digest(shape.members);
-				const group = byShape.get(key) ?? { old: [], new: [], isWeak: shape.evidence < MIN_EVIDENCE };
+				const group = byShape.get(key) ?? {
+					old: [],
+					new: [],
+					isWeak: !this.isObfuscated && !this.isTelling(side, node, shape.evidence)
+				};
 				group[which].push(node);
 				byShape.set(key, group);
 			}
@@ -675,11 +888,10 @@ class Matcher<T extends TypeShape> {
 		add(this.old, this.openOld, "old");
 		add(this.new, this.openNew, "new");
 
-		const isRenamedBuild = this.pairs.length > 0 && this.pairs.length >= this.missing * MIN_RENAMED_SHARE;
 		const types = (nodes: readonly Node<T>[]) => nodes.map((node) => node.type);
 		const result: ReturnType<typeof this.leftovers> = { groups: [], uneven: [], added: [], removed: [] };
 		for (const { old, new: next, isWeak } of byShape.values()) {
-			if (old.length === 0 || next.length === 0 || (isWeak && !isRenamedBuild)) {
+			if (old.length === 0 || next.length === 0 || isWeak) {
 				result.removed.push(...types(old));
 				result.added.push(...types(next));
 			} else if (old.length !== next.length) {
@@ -740,5 +952,7 @@ export function matchRenamedTypes<T extends TypeShape>(
 	oldTypes: readonly T[],
 	newTypes: readonly T[]
 ): RenameMatches<T> {
-	return new Matcher(oldTypes, newTypes).run();
+	const matcher = new Matcher(oldTypes, newTypes, true);
+	const matches = matcher.run();
+	return matcher.hasFoundObfuscation() ? matches : new Matcher(oldTypes, newTypes, false).run();
 }

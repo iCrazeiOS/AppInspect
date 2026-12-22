@@ -45,6 +45,8 @@ export interface DiffEntry {
 	source?: string;
 	/** What makes a value of another version the same entry, when its name can differ too. */
 	slot?: string;
+	/** Set when `kind` only says how the entry is used, so that a change of it alone is none. */
+	isKindIncidental?: boolean;
 }
 
 interface SnapshotType extends TypeShape {
@@ -92,16 +94,54 @@ export function sectionsToAnalyse(sections: readonly SectionName[]): SectionName
 	return [...new Set<SectionName>([...sections, ...(needsTypes ? (["objc", "swift"] as const) : [])])];
 }
 
+/** Containers nested deeper than this are compared as a whole. No real plist comes close. */
+const MAX_DEPTH = 64;
+
+/** Hash of a value of any depth, the same whatever order its keys come in. */
+function deepDigest(value: unknown): string {
+	const hash = createHash("sha256");
+	const stack: unknown[] = [value];
+	/** Marks text that is written as is, not a value. */
+	class Token {
+		constructor(readonly text: string) {}
+	}
+	while (stack.length > 0) {
+		const item = stack.pop();
+		if (item instanceof Token) {
+			hash.update(item.text);
+		} else if (Array.isArray(item)) {
+			hash.update("[");
+			stack.push(new Token("]"));
+			for (let i = item.length - 1; i >= 0; i--) stack.push(new Token(","), item[i]);
+		} else if (isPlainDictionary(item)) {
+			hash.update("{");
+			stack.push(new Token("}"));
+			for (const key of Object.keys(item).sort().reverse()) {
+				stack.push(new Token(","), item[key], new Token(`${JSON.stringify(key)}:`));
+			}
+		} else {
+			hash.update(JSON.stringify(jsonValue(item)));
+		}
+	}
+	return hash.digest("hex");
+}
+
+function isPlainDictionary(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !(value instanceof Date) && !(value instanceof Uint8Array);
+}
+
 /** A plist value as plain JSON: dates as ISO text, data as its size and hash. */
-export function jsonValue(value: unknown): PlistValue {
+export function jsonValue(value: unknown, depth = 0): PlistValue {
 	if (value instanceof Date) return Number.isNaN(value.getTime()) ? "invalid date" : value.toISOString();
 	if (value instanceof Uint8Array) {
 		return `<${value.length} bytes, SHA-256 ${createHash("sha256").update(value).digest("hex")}>`;
 	}
-	if (Array.isArray(value)) return value.map(jsonValue);
 	if (typeof value === "bigint") return value.toString();
-	if (typeof value === "object" && value !== null) {
-		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonValue(item)]));
+	if (Array.isArray(value) || isPlainDictionary(value)) {
+		if (depth > MAX_DEPTH) return `<nested too deeply to show, SHA-256 ${deepDigest(value)}>`;
+		if (Array.isArray(value)) return value.map((item) => jsonValue(item, depth + 1));
+		const entries = Object.entries(value).filter(([, item]) => item !== undefined);
+		return Object.fromEntries(entries.map(([key, item]) => [key, jsonValue(item, depth + 1)]));
 	}
 	return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : String(value);
 }
@@ -163,6 +203,8 @@ function loadCommandEntries(command: LoadCommand): DiffEntry[] {
 			return [{ kind: "load command", name: "LC_MAIN" }];
 		case "generic":
 			return [{ kind: "load command", name: command.cmdName }];
+		case "dyld_info":
+			return [{ kind: "load command", name: "LC_DYLD_INFO" }];
 		// Compared under libraries and overview, or nothing but offsets and sizes
 		default:
 			return [];
@@ -204,7 +246,7 @@ function stringEntries(result: AnalysisResult): DiffEntry[] {
 	}
 	return result.strings.map(({ value, sectionSource }) => {
 		const isName = names.has(value) || sectionSource.split(", ").every((source) => METADATA_SECTIONS.has(source));
-		return { kind: isName ? "name" : "string", name: value };
+		return { kind: isName ? "name" : "string", name: value, isKindIncidental: true };
 	});
 }
 
@@ -221,7 +263,7 @@ function hookEntries({ hooks }: AnalysisResult): DiffEntry[] {
 export function findingEntries(findings: AnalysisResult["security"]["findings"]): DiffEntry[] {
 	const unique = new Map<string, DiffEntry>();
 	for (const { category, message, evidence, severity, source } of findings) {
-		const key = canonical([category, message, evidence, source ?? ""]);
+		const key = canonical([category, message, evidence, severity, source ?? ""]);
 		if (unique.has(key)) continue;
 		// Some messages count things
 		const slot = message.replace(/\d+/g, "#");
@@ -416,9 +458,34 @@ export function snapshotBinary(
 // ── Comparison ────────────────────────────────────────────────────────
 
 type Identify = Pick<RenameMatches<TypeShape>, "identifyOld" | "identifyNew">;
+type Rename = Identify["identifyOld"];
 
-const unchanged = (text: string) => text;
-const NO_RENAMES: Identify = { identifyOld: unchanged, identifyNew: unchanged };
+/** Class, category and method symbols of Objective-C, whose every name is that of a type or member. */
+const OBJC_SYMBOL = /^(?:_{1,2}OBJC_|_objc_msgSend\$|_*\d*[-+]\[)/;
+
+/**
+ * An entry's name with identified names replaced, or null for an entry that does not consist of the
+ * names of types and members. Free text and what quotes it, such as the evidence of a finding, must
+ * never get here: replacing a word in it could make a real difference disappear.
+ */
+function identifyEntry(section: SectionName, { kind, name, symbol }: DiffEntry, rename: Rename): string | null {
+	switch (section) {
+		case "strings":
+			return kind === "name" ? rename(name) : null;
+		case "symbols":
+			if (symbol !== undefined) return rename(name, "paths of types");
+			// The number in "___24-[Foo bar]_block_invoke" is the length of what follows
+			return OBJC_SYMBOL.test(name) ? rename(name.replace(/^(_+)\d+(?=[-+]\[)/, "$1")) : null;
+		case "swift":
+			return rename(name, "paths of types");
+		case "size":
+			return kind.endsWith(" module") ? rename(name) : null;
+		case "hooks":
+			return kind === "hooked class" ? rename(name) : null;
+		default:
+			return null;
+	}
+}
 
 function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> {
 	const groups = new Map<string, T[]>();
@@ -467,24 +534,32 @@ function countRepeats(items: DiffItem[]): DiffItem[] {
 	);
 }
 
+/** Renamed types and members to look through when comparing the entries of a section. */
+interface EntryRenames {
+	section: SectionName;
+	matches: Identify;
+}
+
 /** Compare entries that are either there or not, or that have a value. */
 export function diffEntries(
 	oldEntries: readonly DiffEntry[],
 	newEntries: readonly DiffEntry[],
-	identify: Identify = NO_RENAMES
+	renames?: EntryRenames
 ): DiffItem[] {
-	const exact = (entry: DiffEntry) =>
-		canonical([entry.kind, entry.symbol ?? entry.name, entry.source ?? "", entry.value ?? ""]);
+	const kindOf = (entry: DiffEntry) => (entry.isKindIncidental ? "" : entry.kind);
+	const content = (entry: DiffEntry, name: string) =>
+		`${canonical([kindOf(entry), name, entry.source ?? ""])}${canonical(entry.value)}`;
+	const exact = (entry: DiffEntry) => content(entry, entry.symbol ?? entry.name);
 	let left = cancel(oldEntries, newEntries, exact, exact);
 
 	// What only names a renamed type differently has not changed
-	const renamed = (rename: (text: string) => string) => (entry: DiffEntry) => {
-		const text = canonical([entry.name, entry.source ?? "", entry.value ?? ""]);
-		const identified = rename(text);
-		return identified === text ? null : `${entry.kind} ${identified}`;
-	};
-	if (identify !== NO_RENAMES) {
-		left = cancel(left.old, left.new, renamed(identify.identifyOld), renamed(identify.identifyNew));
+	if (renames) {
+		const { section, matches } = renames;
+		const renamed = (rename: Rename) => (entry: DiffEntry) => {
+			const identified = identifyEntry(section, entry, rename);
+			return identified === null || identified === entry.name ? null : content(entry, identified);
+		};
+		left = cancel(left.old, left.new, renamed(matches.identifyOld), renamed(matches.identifyNew));
 	}
 
 	const slot = (entry: DiffEntry) =>
@@ -578,11 +653,18 @@ export function diffInfoPlist(old: AnalysisResult["infoPlist"], next: AnalysisRe
 	return sortItems(diffPlist(jsonValue(old), jsonValue(next), "key"));
 }
 
+/** A member's name; those of Swift methods are whole declarations with argument labels. */
+function identifyMember({ name }: TypeMember, rename: Rename): string {
+	return rename(name, name.includes(".") ? "paths of types" : "names");
+}
+
+const NAME = /[\p{L}_$][\p{L}\p{N}_$]*/gu;
+
 /** Differences between the members of two versions of a type. */
-function diffMembers(old: TypeShape, next: TypeShape, matches: Identify): DiffItem[] {
+function diffMembers(old: TypeShape, next: TypeShape, matches: RenameMatches<SnapshotType>): DiffItem[] {
 	const exact = (member: TypeMember) => canonical([member.kind, member.name, member.type ?? ""]);
-	const identified = (rename: (text: string) => string) => (member: TypeMember) =>
-		canonical([member.kind, rename(member.name), rename(member.type ?? "")]);
+	const identified = (rename: Rename) => (member: TypeMember) =>
+		canonical([member.kind, identifyMember(member, rename), rename(member.type ?? "")]);
 	const same = cancel(old.members, next.members, exact, exact);
 	const known = cancel(same.old, same.new, identified(matches.identifyOld), identified(matches.identifyNew));
 	const items: DiffItem[] = [];
@@ -593,8 +675,8 @@ function diffMembers(old: TypeShape, next: TypeShape, matches: Identify): DiffIt
 		items.push({ change: "renamed", kind: after.kind, name: after.name, oldName: before.name });
 	}
 
-	const named = (rename: (text: string) => string) => (member: TypeMember) =>
-		member.name === "" ? null : `${member.kind} ${rename(member.name)}`;
+	const named = (rename: Rename) => (member: TypeMember) =>
+		member.name === "" ? null : `${member.kind} ${identifyMember(member, rename)}`;
 	const retyped = cancel(known.old, known.new, named(matches.identifyOld), named(matches.identifyNew));
 	for (const [before, after] of retyped.equal) {
 		items.push({
@@ -607,23 +689,22 @@ function diffMembers(old: TypeShape, next: TypeShape, matches: Identify): DiffIt
 		});
 	}
 
-	// Members whose names are gone from the other version, and that look the same without them
+	// In obfuscated code, members whose names are gone and that look the same without them
 	const oldNames = new Set(old.members.map((member) => member.name));
 	const newNames = new Set(next.members.map((member) => member.name));
-	const nameless = (rename: (text: string) => string) => (member: TypeMember) => {
-		const bare = member.name.replace(/^[-+]/, "");
-		return canonical([
-			member.kind,
-			rename((member.type ?? "").replaceAll(bare, "?")),
-			member.name.length - bare.length
-		]);
+	const nameless = (rename: Rename) => (member: TypeMember) => {
+		const own = new Set(member.name.match(NAME));
+		const type = (member.type ?? "").replace(NAME, (name) => (own.has(name) ? "?" : name));
+		return canonical([member.kind, rename(type), /^[-+]/.exec(member.name)?.[0] ?? ""]);
 	};
+	const isHidden = (member: TypeMember, others: ReadonlySet<string>) =>
+		matches.isObfuscated && hasOwnName(member) && !others.has(member.name);
 	const hiddenOld = groupBy(
-		retyped.old.filter((member) => hasOwnName(member) && !newNames.has(member.name)),
+		retyped.old.filter((member) => isHidden(member, newNames)),
 		nameless(matches.identifyOld)
 	);
 	const hiddenNew = groupBy(
-		retyped.new.filter((member) => hasOwnName(member) && !oldNames.has(member.name)),
+		retyped.new.filter((member) => isHidden(member, oldNames)),
 		nameless(matches.identifyNew)
 	);
 	const unpaired = new Set<TypeMember>();
@@ -676,6 +757,43 @@ function typeNames(types: readonly SnapshotType[]): string[] {
 	return types.map((type) => type.name).sort();
 }
 
+/** Comparisons made to pair up types of one name. Real binaries have a handful of each. */
+const MAX_PAIRINGS = 2500;
+
+/** Pair up types that share a name, most alike first. */
+function closestPairs(
+	old: readonly SnapshotType[],
+	next: readonly SnapshotType[],
+	matches: RenameMatches<SnapshotType>,
+	content: (type: SnapshotType, rename: Rename) => string
+): [SnapshotType, SnapshotType][] {
+	if (old.length === 0 || next.length === 0) return [];
+	const byContent = (types: readonly SnapshotType[], rename: Rename) =>
+		types.map((type) => ({ type, text: content(type, rename) })).sort((a, b) => (a.text < b.text ? -1 : 1));
+	const oldTypes = byContent(old, matches.identifyOld);
+	const newTypes = byContent(next, matches.identifyNew);
+	if (old.length * next.length > MAX_PAIRINGS) {
+		// Every pair is still compared, so this can only make for more differences, not hide any
+		return oldTypes.slice(0, next.length).map(({ type }, i) => [type, newTypes[i]!.type]);
+	}
+	const candidates = oldTypes
+		.flatMap((a) =>
+			newTypes.map((b) => ({
+				a: a.type,
+				b: b.type,
+				differences: totalMembers(diffMembers(a.type, b.type, matches)),
+				order: [a.text, b.text].sort().join()
+			}))
+		)
+		.sort((x, y) => x.differences - y.differences || (x.order < y.order ? -1 : 1));
+	const used = new Set<SnapshotType>();
+	return candidates.flatMap(({ a, b }): [SnapshotType, SnapshotType][] => {
+		if (used.has(a) || used.has(b)) return [];
+		used.add(a).add(b);
+		return [[a, b]];
+	});
+}
+
 /** Compare the types of one language. */
 function diffTypes(
 	section: "objc" | "swift",
@@ -707,8 +825,12 @@ function diffTypes(
 	const key = (type: SnapshotType) => `${type.kind} ${type.name}`;
 	const oldByName = groupBy(old.types.filter(inSection), key);
 	const newByName = groupBy(next.types.filter(inSection), key);
-	const content = (type: SnapshotType, rename: (text: string) => string) =>
-		canonical(type.members.map(({ kind, name, type }) => `${kind} ${rename(name)}: ${rename(type ?? "")}`).sort());
+	const content = (type: SnapshotType, rename: Rename) =>
+		canonical(
+			type.members
+				.map((member) => `${member.kind} ${identifyMember(member, rename)}: ${rename(member.type ?? "")}`)
+				.sort()
+		);
 	for (const [name, before] of oldByName) {
 		const after = newByName.get(name);
 		if (!after) continue;
@@ -724,18 +846,8 @@ function diffTypes(
 		);
 		for (const [a, b] of left.equal) compare(a, b);
 		// Pair the closest of what is left, then whatever remains was added or removed
-		const candidates = left.old
-			.flatMap((a) => left.new.map((b) => ({ a, b, members: totalMembers(diffMembers(a, b, matches)) })))
-			.map((candidate) => ({
-				...candidate,
-				order: [content(candidate.a, matches.identifyOld), content(candidate.b, matches.identifyNew)]
-					.sort()
-					.join()
-			}))
-			.sort((x, y) => x.members - y.members || (x.order < y.order ? -1 : 1));
 		const used = new Set<SnapshotType>();
-		for (const { a, b } of candidates) {
-			if (used.has(a) || used.has(b)) continue;
+		for (const [a, b] of closestPairs(left.old, left.new, matches, content)) {
 			used.add(a).add(b);
 			compare(a, b);
 		}
@@ -826,7 +938,11 @@ export function* diffBinarySnapshots(
 		const items =
 			section === "entitlements"
 				? diffPlist(old.entitlements, next.entitlements, "entitlement")
-				: diffEntries(old.entries[section] ?? [], next.entries[section] ?? [], matches ?? undefined);
+				: diffEntries(
+						old.entries[section] ?? [],
+						next.entries[section] ?? [],
+						matches ? { section, matches } : undefined
+					);
 		if (matches && (section === "objc" || section === "swift")) {
 			items.push(...diffTypes(section, old, next, matches));
 			sortItems(items);

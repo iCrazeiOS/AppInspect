@@ -5,6 +5,17 @@ const property = (name: string, type: string) => ({ kind: "property", name, type
 const conforms = (name: string) => ({ kind: "protocol", name });
 const struct = (name: string, ...members: TypeShape["members"]): TypeShape => ({ kind: "struct", name, members });
 
+/** Types as an obfuscator leaves them: enough, each of a shape of its own, for it to show. */
+const crowd = (build: string): TypeShape[] =>
+	Array.from({ length: 10 }, (_, i) =>
+		struct(
+			`M.${build}Crowd${i}`,
+			...Array.from({ length: i + 2 }, (_, f) => property(`${build}${i}_${f}`, "Swift.Int"))
+		)
+	);
+const withoutCrowd = (pairs: { old: TypeShape; new: TypeShape }[]) =>
+	pairs.filter((pair) => !pair.old.name.includes("Crowd"));
+
 /** Deterministic, so a failure can be reproduced. */
 function randomiser(seed: number): () => number {
 	let state = seed;
@@ -74,29 +85,33 @@ describe("matchRenamedTypes", () => {
 			struct(b, property("id", "Swift.Int")),
 			struct(user, property("first", a), property("second", b), property("title", "Swift.String"))
 		];
-		const { pairs, groups } = matchRenamedTypes(app("M.A", "M.B", "M.User"), app("M.q", "M.p", "M.z").reverse());
-		expect(names(pairs)).toEqual(["M.A > M.q", "M.B > M.p", "M.User > M.z"]);
+		const { pairs, groups } = matchRenamedTypes(
+			[...crowd("a"), ...app("M.A", "M.B", "M.User")],
+			[...crowd("b"), ...app("M.q", "M.p", "M.z").reverse()]
+		);
+		expect(names(withoutCrowd(pairs))).toEqual(["M.A > M.q", "M.B > M.p", "M.User > M.z"]);
 		expect(groups).toEqual([]);
 	});
 
 	it("uses a type that kept its name to identify the ones it mentions", () => {
 		const app = (secret: string) => [
+			...crowd(secret),
 			struct("M.Known", property("settings", secret)),
 			struct(secret, property("a", "Swift.Int"), property("b", "Swift.Int"))
 		];
-		expect(names(matchRenamedTypes(app("M.Old"), app("M.New")).pairs)).toEqual(["M.Old > M.New"]);
+		expect(names(withoutCrowd(matchRenamedTypes(app("M.Old"), app("M.New")).pairs))).toEqual(["M.Old > M.New"]);
 	});
 
 	it("never picks among types of the same shape", () => {
 		const shape = [property("x", "Swift.Double"), property("y", "Swift.Double")];
 		const old = [struct("M.A", ...shape), struct("M.B", ...shape)];
 		const next = [struct("M.C", ...shape), struct("M.D", ...shape)];
-		const even = matchRenamedTypes(old, next);
-		expect(even.pairs).toEqual([]);
+		const even = matchRenamedTypes([...crowd("a"), ...old], [...crowd("b"), ...next]);
+		expect(withoutCrowd(even.pairs)).toEqual([]);
 		expect(even.groups).toEqual([{ old, new: next }]);
 
-		const uneven = matchRenamedTypes(old, next.slice(0, 1));
-		expect(uneven.pairs).toEqual([]);
+		const uneven = matchRenamedTypes([...crowd("a"), ...old], [...crowd("b"), next[0]!]);
+		expect(withoutCrowd(uneven.pairs)).toEqual([]);
 		expect(uneven.uneven).toEqual([{ old, new: [next[0]!] }]);
 	});
 
@@ -147,6 +162,7 @@ describe("matchRenamedTypes", () => {
 
 	it("recognises identified names inside mangled names, setters and type encodings", () => {
 		const app = (type: string, field: string) => [
+			...crowd(type),
 			struct(`App.${type}`, property(field, "Swift.Int"), property("size", "Swift.String"))
 		];
 		const { identifyOld, identifyNew } = matchRenamedTypes(app("Old", "count"), app("Newer", "total"));
@@ -155,11 +171,56 @@ describe("matchRenamedTypes", () => {
 			["setCount:", "setTotal:"],
 			['T@"Old",R,N,V_count', 'T@"Newer",R,N,V_total'],
 			["_OBJC_CLASS_$_Old", "_OBJC_CLASS_$_Newer"],
+			["__OBJC_$_INSTANCE_METHODS_Old", "__OBJC_$_INSTANCE_METHODS_Newer"],
+			[
+				"__OBJC_$_CATEGORY_INSTANCE_METHODS_NSString_$_Old",
+				"__OBJC_$_CATEGORY_INSTANCE_METHODS_NSString_$_Newer"
+			],
+			["_objc_msgSend$setCount:", "_objc_msgSend$setTotal:"],
 			["App.Old.init() -> App.Old", "App.Newer.init() -> App.Newer"]
 		] as const) {
 			expect(identifyOld(before)).toBe(identifyNew(after));
 		}
 		expect(identifyOld("Older account")).toBe("Older account");
+		// An argument label is no mention of the property of that name
+		expect(identifyOld("App.run(count: App.Old) -> ()", "paths of types")).toMatch(/^App\.run\(count: #/);
+	});
+
+	it("does not take a new type for an old one that looks alike in an ordinary update", () => {
+		const controller = (name: string): TypeShape => ({
+			kind: "objc class",
+			name,
+			members: [
+				{ kind: "superclass", name: "UIViewController" },
+				{ kind: "ivar", name: "_tableView", type: "UITableView *", isOrdered: true },
+				{ kind: "method", name: "-viewDidLoad", type: "-(void)viewDidLoad" },
+				{ kind: "method", name: "-tableView", type: "-(UITableView *)tableView" }
+			]
+		});
+		const { pairs, groups, added, removed } = matchRenamedTypes(
+			[controller("Kept"), controller("LoginViewController")],
+			[controller("Kept"), controller("PaymentViewController")]
+		);
+		expect([pairs, groups]).toEqual([[], []]);
+		expect([removed[0]!.name, added[0]!.name]).toEqual(["LoginViewController", "PaymentViewController"]);
+	});
+
+	it("follows an ordinary rename by the members nothing else has, but not their own renames", () => {
+		const members = ["ledger", "invoice", "refund"].map((name) => property(name, "Swift.Int"));
+		const { pairs, identifyOld } = matchRenamedTypes(
+			[struct("M.Billing", ...members, property("password", "Swift.String"))],
+			[struct("M.Payments", ...members, property("avatarURL", "Swift.String"))]
+		);
+		expect(names(pairs)).toEqual(["M.Billing > M.Payments"]);
+		expect(identifyOld("password")).toBe("password");
+	});
+
+	it("reads crafted names without taking longer than their length", () => {
+		const start = performance.now();
+		for (const name of [`${"V_".repeat(30_000)}x`, `${"_".repeat(60_000)}x`, `C${"1a".repeat(30_000)}`]) {
+			matchRenamedTypes([struct("M.A", property(name, name))], [struct("M.B", property("x", "y"))]);
+		}
+		expect(performance.now() - start).toBeLessThan(1000);
 	});
 });
 

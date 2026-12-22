@@ -99,6 +99,15 @@ const swift = (...types: SwiftType[]) => ({
 	unresolvedConformances: 0
 });
 
+/** Types an obfuscator renamed, enough for it to show. */
+const crowd = (build: string) =>
+	Array.from({ length: 10 }, (_, i) =>
+		swiftType(
+			`M.${build}Crowd${i}`,
+			Array.from({ length: i + 2 }, (_, f): [string, string] => [`${build}${i}_${f}`, "Swift.Int"])
+		)
+	);
+
 const objcClass = (name: string, ...selectors: string[]): ObjCClass => ({
 	name,
 	methods: selectors.map((selector) => ({ selector, signature: `-(void)${selector}` }))
@@ -153,6 +162,7 @@ describe("diffBinarySnapshots", () => {
 		const build = (type: string, field: string, extra: [string, string][]) =>
 			result({
 				swift: swift(
+					...crowd(type),
 					swiftType(`M.${type}`, [
 						[field, "Foundation.URL"],
 						["heading", "Swift.String"],
@@ -162,14 +172,27 @@ describe("diffBinarySnapshots", () => {
 					]),
 					swiftType("M.User", [["model", `Swift.Array<M.${type}>`]])
 				),
-				strings: [string(type), string(field), string(`T@"${type}",R,N`)],
-				symbols: [symbol(`_OBJC_CLASS_$_${type}`), { ...symbol(`$s1M_${type}`), demangled: `M.${type}.init()` }]
+				strings: [
+					string(type),
+					string(field),
+					{ ...string(`@"${type}"16@0:8`), sectionSource: "__objc_methtype" }
+				],
+				symbols: [
+					symbol(`_OBJC_CLASS_$_${type}`),
+					symbol(`__OBJC_CLASS_RO_$_${type}`),
+					symbol(`___${20 + type.length}-[${type} load]_block_invoke`),
+					{ ...symbol(`$s1M_${type}`), demangled: `M.${type}.init()` }
+				]
 			});
-		expect(changes(build("Qzx", "title", []), build("Wvu", "title", [["count", "Swift.Int"]]))).toEqual({
-			swift: ["renamed struct M.Qzx > M.Wvu {added property count}"]
+		const others = (all: Record<string, string[]>) => ({
+			...all,
+			swift: all.swift!.filter((item) => !item.includes("Crowd"))
 		});
-		expect(changes(build("Qzx", "q1", []), build("Wvu", "w1", []))).toEqual({
-			swift: ["renamed struct M.Qzx > M.Wvu {renamed property q1 > w1}"]
+		expect(others(changes(build("Qzx", "title", []), build("Wvuts", "title", [["count", "Swift.Int"]])))).toEqual({
+			swift: ["renamed struct M.Qzx > M.Wvuts {added property count}"]
+		});
+		expect(others(changes(build("Qzx", "q1", []), build("Wvuts", "w1", [])))).toEqual({
+			swift: ["renamed struct M.Qzx > M.Wvuts {renamed property q1 > w1}"]
 		});
 	});
 
@@ -179,14 +202,135 @@ describe("diffBinarySnapshots", () => {
 				["x", "Swift.Double"],
 				["y", "Swift.Double"]
 			]);
-		const old = result({ swift: swift(point("M.A"), point("M.B"), point("M.C")) });
-		const next = result({ swift: swift(point("M.D"), point("M.E")) });
+		const old = result({ swift: swift(...crowd("a"), point("M.A"), point("M.B"), point("M.C")) });
+		const next = result({ swift: swift(...crowd("b"), point("M.D"), point("M.E")) });
 		const section = diff(old, next).get("swift")!;
-		expect(section.counts).toEqual({ added: 0, removed: 1, changed: 0, renamed: 0, unpaired: 2 });
-		expect(section.items.map((item) => [item.change, item.oldNames, item.newNames])).toEqual([
+		expect(section.counts).toEqual({ added: 0, removed: 1, changed: 0, renamed: 10, unpaired: 2 });
+		const items = section.items.filter((item) => item.change !== "renamed");
+		expect(items.map((item) => [item.change, item.oldNames, item.newNames])).toEqual([
 			["removed", ["M.A", "M.B", "M.C"], ["M.D", "M.E"]],
 			["unpaired", ["M.A", "M.B", "M.C"], ["M.D", "M.E"]]
 		]);
+	});
+
+	it("never explains a change of text by a rename of something with a word of it as its name", () => {
+		const finding = (evidence: string) => ({
+			severity: "critical" as const,
+			category: "leak",
+			message: "Key",
+			evidence
+		});
+		const build = (word: string) =>
+			result({
+				swift: swift(...crowd(word), swiftType("M.Env", [[word, "Swift.Bool"]])),
+				strings: [string(`https://${word}.example.com`), string(`${word} mode`)],
+				symbols: [
+					symbol(`_${word}`),
+					{ ...symbol(`$s1M3run${word}`), demangled: `M.run(${word}: Swift.Bool) -> ()` }
+				],
+				hooks: { frameworks: [], targetBundles: [word], hookedClasses: [], hookSymbols: [] },
+				security: { ...result().security, findings: [finding(`password = "${word}"`)] }
+			});
+		const sections = diff(build("staging"), build("production"));
+		// The member itself is recognised as renamed
+		expect(sections.get("swift")!.items.find((item) => item.name === "M.Env")!.members![0]!.change).toBe("renamed");
+		const counts = (name: SectionName) => sections.get(name)!.counts;
+		expect(counts("strings")).toMatchObject({ added: 2, removed: 2 });
+		expect(counts("symbols")).toMatchObject({ added: 2, removed: 2 });
+		expect(counts("hooks")).toMatchObject({ added: 1, removed: 1 });
+		expect(counts("security")).toMatchObject({ changed: 1 });
+	});
+
+	it("shows every random edit of strings, findings and plist values, renames or not", () => {
+		let state = 5;
+		const random = (n: number) => {
+			state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+			return (state >> 8) % n;
+		};
+		const words = ["staging", "token", "avatar", "crowd", "V_x", "setValue", "_id", "Qzx", "#1", "?"];
+		const text = () =>
+			Array.from({ length: 1 + random(4) }, () => words[random(words.length)]).join(
+				[" ", "/", ".", ""][random(4)]
+			);
+		for (let round = 0; round < 200; round++) {
+			const strings = [...new Set(Array.from({ length: 8 }, text))];
+			const edited = strings.map((value) => (random(3) === 0 ? text() : value));
+			const plist = (values: string[]) => ({
+				list: values,
+				nested: Object.fromEntries(values.map((v, i) => [`k${i}`, [{ v }]]))
+			});
+			const build = (name: string, values: string[]) =>
+				result({
+					swift: swift(...crowd(name), swiftType("M.Env", [[words[random(3)]!, "Swift.Bool"]])),
+					strings: [...new Set(values)].map((value) => string(value)),
+					security: {
+						...result().security,
+						findings: values.map((evidence) => ({
+							severity: "info" as const,
+							category: "c",
+							message: "m",
+							evidence
+						}))
+					}
+				});
+			const sections = diff(build("staging", strings), build("token", edited));
+			const gone = [...new Set(strings)].filter((value) => !edited.includes(value)).sort();
+			const come = [...new Set(edited)].filter((value) => !strings.includes(value)).sort();
+			const items = (name: SectionName) => sections.get(name)!.items;
+			// A name in both roles may be explained by the rename the swift section reports
+			const isName = (value: string) => ["staging", "token", "avatar"].includes(value);
+			const listed = (change: string) =>
+				[
+					...new Set(
+						items("strings")
+							.filter((item) => item.change === change)
+							.map((item) => item.name)
+					)
+				].sort();
+			expect(listed("removed").filter((v) => !isName(v))).toEqual(gone.filter((v) => !isName(v)));
+			expect(listed("added").filter((v) => !isName(v))).toEqual(come.filter((v) => !isName(v)));
+			const evidence = (key: "before" | "after") =>
+				items("security")
+					.flatMap((item) => (item[key] ? [(item[key] as { evidence: string }).evidence] : []))
+					.sort();
+			expect(evidence("before")).toEqual(gone);
+			expect(evidence("after")).toEqual(come);
+
+			const plistItems = diffInfoPlist(plist(strings), plist(edited));
+			const changed = strings.flatMap((value, i) => (value === edited[i] ? [] : [`nested.k${i}[].v`]));
+			expect(
+				plistItems
+					.map((item) => item.name)
+					.filter((name) => name.startsWith("nested"))
+					.sort()
+			).toEqual(changed.sort());
+			expect(plistItems.some((item) => item.name === "list[]")).toBe(
+				[...strings].sort().join("\n") !== [...edited].sort().join("\n")
+			);
+		}
+	});
+
+	it("compares a string by its text, whatever it is used for", () => {
+		const build = (...fields: [string, string][]) =>
+			result({ strings: [string("timeout")], swift: swift(swiftType("M.C", fields)) });
+		expect(changes(build(["a", "Swift.Int"]), build(["a", "Swift.Int"], ["timeout", "Swift.Int"]))).toEqual({
+			swift: ["changed struct M.C {added property timeout}"]
+		});
+	});
+
+	it("reports a property that replaced another in an ordinary update as removed and added", () => {
+		const build = (field: string) => result({ swift: swift(swiftType("M.C", [[field, "Swift.String"]])) });
+		expect(changes(build("password"), build("avatarURL"))).toEqual({
+			swift: ["changed struct M.C {added property avatarURL; removed property password}"]
+		});
+	});
+
+	it("loses no differences between very many types of one name", () => {
+		const build = (side: string) =>
+			result({ classes: Array.from({ length: 120 }, (_, i) => objcClass("Dup", `shared${i}`, `${side}${i}`)) });
+		const section = diff(build("a"), build("b")).get("objc")!;
+		const selectors = section.items.flatMap((item) => item.members!.map((member) => member.name));
+		for (let i = 0; i < 120; i++) expect(selectors).toContain(`-b${i}`);
 	});
 
 	it("still reports a member whose type was swapped for another one", () => {
@@ -258,5 +402,15 @@ describe("diffInfoPlist", () => {
 			{ change: "added", kind: "key", name: "Modes[]", after: "location" },
 			{ change: "changed", kind: "key", name: "Types[].Schemes[]", before: "a", after: "b" }
 		]);
+	});
+
+	it("still tells deeply nested values apart", () => {
+		const nest = (leaf: unknown) => {
+			let value = leaf;
+			for (let i = 0; i < 50_000; i++) value = i % 2 ? [value] : { k: value };
+			return { deep: value, shallow: 1 } as Parameters<typeof diffInfoPlist>[0];
+		};
+		expect(diffInfoPlist(nest({ a: 1, b: 2 }), nest({ b: 2, a: 1 }))).toEqual([]);
+		expect(diffInfoPlist(nest("one"), { ...nest("two"), shallow: 2 })).toHaveLength(2);
 	});
 });
