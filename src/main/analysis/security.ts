@@ -98,6 +98,12 @@ function isPlausiblePasswordAssignment(match: RegExpExecArray, text: string): bo
 	return !isCommentPrefix(text.slice(lineStart, match.index));
 }
 
+/** Keys are unbroken ASCII. Spaces, other letters or a `%@` placeholder make it text about a key, such as a label. */
+function isPlausibleKeyAssignment(match: RegExpExecArray): boolean {
+	const value = /['"]([^'"]*)$/.exec(match[0])![1]!.trim();
+	return /^[\x21-\x7e]+$/.test(value) && !value.includes("%@");
+}
+
 const SECRET_PATTERNS: SecretPattern[] = [
 	{
 		name: "AWS Access Key",
@@ -109,7 +115,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	{
 		name: "API Key assignment",
 		pattern: /[aA][pP][iI][-_]?[kK][eE][yY]['"]?\s*[:=]\s*['"][^'"]{8,}/,
-		message: "Possible API key assignment found"
+		message: "Possible API key assignment found",
+		validate: isPlausibleKeyAssignment
 	},
 	{
 		name: "Bearer token",
@@ -135,7 +142,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	{
 		name: "Secret Key assignment",
 		pattern: /[sS]ecret[-_]?[kK]ey['"]?\s*[:=]\s*['"][^'"]{8,}/,
-		message: "Possible secret key assignment found"
+		message: "Possible secret key assignment found",
+		validate: isPlausibleKeyAssignment
 	},
 	{
 		name: "Password assignment",

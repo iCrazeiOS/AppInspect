@@ -409,6 +409,13 @@ describe("expanded credential patterns", () => {
 		expect(messages).toEqual(["Possible API key assignment found", "Possible secret key assignment found"]);
 	});
 
+	it("ignores labels that talk about a key", () => {
+		const labels = ["words with spaces", "nön-äscii-lábel", "%@-placeholder"];
+		expect(credentialFindings(labels.map((label) => `"apiKey": "${label}"`))).toEqual([]);
+		// A label must not hide a key later in the same text
+		expect(credentialFindings([`{"apiKey": "${labels[0]}", "api_key": "${fill(20)}"}`])).toHaveLength(1);
+	});
+
 	it("detects a SendGrid API key", () => {
 		const token = `SG.${fill(22)}.${fill(43, "wXyZ0aBcD")}`;
 		const [finding] = credentialFindings([token]).filter((f) => f.message.includes("SendGrid"));
