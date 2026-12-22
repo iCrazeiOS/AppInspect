@@ -311,6 +311,36 @@ describe("discoverMacOSBinaries – symlink dedup", () => {
 	});
 });
 
+describe("discoverMacOSBinaries – order", () => {
+	it("lists the main binary, then the rest by name", () => {
+		const tmpDir = makeTempDir("macos-order");
+		tempDirs.push(tmpDir);
+		const macosDir = path.join(tmpDir, "TestApp.app", "Contents", "MacOS");
+		const frameworksDir = path.join(tmpDir, "TestApp.app", "Contents", "Frameworks");
+		fs.mkdirSync(macosDir, { recursive: true });
+		fs.mkdirSync(frameworksDir);
+		const machO = Buffer.from([0xfe, 0xed, 0xfa, 0xce, 0x00, 0x00, 0x00, 0x00]);
+		for (const name of ["zeta", "TestApp", "beta", "Gamma", "alpha"]) {
+			fs.writeFileSync(path.join(macosDir, name), machO);
+		}
+		for (const name of ["libz.dylib", "libm.dylib", "liba.dylib", "libq.dylib"]) {
+			fs.writeFileSync(path.join(frameworksDir, name), machO);
+		}
+
+		expect(discoverMacOSBinaries(path.join(tmpDir, "TestApp.app")).map((b) => b.name)).toEqual([
+			"TestApp",
+			"Gamma",
+			"alpha",
+			"beta",
+			"zeta",
+			"liba.dylib",
+			"libm.dylib",
+			"libq.dylib",
+			"libz.dylib"
+		]);
+	});
+});
+
 describe("discoverMacOSBinaries – CFBundleExecutable traversal", () => {
 	const machO = Buffer.from([0xfe, 0xed, 0xfa, 0xce, 0x00, 0x00, 0x00, 0x00]);
 

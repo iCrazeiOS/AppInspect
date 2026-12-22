@@ -12,6 +12,7 @@ import type { LocalisationString } from "../../shared/types";
 import { parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
 import { withoutAsar } from "../util/no-asar";
+import { readDirSorted } from "../util/read-dir";
 import type { BundleFileEntry } from "./security";
 import { isScannableFile } from "./security";
 
@@ -62,7 +63,7 @@ function readFiles(appBundlePath: string): BundleFileEntry[] {
 
 		let entries: fs.Dirent[];
 		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
+			entries = readDirSorted(dir);
 		} catch {
 			return;
 		}
@@ -222,7 +223,7 @@ export function extractLocalisationStrings(rootPath: string): LocalisationString
 
 		let entries: fs.Dirent[];
 		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
+			entries = readDirSorted(dir);
 		} catch {
 			return;
 		}
@@ -247,7 +248,7 @@ export function extractLocalisationStrings(rootPath: string): LocalisationString
 
 		let entries: fs.Dirent[];
 		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
+			entries = readDirSorted(dir);
 		} catch {
 			return;
 		}

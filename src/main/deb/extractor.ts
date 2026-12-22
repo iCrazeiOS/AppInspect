@@ -16,6 +16,7 @@ import * as path from "node:path";
 import type { DEBControlInfo } from "../../shared/types";
 import { type ArMember, parseArArchive } from "../parser/ar";
 import { isMachOFile } from "../parser/macho";
+import { readDirSorted } from "../util/read-dir";
 import { removeEscapingSymlinks, safeJoin } from "../util/safe-path";
 import { runSystemTool } from "../util/system-exec";
 
@@ -112,7 +113,7 @@ async function extractTar(tarPath: string, destDir: string): Promise<void> {
 function findBinariesRecursive(dir: string, results: DEBBinaryInfo[], rootDir: string): void {
 	let entries: fs.Dirent[];
 	try {
-		entries = fs.readdirSync(dir, { withFileTypes: true });
+		entries = readDirSorted(dir);
 	} catch {
 		return;
 	}

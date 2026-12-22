@@ -14,6 +14,7 @@ import type { XCFrameworkLibrary } from "../../shared/types";
 import { isMachOFile, parseFatHeader } from "../parser/macho";
 import { parsePlistBuffer } from "../parser/plist";
 import { isStaticLibraryFile } from "../static-library/extractor";
+import { readDirSorted } from "../util/read-dir";
 import { safeJoin } from "../util/safe-path";
 
 export interface XCFrameworkSlice extends XCFrameworkLibrary {
@@ -58,7 +59,7 @@ export function findXCFramework(extractedDir: string): string | null {
 		for (const dir of level) {
 			let entries: fs.Dirent[];
 			try {
-				entries = fs.readdirSync(dir, { withFileTypes: true });
+				entries = readDirSorted(dir);
 			} catch {
 				continue;
 			}

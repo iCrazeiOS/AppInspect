@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { isMachOFile } from "../parser/macho";
 import { parsePlistBuffer } from "../parser/plist";
+import { readDirSorted } from "../util/read-dir";
 import { removeEscapingSymlinks, safeJoin } from "../util/safe-path";
 import { runSystemTool } from "../util/system-exec";
 
@@ -113,7 +114,7 @@ export function discoverAppBundle(extractedDir: string): string | null {
 	}
 
 	try {
-		const entries = fs.readdirSync(payloadDir, { withFileTypes: true });
+		const entries = readDirSorted(payloadDir);
 		for (const entry of entries) {
 			if (entry.isDirectory() && entry.name.endsWith(".app")) {
 				return path.join(payloadDir, entry.name);
@@ -165,7 +166,7 @@ function addExtensions(contentsDir: string, binaries: BinaryInfo[], seenRealPath
 		const extensionsDir = path.join(contentsDir, dirName);
 		let entries: fs.Dirent[];
 		try {
-			entries = fs.readdirSync(extensionsDir, { withFileTypes: true });
+			entries = readDirSorted(extensionsDir);
 		} catch {
 			continue;
 		}
@@ -232,7 +233,7 @@ export function discoverBinaries(appBundlePath: string): BinaryInfo[] {
 	const frameworksDir = path.join(appBundlePath, "Frameworks");
 	if (fs.existsSync(frameworksDir)) {
 		try {
-			const entries = fs.readdirSync(frameworksDir, { withFileTypes: true });
+			const entries = readDirSorted(frameworksDir);
 			for (const entry of entries) {
 				if (entry.isDirectory() && entry.name.endsWith(".framework")) {
 					const frameworkBinaryPath = findBundleExecutable(path.join(frameworksDir, entry.name));
@@ -310,7 +311,7 @@ export function resolveWrappedAppBundle(appBundlePath: string): string | null {
 
 	try {
 		const wrapperDir = path.join(appBundlePath, "Wrapper");
-		for (const entry of fs.readdirSync(wrapperDir, { withFileTypes: true })) {
+		for (const entry of readDirSorted(wrapperDir)) {
 			if (entry.isDirectory() && entry.name.endsWith(".app")) {
 				candidates.push(path.join(wrapperDir, entry.name));
 			}
@@ -375,7 +376,7 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 	// All Mach-O files in Contents/MacOS/ — the main executable plus helpers
 	if (fs.existsSync(macosDir)) {
 		try {
-			const entries = fs.readdirSync(macosDir, { withFileTypes: true });
+			const entries = readDirSorted(macosDir);
 			for (const entry of entries) {
 				if (!entry.isFile()) continue;
 				const fullPath = path.join(macosDir, entry.name);
@@ -407,7 +408,7 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 	const frameworksDir = path.join(contentsDir, "Frameworks");
 	if (fs.existsSync(frameworksDir)) {
 		try {
-			const entries = fs.readdirSync(frameworksDir, { withFileTypes: true });
+			const entries = readDirSorted(frameworksDir);
 			for (const entry of entries) {
 				const fullEntryPath = path.join(frameworksDir, entry.name);
 
@@ -422,7 +423,7 @@ export function discoverMacOSBinaries(appBundlePath: string): BinaryInfo[] {
 					try {
 						const versionsDir = path.join(fullEntryPath, "Versions");
 						if (fs.existsSync(versionsDir)) {
-							const vEntries = fs.readdirSync(versionsDir);
+							const vEntries = fs.readdirSync(versionsDir).sort();
 							for (const v of vEntries) {
 								if (v !== "Current") {
 									candidates.push(path.join(versionsDir, v, fwName));
