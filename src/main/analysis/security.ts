@@ -24,6 +24,8 @@ const MH_OBJECT = 1;
 
 interface SecretPattern {
 	name: string;
+	/** Text every match contains, for patterns slower to look for than it is. */
+	literal?: string;
 	/** Global, so every match on a line can be tried. */
 	pattern: RegExp;
 	severity?: SecurityFinding["severity"];
@@ -148,12 +150,14 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "Password assignment",
+		literal: "assword",
 		pattern: /[pP]assword\s*[:=]\s*['"][^'"]{4,}/g,
 		message: "Possible hardcoded password found",
 		validate: isPlausiblePasswordAssignment
 	},
 	{
 		name: "URL with credentials",
+		literal: "://",
 		pattern: /https?:\/\/[^\s/:@'"]{1,64}:[^\s/@'"]{1,64}@[^\s'"]+/g,
 		message: "URL with embedded credentials found"
 	},
@@ -166,6 +170,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "Slack token",
+		literal: "xox",
 		pattern: /xox[bapcrsd]-[0-9A-Za-z-]{10,}/g,
 		message: "Slack token found in binary strings",
 		maxEvidence: 64
@@ -196,12 +201,14 @@ const SECRET_PATTERNS: SecretPattern[] = [
 	},
 	{
 		name: "SendGrid API key",
+		literal: "SG.",
 		pattern: /SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g,
 		message: "SendGrid API key found",
 		maxEvidence: 72
 	},
 	{
 		name: "Twilio API key SID",
+		literal: "SK",
 		pattern: /\bSK[0-9a-fA-F]{32}\b/g,
 		severity: "warning",
 		message: "Twilio API key SID found (the signing secret is stored separately)",
@@ -672,7 +679,9 @@ const FULL_SCOPE: SecretScanScope = { patterns: SECRET_PATTERNS, pem: true, base
  * running every pattern on every line. That relies on the patterns having no `^` or `$`.
  */
 function secretScanScope(text: string): SecretScanScope | null {
-	const patterns = SECRET_PATTERNS.filter((def) => text.search(def.pattern) !== -1);
+	const patterns = SECRET_PATTERNS.filter(
+		(def) => (!def.literal || text.includes(def.literal)) && text.search(def.pattern) !== -1
+	);
 	const pem = text.includes("-----BEGIN ");
 	const base64 = !base64Candidates(text).next().done;
 	return patterns.length > 0 || pem || base64 ? { patterns, pem, base64 } : null;
