@@ -45,7 +45,8 @@ import {
 	buildMsgSendSelectorMap,
 	describeUnnamedMethod,
 	enrichMethodsFromSymbols,
-	extractObjCMetadata
+	extractObjCMetadata,
+	refineMethodTypes
 } from "../parser/objc";
 import { buildObjectImage, objectSizeSegments } from "../parser/object-relocations";
 import { extractStrings } from "../parser/strings";
@@ -486,6 +487,7 @@ export async function analyseBinaryFile(
 			machoFile.is64Bit
 		);
 		enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors);
+		refineMethodTypes(classes, categories, protocolDetails);
 	}
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)

@@ -1067,6 +1067,142 @@ export function enrichMethodsFromSymbols(
 	}
 }
 
+// ── Type Refinement ──────────────────────────────────────────────────
+
+/** A declaration with full types, and the signature its implementation has in the method list. */
+interface TypedDeclaration {
+	plain: string;
+	full: string;
+}
+
+const protocolMethods = (protocol: ObjCProtocol): ObjCMethod[] => [
+	...protocol.instanceMethods,
+	...protocol.classMethods,
+	...protocol.optionalInstanceMethods,
+	...protocol.optionalClassMethods
+];
+
+const isInstanceMethod = (signature: string): boolean => signature.startsWith("-");
+
+/** Sign and selector of a property's getter, e.g. `-` and `isEnabled`. */
+function getterOf({ name, attributeList }: ObjCProperty): { sign: string; selector: string } {
+	const selector = attributeList.find((a) => a.startsWith("getter="))?.slice("getter=".length) ?? name;
+	return { sign: attributeList.includes("class") ? "+" : "-", selector };
+}
+
+/** The accessors a property declares, when its type says more than their method-list entries can. */
+function accessorDeclarations(property: ObjCProperty): TypedDeclaration[] {
+	const { name, type, attributeList } = property;
+	if (!type.endsWith("*") && !type.startsWith("id<")) return [];
+	const { sign, selector } = getterOf(property);
+	const getter = { plain: `${sign}(id)${selector}`, full: `${sign}(${type})${selector}` };
+	// A setter written by hand next to a readonly property can take any type
+	if (attributeList.includes("readonly")) return [getter];
+	const setter =
+		attributeList.find((a) => a.startsWith("setter="))?.slice("setter=".length) ??
+		`set${name.charAt(0).toUpperCase()}${name.slice(1)}:`;
+	return [getter, { plain: `${sign}(void)${setter}(id)arg0`, full: `${sign}(void)${setter}(${type})arg0` }];
+}
+
+/**
+ * Replace `id` in method signatures with the types their declarations record. Method lists hold only
+ * plain encodings, but a method that implements a protocol requirement or a property accessor has the
+ * declared types, whether the declaration comes from its class, a category, a protocol or a superclass.
+ * Block properties get their signature from a protocol's accessor in turn.
+ *
+ * Mutates `classes`, `categories` and `protocols` in place. Run after selectors have been recovered.
+ */
+export function refineMethodTypes(classes: ObjCClass[], categories: ObjCCategory[], protocols: ObjCProtocol[]): void {
+	const classByName = new Map(classes.map((cls) => [cls.name, cls]));
+	const protocolByName = new Map(protocols.map((protocol) => [protocol.name, protocol]));
+	const categoriesByClass = new Map<string, ObjCCategory[]>();
+	for (const category of categories) {
+		const siblings = categoriesByClass.get(category.className);
+		if (siblings) siblings.push(category);
+		else categoriesByClass.set(category.className, [category]);
+	}
+
+	const protocolDeclarations = (names: string[], seen: Set<string>): TypedDeclaration[] =>
+		names.flatMap((name) => {
+			const protocol = protocolByName.get(name);
+			if (!protocol || seen.has(name)) return [];
+			seen.add(name);
+			return [
+				...protocolMethods(protocol).flatMap(({ selector, signature, _plainTypes }) =>
+					selector && _plainTypes
+						? [
+								{
+									plain: buildMethodSignature(selector, _plainTypes, isInstanceMethod(signature)),
+									full: signature
+								}
+							]
+						: []
+				),
+				...(protocol.properties ?? []).flatMap(accessorDeclarations),
+				...protocolDeclarations(protocol.protocols ?? [], seen)
+			];
+		});
+
+	/** Full signature by plain one for a class and its categories; the closest declaration wins. */
+	const declarationsByClass = new Map<string, Map<string, string>>();
+	const declarationsOf = (className: string, owners: (ObjCClass | ObjCCategory)[]): Map<string, string> => {
+		const cached = declarationsByClass.get(className);
+		if (cached) return cached;
+		const declarations = new Map<string, string>();
+		// Set before recursing: a malformed superclass chain can loop
+		if (className !== "?") declarationsByClass.set(className, declarations);
+		const superclass = classByName.get(className)?.superclass;
+		const own = [
+			...owners.flatMap((owner) => (owner.properties ?? []).flatMap(accessorDeclarations)),
+			...protocolDeclarations(
+				owners.flatMap((owner) => owner.protocols ?? []),
+				new Set()
+			)
+		];
+		for (const { plain, full } of own) if (!declarations.has(plain)) declarations.set(plain, full);
+		if (superclass) {
+			for (const [plain, full] of declarationsOf(superclass, ownersOf(superclass))) {
+				if (!declarations.has(plain)) declarations.set(plain, full);
+			}
+		}
+		return declarations;
+	};
+	const ownersOf = (className: string): (ObjCClass | ObjCCategory)[] => {
+		const cls = classByName.get(className);
+		return [...(cls ? [cls] : []), ...(categoriesByClass.get(className) ?? [])];
+	};
+
+	const refine = (owner: ObjCClass | ObjCCategory, declarations: Map<string, string>): void => {
+		for (const method of owner.methods) method.signature = declarations.get(method.signature) ?? method.signature;
+		nameBlockProperties(owner.properties, owner.methods);
+	};
+	for (const cls of classes) {
+		refine(cls, declarationsOf(cls.name, ownersOf(cls.name)));
+		for (const ivar of cls.ivars ?? []) {
+			if (ivar.type !== OPAQUE_BLOCK) continue;
+			ivar.type = cls.properties?.find((property) => property.ivar === ivar.name)?.type ?? ivar.type;
+		}
+	}
+	for (const category of categories) {
+		// "?" stands for any class that could not be named, so such categories share nothing
+		const owners = category.className === "?" ? [category] : ownersOf(category.className);
+		refine(category, declarationsOf(category.className, owners));
+	}
+	for (const protocol of protocols) {
+		nameBlockProperties(protocol.properties, protocolMethods(protocol));
+	}
+}
+
+/** Give block properties the signature their getter returns. */
+function nameBlockProperties(properties: ObjCProperty[] = [], methods: ObjCMethod[]): void {
+	for (const property of properties) {
+		if (property.type !== OPAQUE_BLOCK) continue;
+		const { sign, selector } = getterOf(property);
+		const signature = methods.find((m) => m.selector === selector && m.signature.startsWith(sign))?.signature;
+		if (signature) property.type = signature.slice(2, -selector.length - 1);
+	}
+}
+
 // ── Section Finders ──────────────────────────────────────────────────
 
 /**

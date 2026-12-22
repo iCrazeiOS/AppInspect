@@ -14,7 +14,10 @@ import {
 	extractObjCMetadata,
 	type ObjCCategory,
 	type ObjCClass,
+	type ObjCMethod,
+	type ObjCProperty,
 	type ObjCProtocol,
+	refineMethodTypes,
 	resolvePointer
 } from "../objc";
 
@@ -854,6 +857,98 @@ describe("objc", () => {
 			expect(buildMethodSignature("a:b:c:d:e:", "v88@0:8^AB16jd24D40T56i72")).toBe(
 				"-(void)a:(BOOL *)arg0 b:(_Complex double)arg1 c:(long double)arg2 d:(unsigned __int128)arg3 e:(int)arg4"
 			);
+		});
+	});
+
+	describe("refineMethodTypes", () => {
+		const method = (selector: string, encoding: string, plain?: string): ObjCMethod => ({
+			selector,
+			signature: buildMethodSignature(selector, encoding, !selector.startsWith("shared")),
+			...(plain && { _plainTypes: plain })
+		});
+		const property = (name: string, attributes: string, isClass = false): ObjCProperty => {
+			const { attributeList, ...decoded } = decodePropertyAttributes(attributes);
+			return { name, attributes, ...decoded, attributeList: [...(isClass ? ["class"] : []), ...attributeList] };
+		};
+		const loader: ObjCProtocol = {
+			name: "Loader",
+			instanceMethods: [method("load:", 'v@:@?<v@?@"NSData">', "v@:@?"), method("done", "@?<v@?>@:", "@?@:")],
+			classMethods: [],
+			optionalInstanceMethods: [],
+			optionalClassMethods: []
+		};
+		const signatures = (owner: ObjCClass | ObjCCategory) => owner.methods.map((m) => m.signature);
+
+		it("types implementations from inherited protocols and superclasses", () => {
+			const child: ObjCProtocol = { ...loader, name: "Child", protocols: ["Loader"], instanceMethods: [] };
+			const base: ObjCClass = { name: "Base", methods: [method("load:", "v@:@?")], protocols: ["Child"] };
+			const sub: ObjCClass = { name: "Sub", superclass: "Base", methods: [method("load:", "v@:@?")] };
+			const category: ObjCCategory = {
+				name: "Extra",
+				className: "Sub",
+				methods: [method("load:", "v@:@?")],
+				properties: [],
+				protocols: []
+			};
+			const other: ObjCClass = { name: "Other", methods: [method("load:", "v@:@?")] };
+			refineMethodTypes([sub, base, other], [category], [loader, child]);
+			for (const owner of [base, sub, category]) {
+				expect(signatures(owner)).toEqual(["-(void)load:(void (^)(NSData *))arg0"]);
+			}
+			expect(signatures(other)).toEqual(["-(void)load:(id /* block */)arg0"]);
+		});
+
+		it("leaves a method alone when its own types differ from the declaration", () => {
+			const cls: ObjCClass = { name: "A", methods: [method("load:", "v@:i")], protocols: ["Loader"] };
+			refineMethodTypes([cls], [], [loader]);
+			expect(signatures(cls)).toEqual(["-(void)load:(int)arg0"]);
+		});
+
+		it("types accessors from their properties", () => {
+			const cls: ObjCClass = {
+				name: "A",
+				methods: [
+					method("isOn", "@@:"),
+					method("putOn:", "v@:@"),
+					method("url", "@@:"),
+					method("setUrl:", "v@:@"),
+					method("shared", "@@:")
+				],
+				properties: [
+					property("on", 'T@"NSDate",&,GisOn,SputOn:'),
+					property("url", 'T@"NSURL",R'),
+					property("shared", 'T@"A",R', true)
+				]
+			};
+			refineMethodTypes([cls], [], []);
+			expect(signatures(cls)).toEqual([
+				"-(NSDate *)isOn",
+				"-(void)putOn:(NSDate *)arg0",
+				"-(NSURL *)url",
+				// Written by hand: the property has no setter
+				"-(void)setUrl:(id)arg0",
+				"+(A *)shared"
+			]);
+		});
+
+		it("gives block properties and their ivars the signature of the protocol's accessor", () => {
+			const cls: ObjCClass = {
+				name: "A",
+				methods: [method("done", "@?@:")],
+				protocols: ["Loader"],
+				properties: [property("done", "T@?,R,V_done")],
+				ivars: [{ name: "_done", type: "id /* block */", offset: 8 }]
+			};
+			refineMethodTypes([cls], [], [loader]);
+			expect([cls.properties![0]!.type, cls.ivars![0]!.type]).toEqual(["void (^)(void)", "void (^)(void)"]);
+		});
+
+		it("stops at a superclass cycle", () => {
+			const classes: ObjCClass[] = [
+				{ name: "A", superclass: "B", methods: [] },
+				{ name: "B", superclass: "A", methods: [] }
+			];
+			expect(() => refineMethodTypes(classes, [], [])).not.toThrow();
 		});
 	});
 
