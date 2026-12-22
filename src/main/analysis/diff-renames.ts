@@ -876,12 +876,10 @@ class Matcher<T extends TypeShape> {
 			for (const node of open) {
 				const shape = side.shape(node, false);
 				const key = digest(shape.members);
-				const group = byShape.get(key) ?? {
-					old: [],
-					new: [],
-					isWeak: !this.isObfuscated && !this.isTelling(side, node, shape.evidence)
-				};
+				const group = byShape.get(key) ?? { old: [], new: [], isWeak: false };
 				group[which].push(node);
+				// Types that look alike can still differ in how telling their names are
+				if (!this.isObfuscated && !this.isTelling(side, node, shape.evidence)) group.isWeak = true;
 				byShape.set(key, group);
 			}
 		};

@@ -215,6 +215,24 @@ describe("matchRenamedTypes", () => {
 		expect(identifyOld("password")).toBe("password");
 	});
 
+	it("asks for the same evidence whichever version is the old one", () => {
+		// Only what mentions the old type tells it apart
+		const old = [
+			struct("App.A", property("one", "App.Old")),
+			struct("App.B", property("two", "App.Old")),
+			struct("App.Old", property("three", "Swift.Int"))
+		];
+		const next = [
+			struct("App.A"),
+			struct("App.B"),
+			struct("App.C", property("one", "Swift.Int"), property("two", "App.C")),
+			struct("App.New", property("three", "Swift.Int"))
+		];
+		for (const { pairs, groups } of [matchRenamedTypes(old, next), matchRenamedTypes(next, old)]) {
+			expect([pairs, groups]).toEqual([[], []]);
+		}
+	});
+
 	it("reads crafted names without taking longer than their length", () => {
 		const start = performance.now();
 		for (const name of [`${"V_".repeat(30_000)}x`, `${"_".repeat(60_000)}x`, `C${"1a".repeat(30_000)}`]) {
