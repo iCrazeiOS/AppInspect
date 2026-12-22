@@ -74,6 +74,7 @@ function balancedSlice(content: string, open: number, max = 1_000_000): string |
 }
 
 function callSites(content: string, callee: string): CallSite[] {
+	if (!content.includes(callee)) return [];
 	const re = new RegExp(`\\b${escapeRegExp(callee)}\\s*\\(`, "g");
 	const sites: CallSite[] = [];
 	for (const match of content.matchAll(re)) {
@@ -800,8 +801,10 @@ function isOptionsArgument(argument: string | undefined): boolean {
 
 function openExternalHits(content: string): RuntimeHit[] {
 	const hits: RuntimeHit[] = [];
+	const sites = callSites(content, "openExternal");
+	if (sites.length === 0) return hits;
 	const aliases = electronShellAliases(content);
-	for (const site of callSites(content, "openExternal")) {
+	for (const site of sites) {
 		const start = electronShellCallStart(content, site.index, aliases);
 		if (start === null) continue;
 		const args = splitArguments(site.args);
@@ -829,7 +832,7 @@ function normalizeArchivePath(value: string): string {
 function collectPreloadPaths(files: BundleFileEntry[]): Set<string> {
 	const paths = new Set<string>();
 	for (const file of files) {
-		if (!isFirstParty(file.relativePath)) continue;
+		if (!isFirstParty(file.relativePath) || !file.content.includes("preload")) continue;
 		for (const match of file.content.matchAll(PRELOAD_REFERENCE_RE)) {
 			for (const literal of (match[1] ?? "").matchAll(STRING_LITERAL_RE)) {
 				const value = literal[1];

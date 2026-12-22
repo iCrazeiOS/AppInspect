@@ -1021,7 +1021,12 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 		if (!WEB_PREFERENCE_EXTENSIONS.has(ext)) continue;
 
 		const matches = new Map<string, MatchedCheck>();
-		for (const check of [...WEB_PREFERENCE_PATTERNS, ...WEBVIEW_PATTERNS]) {
+		// Looking for the name first is far quicker than running every pattern on large bundles
+		const checks = [
+			...WEB_PREFERENCE_PATTERNS.filter((check) => file.content.includes(check.name)),
+			...(/<webview/i.test(file.content) ? WEBVIEW_PATTERNS : [])
+		];
+		for (const check of checks) {
 			const match = firstUncommentedMatch(file, check.pattern);
 			if (!match) continue;
 			// First match wins: object prefs and markup rarely coexist in one file
@@ -1109,7 +1114,8 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 			});
 		};
 
-		for (const { severity, pattern, message } of DANGEROUS_SWITCHES) {
+		for (const { id, severity, pattern, message } of DANGEROUS_SWITCHES) {
+			if (!file.content.includes(id)) continue;
 			const match = firstUncommentedMatch(file, pattern);
 			if (match) emitSwitches(severity, message, match[0]);
 		}
