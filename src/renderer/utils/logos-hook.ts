@@ -71,17 +71,6 @@ export function parseMethodSignature(sig: string): ParsedMethod | null {
 
 // ── Type formatting helpers ──
 
-/** NS/UI-prefixed C structs, which the class name pattern would otherwise match. */
-const PREFIXED_STRUCTS = new Set([
-	"NSAffineTransformStruct",
-	"NSDecimal",
-	"NSDirectionalEdgeInsets",
-	"NSEdgeInsets",
-	"UIEdgeInsets",
-	"UIFloatRange",
-	"UIOffset"
-]);
-
 const SCALAR_SPECS: Record<string, string> = {
 	id: "%@",
 	char: "%c",
@@ -107,25 +96,19 @@ const STRING_FUNCTIONS: Record<string, string> = {
 	NSRange: "NSStringFromRange"
 };
 
-/** The class in an object pointer type: `NSView *` or `NSView<A, B> *`. */
-const CLASS_POINTER = /^(\w+)(?:<.+>)? \*$/;
+/** The name in `NSView *` or `NSView<A, B> *`: a class, unless it is a C type. Struct pointers say `struct`. */
+const CLASS_POINTER = /^([\w.$]+)(?:<.+>)? \*$/;
 
-/**
- * Whether a pointer to `name` is an Objective-C object. Decoded signatures spell a C struct
- * pointer (`CGPath *`) and an object (`NSString *`) alike, so only the name can tell: objects
- * are Swift classes, `knownClasses`, and NS/UI names. Any other name is assumed to be C,
- * because formatting a C pointer with %@ crashes.
- */
-function isClassName(name: string, knownClasses: ReadonlySet<string>): boolean {
-	if (knownClasses.has(name) || name.startsWith("_Tt")) return true;
-	return /^(NS|UI)[A-Z]/.test(name) && !PREFIXED_STRUCTS.has(name);
+/** Whether a type is a C one that a hook can name without a declaration. */
+function isDeclaredType(name: string): boolean {
+	return ["void", "BOOL"].includes(name) || name in SCALAR_SPECS || name in STRING_FUNCTIONS;
 }
 
 /**
  * Spell a decoded type so that a hook compiles without the app's own headers: protocols and
  * classes outside the SDK and blocks become `id`, and pointers to types that may not be declared `void *`.
  */
-function hookType(spelled: string, knownClasses: ReadonlySet<string>): string {
+function hookType(spelled: string): string {
 	const decoded = spelled.replaceAll(" /* block */", "");
 	// A block's signature may name undeclared types; `(^*)` is a pointer to one
 	const block = /^[^{<]*?\(\^(.)/.exec(decoded);
@@ -133,15 +116,14 @@ function hookType(spelled: string, knownClasses: ReadonlySet<string>): string {
 	if (decoded.startsWith("id<")) return "id";
 	// An array argument is passed as a pointer
 	if (decoded.endsWith("]")) return "void *";
-	const type = decoded.replace(/\b_NSRange\b/g, "NSRange");
+	const type = decoded.replace(/(?:\bstruct )?\b_NSRange\b/g, "NSRange");
 	const className = CLASS_POINTER.exec(type)?.[1];
-	if (className && isClassName(className, knownClasses)) {
+	if (className && !isDeclaredType(className)) {
 		return /^(NS|UI)/.test(className) ? `${className} *` : "id";
 	}
 	if (type.endsWith("*")) {
-		const target = type.replace(/[ *]+$/, "");
-		const isDeclared = ["void", "BOOL"].includes(target) || target in SCALAR_SPECS || target in STRING_FUNCTIONS;
-		return isDeclared ? type : "void *";
+		const target = type.replace(/^struct |[ *]+$/g, "");
+		return isDeclaredType(target) ? type : "void *";
 	}
 	// Pointers inside a struct body only matter for its layout, and ARC restricts object members
 	return type.replace(/(?<=[{;] )(?:id(?:<[^{};]*>)? |[^{};()]*\*)(?=\w)/g, "void *");
@@ -164,17 +146,12 @@ function logFormat(type: string, value: string): { fmt: string; expr: string } {
 /**
  * Generate a hook that logs a method's arguments and return value, or null when it takes or
  * returns by value a type that the binary does not describe.
- * `knownClasses` names classes seen in the binary, so pointers to them are logged as objects.
  */
-export function generateLogosHook(
-	className: string,
-	parsed: ParsedMethod,
-	knownClasses: ReadonlySet<string> = new Set()
-): string | null {
+export function generateLogosHook(className: string, parsed: ParsedMethod): string | null {
 	const prefix = parsed.isInstance ? "-" : "+";
 	const typedefs: string[] = [];
 	const declaredType = (decoded: string, suffix: string): string => {
-		const type = hookType(decoded, knownClasses);
+		const type = hookType(decoded);
 		if (!/^(struct|union) \{/.test(type)) return type;
 		// Every spelling of an anonymous struct is a new type, so the hook and %orig have to share a name
 		const name = `${className}_${parsed.selector}_${suffix}`.replace(/\W+/g, "_");

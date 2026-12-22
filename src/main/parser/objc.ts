@@ -389,7 +389,9 @@ function decodeType(enc: string, pos: number, namedMember = false): { type: stri
 		const isNested = /^[^{<]*\([*^]/.test(inner.type);
 		if (isNested) return { type: declareVariable(inner.type, "*"), next: inner.next };
 		if (/\[\d+\]$/.test(inner.type)) return { type: declareVariable(inner.type, "(*)"), next: inner.next };
-		return { type: `${inner.type} *`, next: inner.next };
+		// `CGPath *` would read as a pointer to an object of class CGPath
+		const isNamedStruct = /^\^[rnNoORVA]*\{(?!\?)/.test(enc.slice(pos, inner.next));
+		return { type: `${isNamedStruct ? "struct " : ""}${inner.type} *`, next: inner.next };
 	}
 
 	if (ch === "j") {

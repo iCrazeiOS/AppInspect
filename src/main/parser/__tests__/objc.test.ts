@@ -822,6 +822,12 @@ describe("objc", () => {
 			expect(argument("^{?=i@?}")).toBe("struct { int x0; id /* block */ x1; } *");
 		});
 
+		it("tells pointers to structs from objects", () => {
+			expect(buildMethodSignature("a:b:c:", 'v@:r^{CGPath=}^^{CGRect={CGPoint=dd}}@"CGPath"')).toBe(
+				"-(void)a:(struct CGPath *)arg0 b:(struct CGRect * *)arg1 c:(CGPath *)arg2"
+			);
+		});
+
 		it("decodes _Atomic, _Complex and extended scalar types", () => {
 			// _Atomic(BOOL) *, _Complex double, long double, unsigned __int128, then an int
 			expect(buildMethodSignature("a:b:c:d:e:", "v88@0:8^AB16jd24D40T56i72")).toBe(

@@ -132,7 +132,6 @@ export function renderObjC(
 	const allCategories = [...(objcData.categories ?? [])].sort((a, b) =>
 		`${a.className}+${a.name}`.localeCompare(`${b.className}+${b.name}`)
 	);
-	const knownClasses = new Set([...allClasses.map((c) => c.name), ...allCategories.map((c) => c.className)]);
 	const allProtocols = [...(objcData.protocols ?? [])].sort((a, b) => a.localeCompare(b));
 	const protocolDetailsMap = new Map<string, ObjCProtocol>();
 	for (const p of objcData.protocolDetails ?? []) {
@@ -1529,7 +1528,7 @@ export function renderObjC(
 			hookSection.appendChild(hookLabel);
 
 			// A signature that lost an argument (vector types have no encoding) spells another selector
-			const hookCode = parsed.selector === selector ? generateLogosHook(className, parsed, knownClasses) : null;
+			const hookCode = parsed.selector === selector ? generateLogosHook(className, parsed) : null;
 			if (!hookCode) {
 				const hint = document.createElement("div");
 				hint.className = "cls-sb-hook-hint";

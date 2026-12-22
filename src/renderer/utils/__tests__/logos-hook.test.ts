@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { generateLogosHook, parseMethodSignature } from "../logos-hook";
 
-function logLine(signature: string, knownClasses?: Set<string>): string {
-	const hook = generateLogosHook("Foo", parseMethodSignature(signature)!, knownClasses)!;
+function logLine(signature: string): string {
+	const hook = generateLogosHook("Foo", parseMethodSignature(signature)!)!;
 	return hook
 		.split("\n")
 		.find((line) => line.includes("NSLog"))!
@@ -10,8 +10,8 @@ function logLine(signature: string, knownClasses?: Set<string>): string {
 }
 
 /** Specifier and argument a hook logs for a single argument of the given type. */
-function logged(type: string, knownClasses?: Set<string>): string {
-	return logLine(`-(void)set:(${type})arg0`, knownClasses).replace('NSLog(@"-[Foo set:', "").replace(']"', "");
+function logged(type: string): string {
+	return logLine(`-(void)set:(${type})arg0`).replace('NSLog(@"-[Foo set:', "").replace(']"', "");
 }
 
 describe("parseMethodSignature", () => {
@@ -43,24 +43,21 @@ describe("generateLogosHook", () => {
 	});
 
 	it("logs objects with %@", () => {
-		for (const type of ["id", "NSString *", "UIView *", "_TtC3App3Bar *", "id<Bar>", "NSView<A, B> *"]) {
+		const types = ["id", "NSString *", "ABCThing *", "_TtC3App3Bar *", "id<Bar>", "NSView<A, B> *"];
+		for (const type of [...types, "id /* block */", "void (^)(int, ABCThing *)", "void (^(^)(int))(BOOL)"]) {
 			expect(logged(type)).toBe("%@, arg0);");
 		}
-		for (const type of ["id /* block */", "void (^)(int, ABCThing *)", "void (^(^)(int))(BOOL)"]) {
-			expect(logged(type)).toBe("%@, arg0);");
-		}
-		expect(logged("ABCThing *", new Set(["ABCThing"]))).toBe("%@, arg0);");
 	});
 
 	it("never logs a C pointer as an object", () => {
-		const types = ["CGPath *", "CGRect *", "BOOL *", "id *", "NSError * *", "_NSZone *", "UIEdgeInsets *", "SEL *"];
+		const types = ["struct CGPath *", "struct CGRect *", "BOOL *", "id *", "NSError * *", "SEL *", "Class *"];
 		for (const type of [
 			...types,
 			"void *",
 			"char[16]",
 			"CGPoint (*)[4]",
 			"struct { id x0; } *",
-			"std::vector<int> *",
+			"struct std::vector<int> *",
 			"void (^*)(int)",
 			"id /* block */ *"
 		]) {
@@ -81,8 +78,11 @@ describe("generateLogosHook", () => {
 			/set:\((.*)\)arg0/.exec(generateLogosHook("Foo", parseMethodSignature(`-(void)set:(${type})arg0`)!)!)![1];
 		expect(declaration("NSView<A, B> *")).toBe("NSView *");
 		expect(declaration("_TtC3App3Bar *")).toBe("id");
-		expect(declaration("_NSZone *")).toBe("void *");
+		expect(declaration("struct _NSZone *")).toBe("void *");
+		expect(declaration("struct CGRect *")).toBe("struct CGRect *");
 		expect(declaration("_NSRange")).toBe("NSRange");
+		expect(declaration("struct _NSRange *")).toBe("NSRange *");
+		expect(declaration("void (^)(ABCThing *)")).toBe("id");
 	});
 
 	it("names anonymous structs above the hook", () => {
