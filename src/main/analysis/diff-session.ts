@@ -79,7 +79,8 @@ const HAS_MAIN_EXECUTABLE = new Set<SourceType>(["ipa", "app", "macho"]);
 /**
  * Match up binaries by index: the main executables with each other, then by type and path. A binary
  * that moved is found by its path without version numbers, or else by a file name that no other
- * binary in its version has. A slice of an XCFramework only ever pairs with one for the same platform.
+ * binary in its version has. Between two XCFrameworks a slice only ever pairs with one for the same
+ * platform, whose name matters only when that leaves a choice.
  */
 export function pairBinaries(old: PairingSide, next: PairingSide): [number | null, number | null][] {
 	const pairs: [number, number][] = [];
@@ -556,7 +557,12 @@ export async function diffSessions(
 		await yieldToEventLoop();
 		const { items, unreadable } = await diffContainer(section, old, next, isListedAsFile);
 		const names = `${unreadable.slice(0, MAX_NAMES).join(", ")}${unreadable.length > MAX_NAMES ? ", …" : ""}`;
-		const note = `${formatCount(unreadable.length, "file")} could not be read, so may or may not differ: ${names}.`;
+		const folders = unreadable.filter((name) => name.endsWith("/")).length;
+		const amounts = [
+			...(unreadable.length > folders ? [formatCount(unreadable.length - folders, "file")] : []),
+			...(folders > 0 ? [formatCount(folders, "folder")] : [])
+		];
+		const note = `${amounts.join(" and ")} could not be read, so may or may not differ: ${names}.`;
 		container.push({ ...sectionOf(section, items), ...(unreadable.length > 0 && { notes: [note] }) });
 	}
 

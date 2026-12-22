@@ -81,8 +81,8 @@ export function isSameFile(oldPath: string, newPath: string): boolean {
 
 interface FileState {
 	/** "special" is a socket, pipe or device, which must not be opened. */
-	kind: "file" | "link" | "special";
-	/** Size, or where a link points. */
+	kind: "file" | "link" | "folder" | "special";
+	/** Size, or where a link points. Folders only get compared when empty, so have nothing to tell. */
 	value: number | string;
 }
 
@@ -90,6 +90,7 @@ function readState(file: string): FileState | null {
 	try {
 		const stat = fs.lstatSync(file);
 		if (stat.isSymbolicLink()) return { kind: "link", value: fs.readlinkSync(file).split(path.sep).join("/") };
+		if (stat.isDirectory()) return fs.readdirSync(file).length === 0 ? { kind: "folder", value: "empty" } : null;
 		return { kind: stat.isFile() ? "file" : "special", value: stat.size };
 	} catch {
 		return null;
@@ -116,39 +117,58 @@ function compareFiles(name: string, oldPath: string, newPath: string): DiffItem 
 	});
 }
 
-/** Links to nothing below `root`, which the file tree leaves out. */
-function danglingLinks(entries: readonly FileEntry[], root: string): string[] {
-	const found: string[] = [];
-	const visit = (dir: string, children: readonly FileEntry[]) => {
-		const listed = new Set(children.map((child) => child.name));
-		try {
-			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-				if (entry.isSymbolicLink() && !listed.has(entry.name)) found.push(path.join(dir, entry.name));
-			}
-		} catch {
-			// Its files could not be listed either
-		}
-		for (const child of children) if (child.isDirectory) visit(child.path, child.children ?? []);
-	};
-	// The tree of a macOS app starts inside Contents, so go by where its entries are
-	const top = entries[0] ? path.dirname(entries[0].path) : root;
-	withoutAsar(() => visit(top, entries));
-	return found.filter((link) => !fs.existsSync(link));
+interface FileTree {
+	/** Absolute paths by relative path: files, links and empty folders. */
+	files: Map<string, string>;
+	/** Every folder, by relative path. */
+	folders: Map<string, string>;
+	/** Those of `files` that are empty folders. */
+	empty: Set<string>;
+	/** Files and folders the listing lacks the contents of, by relative path. */
+	unreadable: Map<string, string>;
 }
 
-/** Files below `root` by relative path. Directories only matter through what is in them. */
-function listFiles(entries: readonly FileEntry[], root: string, excluded: ReadonlySet<string>): Map<string, string> {
-	const files = new Map<string, string>();
-	const walk = (level: readonly FileEntry[]) => {
-		for (const entry of level) {
-			if (entry.isDirectory) walk(entry.children ?? []);
-			else if (!excluded.has(entry.path)) files.set(bundleRelativePath(root, entry.path), entry.path);
+/** Look up what a listing leaves out: empty and unreadable folders, and links to nothing. */
+function readTree({ files: entries, root, excluded }: FileListing): FileTree {
+	const tree: FileTree = { files: new Map(), folders: new Map(), empty: new Set(), unreadable: new Map() };
+	const nameOf = (file: string) => bundleRelativePath(root, file);
+	const visit = (dir: string, children: readonly FileEntry[]) => {
+		const listed = new Set(children.map((child) => child.name));
+		let found: fs.Dirent[] = [];
+		try {
+			found = fs.readdirSync(dir, { withFileTypes: true });
+			if (found.length === 0) {
+				tree.files.set(nameOf(dir), dir);
+				tree.empty.add(nameOf(dir));
+			}
+		} catch {
+			tree.unreadable.set(nameOf(dir), dir);
+		}
+		for (const { name } of found) {
+			if (listed.has(name)) continue;
+			const file = path.join(dir, name);
+			const isLink = readState(file)?.kind === "link";
+			if (!isLink) tree.unreadable.set(nameOf(file), file);
+			else if (!fs.existsSync(file)) tree.files.set(nameOf(file), file);
+		}
+		for (const child of children) {
+			if (child.isDirectory) {
+				tree.folders.set(nameOf(child.path), child.path);
+				visit(child.path, child.children ?? []);
+			} else if (!excluded.has(child.path)) tree.files.set(nameOf(child.path), child.path);
 		}
 	};
-	walk(entries);
-	if (entries.length > 0)
-		for (const link of danglingLinks(entries, root)) files.set(bundleRelativePath(root, link), link);
-	return files;
+	// The tree of a macOS app starts inside Contents, so go by where its entries are
+	if (entries[0]) withoutAsar(() => visit(path.dirname(entries[0]!.path), entries));
+	return tree;
+}
+
+/** Whether a path or a folder it is in could not be read. */
+function isUnknown({ unreadable }: FileTree, name: string): boolean {
+	for (let end = name.length; end > 0; end = name.lastIndexOf("/", end - 1)) {
+		if (unreadable.has(name.slice(0, end))) return true;
+	}
+	return false;
 }
 
 /** Paths by place; null where several share one. */
@@ -172,15 +192,38 @@ export interface FileListing {
 
 export interface FileDiff {
 	items: DiffItem[];
-	/** Files that are in both versions but can't be read, so may or may not differ. */
+	/** What is in both versions but can't be read, so may or may not differ. Folders end in a slash. */
 	unreadable: string[];
 }
 
 export async function diffFiles(old: FileListing, next: FileListing): Promise<FileDiff> {
-	const oldFiles = listFiles(old.files, old.root, old.excluded);
-	const newFiles = listFiles(next.files, next.root, next.excluded);
+	const oldTree = readTree(old);
+	const newTree = readTree(next);
+	const { files: oldFiles } = oldTree;
+	const { files: newFiles } = newTree;
 	const items: DiffItem[] = [];
 	const unreadable: string[] = [];
+	for (const [tree, other] of [
+		[oldTree, newTree],
+		[newTree, oldTree]
+	] as const) {
+		// An empty folder counts for what is in it once the other version has something there
+		for (const name of tree.empty) if (other.folders.has(name)) tree.files.delete(name);
+		for (const [name, file] of tree.unreadable) {
+			const isFolder = tree.folders.has(name);
+			const counterpart = other.files.get(name) ?? other.folders.get(name) ?? other.unreadable.get(name);
+			if (counterpart === undefined) {
+				if (!isUnknown(other, name))
+					items.push({
+						change: tree === oldTree ? "removed" : "added",
+						kind: isFolder ? "folder" : "file",
+						name
+					});
+			} else if (counterpart !== file && !(tree === newTree && oldTree.unreadable.has(name))) {
+				unreadable.push(isFolder || other.folders.has(name) ? `${name}/` : name);
+			}
+		}
+	}
 	let compared = 0;
 	const compare = async (name: string, oldPath: string, newPath: string): Promise<DiffItem | null> => {
 		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop();
@@ -191,11 +234,11 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Fi
 	};
 
 	const removed = new Set<string>();
-	const added = new Set([...newFiles.keys()].filter((name) => !oldFiles.has(name)));
+	const added = new Set([...newFiles.keys()].filter((name) => !oldFiles.has(name) && !isUnknown(oldTree, name)));
 	for (const [name, oldPath] of oldFiles) {
 		const newPath = newFiles.get(name);
 		if (newPath === undefined) {
-			removed.add(name);
+			if (!isUnknown(newTree, name)) removed.add(name);
 			continue;
 		}
 		const item = await compare(name, oldPath, newPath);
@@ -214,7 +257,13 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Fi
 		const oldParts = oldName.split("/");
 		const newParts = newName.split("/");
 		if (oldParts.at(-1) !== newParts.at(-1)) {
-			items.push({ ...item, change: "renamed", kind: item?.kind ?? "file", name: newName, oldName });
+			items.push({
+				...item,
+				change: "renamed",
+				kind: item?.kind ?? (newTree.empty.has(newName) ? "folder" : "file"),
+				name: newName,
+				oldName
+			});
 			continue;
 		}
 		if (item) items.push(item);
@@ -229,8 +278,9 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Fi
 
 	const describe = (name: string, file: string, change: "added" | "removed") => {
 		const state = withoutAsar(() => readState(file));
-		if (state)
-			items.push({ change, kind: state.kind, name, [change === "added" ? "after" : "before"]: state.value });
+		if (!state) return;
+		const value = state.kind === "folder" ? {} : { [change === "added" ? "after" : "before"]: state.value };
+		items.push({ change, kind: state.kind, name, ...value });
 	};
 	for (const name of removed) describe(name, oldFiles.get(name)!, "removed");
 	for (const name of added) describe(name, newFiles.get(name)!, "added");

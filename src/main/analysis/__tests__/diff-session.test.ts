@@ -313,6 +313,49 @@ describe("diffSessions", () => {
 		expect((await diff(old, old)).hasDifferences).toBe(false);
 	});
 
+	it("lists folders with nothing in them, and says which it could not read", async () => {
+		const build = (version: string, folders: string[]) => {
+			write(`folders/${version}/a.dylib`, machO(["same"]));
+			for (const folder of folders)
+				fs.mkdirSync(path.join(root, "folders", version, folder), { recursive: true });
+			return path.join(root, "folders", version);
+		};
+		const old = build("old", ["both", "filled", "gone", "tool-1.0/cache", "locked"]);
+		const next = build("new", ["both", "filled", "in/here", "tool-1.1/cache", "locked"]);
+		write("folders/new/filled/file", "1");
+		write("folders/old/locked/a", "1");
+		write("folders/new/locked/b", "2");
+		const compare = async () => (await diff(old, next)).container.find((s) => s.section === "files")!;
+		const changed = [
+			{ change: "added", kind: "file", name: "filled/file", after: 1 },
+			{ change: "added", kind: "folder", name: "in/here" },
+			{ change: "removed", kind: "folder", name: "gone" },
+			{ change: "renamed", kind: "folder", name: "tool-1.1", oldName: "tool-1.0" }
+		];
+		const listed = [
+			{ change: "added", kind: "file", name: "locked/b", after: 1 },
+			{ change: "removed", kind: "file", name: "locked/a", before: 1 }
+		];
+		const files = await compare();
+		expect(files.items).toHaveLength(6);
+		expect(files.items).toEqual(expect.arrayContaining([...changed, ...listed]));
+		expect(files.notes).toBeUndefined();
+
+		// Permissions do not stop root or Windows
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		const locked = path.join(next, "locked");
+		fs.chmodSync(locked, 0o000);
+		try {
+			const { items, notes } = await compare();
+			expect(items).toHaveLength(4);
+			expect(items).toEqual(expect.arrayContaining(changed));
+			expect(notes).toEqual(["1 folder could not be read, so may or may not differ: locked/."]);
+			expect((await diff(next, next)).hasDifferences).toBe(false);
+		} finally {
+			fs.chmodSync(locked, 0o755);
+		}
+	});
+
 	it("limits the result to the sections asked for", async () => {
 		const [old, next] = [write("limit/old", machO(["a"])), write("limit/new", machO(["b"]))];
 		const result = await diff(old, next, { sections: ["strings"] });
