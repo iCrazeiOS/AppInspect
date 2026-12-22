@@ -8,6 +8,7 @@
 export type { ScanOptions } from "./binary-pipeline";
 export { analyseBinaryFile } from "./binary-pipeline";
 export { pruneCache } from "./cache";
+export { Comparisons } from "./comparisons";
 export { type DiffOptions, diffSessions, sectionsForDiff } from "./diff-session";
 export { buildFileTree } from "./file-tree";
 export { detectFileType, isSupportedFile } from "./file-type";

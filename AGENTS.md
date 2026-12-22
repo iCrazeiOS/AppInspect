@@ -34,7 +34,7 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 
 `AnalysisSession` (`src/main/analysis/session.ts`) drives one loaded container: extract → discover binaries → analyse the main binary → framework detection → bundle file scan → localisation → file tree. `binary-pipeline.ts` analyses each binary: Mach-O header → load commands → fixups → strings → symbols → ObjC metadata → Swift metadata → size breakdown → code signature → security scan → hook detection. `orchestrator.ts` only re-exports the API used by the IPC handlers, MCP server and CLI.
 
-`diffSessions` (`diff-session.ts`) compares two analysed sessions: it pairs their binaries, reduces one pair at a time to snapshots without addresses, and compares those with the pure functions in `diff.ts`. `diff-renames.ts` matches types an obfuscator renamed and `diff-files.ts` compares bundle files. The result (`VersionDiff` in `src/shared/diff.ts`) is plain JSON.
+`diffSessions` (`diff-session.ts`) compares two analysed sessions: it pairs their binaries, reduces one pair at a time to snapshots without addresses, and compares those with the pure functions in `diff.ts`. `diff-renames.ts` matches types an obfuscator renamed and `diff-files.ts` compares bundle files. The result (`VersionDiff` in `src/shared/diff.ts`) is plain JSON. The GUI runs it through `Comparisons` (`comparisons.ts`), which analyses files that are not open in sessions of their own and drops results that are out of date.
 
 The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
 

@@ -1,0 +1,103 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { CPU_TYPE_ARM64 } from "../../../shared/arch";
+import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import { Comparisons } from "../comparisons";
+import { AnalysisSession } from "../session";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-comparisons-"));
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function machO(name: string, text: string): string {
+	const data = new TextEncoder().encode(`${text}\0`);
+	const sections = [{ sectname: "__cstring", segname: "__TEXT", data, flags: 2 }];
+	const file = path.join(root, name);
+	fs.writeFileSync(
+		file,
+		new Uint8Array(buildObjectFile({ cputype: CPU_TYPE_ARM64, cpusubtype: 0, sections }).buffer)
+	);
+	return file;
+}
+
+const a = machO("a", "text of a");
+const b = machO("b", "text of b");
+const c = machO("c", "text of c");
+
+async function setUp(...paths: string[]) {
+	const open = new Map<string, AnalysisSession>();
+	const disposed: string[] = [];
+	for (const file of paths) {
+		const session = new AnalysisSession();
+		await session.analyseFile(file, () => {});
+		session.dispose = () => disposed.push(file);
+		open.set(file, session);
+	}
+	const comparisons = new Comparisons((file) => open.get(file));
+	const compare = async (otherPath: string, isOtherNewer = false, onProgress = () => {}) => {
+		const diff = await comparisons.compare({ sessionId: a, otherPath, isOtherNewer }, onProgress);
+		return diff && [diff.old.filePath, diff.new.filePath];
+	};
+	return { open, disposed, comparisons, compare };
+}
+
+describe("Comparisons", () => {
+	it("keeps a file that is not open for the next comparison, until another is chosen or it is closed", async () => {
+		const { comparisons, compare } = await setUp(a, b);
+		expect(await compare(c)).toEqual([c, a]);
+		const kept = comparisons.getSessions();
+		expect(kept).toHaveLength(1);
+		expect(await compare(c, true)).toEqual([a, c]);
+		expect(comparisons.getSessions()).toEqual(kept);
+
+		expect(await compare(b)).toEqual([b, a]);
+		expect(comparisons.getSessions()).toEqual([]);
+
+		await compare(c);
+		comparisons.close(a);
+		expect(comparisons.getSessions()).toEqual([]);
+	});
+
+	it("gives a result only for the latest request, whichever file it is waiting for", async () => {
+		const { comparisons, compare } = await setUp(a, b);
+		const late: string[] = [];
+		const results = await Promise.all([
+			compare(c, false, () => late.push("first")),
+			compare(c, true),
+			compare(b, false),
+			compare(c, true)
+		]);
+		expect(results).toEqual([null, null, null, [a, c]]);
+
+		const stopped = compare(c);
+		late.length = 0;
+		comparisons.close(a);
+		expect(await stopped).toBeNull();
+		expect(late).toEqual([]);
+		expect(comparisons.getSessions()).toEqual([]);
+	});
+
+	it("disposes of a file closed during a comparison only once that is done", async () => {
+		const { open, disposed, comparisons, compare } = await setUp(a, b);
+		const result = compare(b);
+		const session = open.get(b)!;
+		open.delete(b);
+		comparisons.disposeWhenIdle(session);
+		expect(disposed).toEqual([]);
+		expect(comparisons.getSessions()).toContain(session);
+		expect(await result).toEqual([b, a]);
+		expect(disposed).toEqual([b]);
+		// It is then read again like any file that is not open
+		expect(await compare(b, true)).toEqual([a, b]);
+	});
+
+	it("reports a file that cannot be analysed, and tries it again when asked to", async () => {
+		const { comparisons, compare } = await setUp(a);
+		const late = path.join(root, "late");
+		await expect(compare(late)).rejects.toThrow();
+		expect(comparisons.getSessions()).toEqual([]);
+		fs.copyFileSync(b, late);
+		expect(await compare(late)).toEqual([late, a]);
+	});
+});

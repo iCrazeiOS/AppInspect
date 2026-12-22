@@ -35,6 +35,9 @@ contextBridge.exposeInMainWorld("api", {
 			caseSensitive
 		}),
 	closeSession: (sessionId: string) => ipcRenderer.invoke("close-session", { sessionId }),
+	compareFiles: (sessionId: string, otherPath: string, isOtherNewer: boolean) =>
+		ipcRenderer.invoke("compare-files", { sessionId, otherPath, isOtherNewer }),
+	closeComparison: (sessionId: string) => ipcRenderer.invoke("close-comparison", { sessionId }),
 	getLibraryGraph: (sessionId: string) => ipcRenderer.invoke("get-library-graph", { sessionId }),
 	getSizeTree: (sessionId: string) => ipcRenderer.invoke("get-size-tree", { sessionId }),
 	readHex: (sessionId: string, offset: number, length: number) =>

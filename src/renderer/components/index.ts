@@ -12,3 +12,4 @@ export type { HexViewerOptions } from "./hex-viewer";
 export { HexViewer } from "./hex-viewer";
 export { JsonTree } from "./json-tree";
 export { SearchBar } from "./search-bar";
+export { VirtualList } from "./virtual-list";

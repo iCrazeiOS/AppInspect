@@ -34,6 +34,7 @@ import {
 // ── Search state ──
 import { clearSearchStatesForSession, getSearchBar } from "./search-state";
 import { clearTabStatesForSession } from "./tab-state";
+import { cleanupCompareSession, refreshCompareFiles, renderCompare } from "./tabs/compare";
 import { renderElectron } from "./tabs/electron";
 import { renderEntitlements } from "./tabs/entitlements";
 import { renderFiles } from "./tabs/files";
@@ -177,9 +178,9 @@ function focusTabContent(tabId: string): boolean {
 		return true;
 	}
 
-	const cls = panel.querySelector<HTMLElement>(".cls-scroll");
-	if (cls) {
-		cls.focus();
+	const list = panel.querySelector<HTMLElement>(".cls-scroll, .vl-scroll");
+	if (list) {
+		list.focus();
 		return true;
 	}
 
@@ -331,6 +332,7 @@ const SCROLL_SELECTORS: string[] = [
 	".cls-method-scroll",
 	".cls-proto-list",
 	".hv-content",
+	".vl-scroll",
 	// The file browser scrolls its tree internally, not the tab panel.
 	".fb-tree"
 ];
@@ -398,6 +400,9 @@ function switchSectionTab(tabId: string): void {
 		tab.encryptionBannerDismissed = false;
 		updateEncryptionBanner();
 	}
+
+	// Files may have been opened or closed since the tab was last shown
+	if (tab && tabId === "compare") refreshCompareFiles(tab.sessionId);
 
 	// Lazy-load tab data
 	if (tab?.analysisResult && !tab.loadedSectionTabs.has(tabId)) {
@@ -509,6 +514,17 @@ async function loadTabData(tabId: string): Promise<void> {
 		}
 		// Discard a target that could not be consumed (no data/panel).
 		takePendingTarget(tab.sessionId, tabId);
+		return;
+	}
+
+	// Compare fetches its own data once there is something to compare with
+	if (tabId === "compare") {
+		tab.loadedSectionTabs.add(tabId);
+		const panel = document.getElementById("tab-compare");
+		if (panel) {
+			renderCompare(panel, tab.sessionId);
+			restoreScroll(tab, tabId);
+		}
 		return;
 	}
 
@@ -961,6 +977,7 @@ function closeFileTab(sessionId: string): void {
 	cleanupLibrariesSession(sessionId);
 	cleanupSizeSession(sessionId);
 	cleanupHexSession(sessionId);
+	cleanupCompareSession(sessionId);
 	parkedPanels.delete(sessionId);
 
 	if (activeFileTabId === null || activeFileTabId === sessionId) {
@@ -977,6 +994,8 @@ function closeFileTab(sessionId: string): void {
 			updateEncryptionBanner();
 			updateBinarySwitchLoading();
 		}
+	} else {
+		refreshCompareFiles(activeFileTabId);
 	}
 }
 
@@ -1067,6 +1086,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 			updateExportVisibility(true);
 			switchSectionTab("overview");
 		}
+		if (activeFileTabId && activeFileTabId !== filePath) refreshCompareFiles(activeFileTabId);
 		void refreshHooks(tab, result);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
@@ -1213,7 +1233,7 @@ function updateExportVisibility(visible: boolean): void {
 	sidebarFooter.classList.toggle("hidden", !visible);
 }
 
-/** Sections of the open file that can be exported, in sidebar order. The Hex tab has no section. */
+/** Sections of the open file that can be exported, in sidebar order. Hex and Compare have no section. */
 function getExportableSections(): { section: SectionName; label: string }[] {
 	return Array.from(tabButtons).flatMap((btn) => {
 		const section = SECTION_NAMES.find((name) => name.toLowerCase() === btn.dataset.tab);

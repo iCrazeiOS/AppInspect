@@ -1,0 +1,432 @@
+/* ══════════════════════════════════════════════
+   Compare Tab (cmp-)
+   ══════════════════════════════════════════════ */
+
+.cmp-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ── The two versions ── */
+
+.cmp-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.cmp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 10px 14px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.cmp-side-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  height: 18px;
+}
+
+.cmp-side-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.cmp-side-about,
+.cmp-side-name,
+.cmp-side-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmp-side-about {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.cmp-side-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 30px;
+}
+
+.cmp-side-path {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cmp-side-choice {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmp-file-select {
+  flex: 1 1 80px;
+  width: auto;
+  min-width: 0;
+  height: 30px;
+}
+
+.cmp-btn {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font-stack);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.cmp-btn:hover,
+.cmp-btn:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.cmp-swap {
+  width: 32px;
+  padding: 0;
+  font-size: 15px;
+}
+
+/* ── Results ── */
+
+.cmp-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.cmp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-shrink: 0;
+}
+
+.cmp-chips {
+  padding: 0;
+}
+
+.cmp-added {
+  --cmp-color: #3fb950;
+}
+
+.cmp-removed {
+  --cmp-color: #f85149;
+}
+
+.cmp-changed {
+  --cmp-color: #d29922;
+}
+
+.cmp-renamed {
+  --cmp-color: var(--accent);
+}
+
+.cmp-unpaired {
+  --cmp-color: #b392f0;
+}
+
+.cmp-chip {
+  color: var(--text);
+}
+
+.cmp-chip:focus-visible {
+  border-color: var(--accent);
+}
+
+.cmp-chip-mark {
+  font-weight: 700;
+  color: var(--cmp-color);
+}
+
+.cmp-chip-count {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-chip--empty {
+  color: var(--text-muted);
+}
+
+.cmp-chip--off {
+  background-color: transparent;
+  border-style: dashed;
+  opacity: 0.5;
+}
+
+.cmp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cmp-filter-select {
+  width: 170px;
+  height: 30px;
+}
+
+.cmp-search {
+  flex-shrink: 0;
+}
+
+.cmp-list {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.cmp-no-matches {
+  position: absolute;
+  inset: 0;
+  padding: 32px 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+/* ── Virtual list (vl-) ── */
+
+.vl-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  position: relative;
+}
+
+.vl-spacer {
+  width: 100%;
+  pointer-events: none;
+}
+
+.vl-rows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.vl-row:hover {
+  background-color: var(--accent-subtle);
+}
+
+.vl-row--selected,
+.vl-row--selected:hover {
+  background-color: var(--accent-medium);
+}
+
+/* ── Rows ── */
+
+.cmp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+  border-bottom: 1px solid rgba(48, 54, 61, 0.4);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.cmp-row[aria-expanded] {
+  cursor: pointer;
+}
+
+.cmp-row--depth-0 {
+  padding-left: 8px;
+}
+
+.cmp-row--depth-1 {
+  padding-left: 24px;
+}
+
+.cmp-row--depth-2 {
+  padding-left: 40px;
+}
+
+.cmp-row--depth-3 {
+  padding-left: 56px;
+}
+
+.cmp-row--depth-4 {
+  padding-left: 72px;
+}
+
+.cmp-row--depth-5 {
+  padding-left: 88px;
+}
+
+.cmp-row--group {
+  background-color: var(--surface);
+}
+
+.cmp-caret {
+  flex-shrink: 0;
+  width: 12px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.cmp-title {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.cmp-row--group .cmp-title {
+  flex-shrink: 1;
+  min-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-detail {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cmp-place {
+  flex-shrink: 10;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-counts {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-count,
+.cmp-mark {
+  color: var(--cmp-color);
+}
+
+.cmp-mark {
+  flex-shrink: 0;
+  width: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.cmp-note-mark {
+  --cmp-color: var(--text-muted);
+}
+
+.cmp-kind {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cmp-name,
+.cmp-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Keeps runs of spaces in strings */
+  white-space: pre;
+  font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+}
+
+.cmp-name {
+  flex: 0 1 auto;
+  min-width: 80px;
+}
+
+.cmp-old-name {
+  color: var(--text-muted);
+}
+
+.cmp-value {
+  flex: 1 1 0;
+  min-width: 35%;
+  color: var(--text-muted);
+}
+
+.cmp-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.cmp-text--warning {
+  color: #d29922;
+}
+
+.cmp-skipped {
+  font-style: italic;
+}
+
+/* ── Small windows ── */
+
+@media (max-width: 1000px) {
+  .cmp-side-choice {
+    flex-wrap: wrap;
+  }
+
+  .cmp-file-select {
+    flex-basis: 100%;
+  }
+}
+
+/* The tab scrolls instead of squeezing the list */
+@media (max-height: 640px) {
+  .cmp-wrapper {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .cmp-body,
+  .cmp-list {
+    flex: none;
+  }
+
+  .cmp-list {
+    height: 300px;
+  }
+}

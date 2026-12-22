@@ -11,12 +11,12 @@ import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "
 import { entitlementsToObject } from "../../shared/entitlements";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
-import type { AnalysisSummary, SectionName } from "../../shared/ipc-types";
+import type { AnalysisSummary, InvokeChannelMap, SectionName } from "../../shared/ipc-types";
 import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult, AppSettings } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
 import type { SearchableSection } from "../analysis/orchestrator";
-import { AnalysisSession, isSupportedFile } from "../analysis/orchestrator";
+import { AnalysisSession, Comparisons, isSupportedFile } from "../analysis/orchestrator";
 import { buildHeaders } from "../export/headers";
 import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
@@ -37,6 +37,7 @@ function summarise({ overview, headers, hooks, electron }: AnalysisResult): Anal
 }
 
 const sessions = new Map<string, AnalysisSession>();
+const comparisons = new Comparisons((path) => sessions.get(path));
 
 function getSession(sessionId: string): AnalysisSession {
 	const session = sessions.get(sessionId);
@@ -52,10 +53,10 @@ function isKnownPath(candidate: string): boolean {
 	return false;
 }
 
-/** Cache directories read by any open session. Never clear these. */
+/** Cache directories read by any open session or comparison. Never clear these. */
 function inUseCacheDirs(): Set<string> {
 	const dirs = new Set<string>();
-	for (const session of sessions.values()) {
+	for (const session of [...sessions.values(), ...comparisons.getSessions()]) {
 		for (const dir of session.getCacheDirs()) dirs.add(path.resolve(dir));
 	}
 	return dirs;
@@ -279,6 +280,36 @@ export function registerIPCHandlers(): void {
 			}
 		}
 	);
+
+	// ── compare-files ──
+	ipcMain.handle(
+		"compare-files",
+		async (
+			event,
+			args: InvokeChannelMap["compare-files"]["params"]
+		): Promise<InvokeChannelMap["compare-files"]["result"]> => {
+			const { sessionId } = args;
+			try {
+				const diff = await comparisons.compare(args, (phase, percent) => {
+					event.sender.send("update-progress", { sessionId, phase, percent, message: phase });
+				});
+				if (!diff) return null;
+				event.sender.send("analysis-complete", { sessionId });
+				return { diff };
+			} catch (err) {
+				// The Compare tab shows the message in place of the result
+				event.sender.send("analysis-complete", { sessionId });
+				return { error: err instanceof Error ? err.message : String(err) };
+			}
+		}
+	);
+
+	// ── close-comparison ──
+	ipcMain.handle("close-comparison", (event, args: { sessionId: string }) => {
+		comparisons.close(args.sessionId);
+		// Clears the loading state set by a comparison this stopped
+		event.sender.send("analysis-complete", { sessionId: args.sessionId });
+	});
 
 	// ── get-library-graph ──
 	ipcMain.handle("get-library-graph", async (_event, args: { sessionId: string }) => {
@@ -504,8 +535,11 @@ export function registerIPCHandlers(): void {
 
 	// ── close-session ──
 	ipcMain.handle("close-session", (_event, args: { sessionId: string }) => {
-		sessions.get(args.sessionId)?.dispose();
+		const session = sessions.get(args.sessionId);
 		sessions.delete(args.sessionId);
+		comparisons.close(args.sessionId);
+		// Another file may be being compared with this one
+		if (session) comparisons.disposeWhenIdle(session);
 	});
 
 	// ── get-settings ──

@@ -39,6 +39,12 @@ export interface AppInspectAPI {
 		caseSensitive?: boolean
 	): Promise<CrossBinarySearchResult[]>;
 	closeSession(sessionId: string): Promise<void>;
+	compareFiles(
+		sessionId: string,
+		otherPath: string,
+		isOtherNewer: boolean
+	): Promise<InvokeChannelMap["compare-files"]["result"]>;
+	closeComparison(sessionId: string): Promise<void>;
 	getLibraryGraph(sessionId: string): Promise<LibraryGraphData>;
 	getSizeTree(sessionId: string): Promise<SizeTreeNode>;
 	readHex(
