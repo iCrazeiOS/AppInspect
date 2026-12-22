@@ -58,7 +58,7 @@ import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisResult, ScanOptions } from "./binary-pipeline";
 import { analyseBinaryFile, binaryOverviewFields, buildAnalysisResult, yieldToEventLoop } from "./binary-pipeline";
-import { extractLocalisationStrings, readBundleFiles } from "./bundle-files";
+import { extractLocalisationStrings, type PlistCache, readBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
 import {
 	assembleBinaryList,
@@ -620,6 +620,7 @@ export class AnalysisSession {
 		const libNames = binaryResult.libraries.map((l) => l.name);
 		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(appBundlePath, libNames) : [];
 
+		const plists: PlistCache = new Map();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -627,7 +628,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(appBundlePath);
+				const bundleFiles = readBundleFiles(appBundlePath, plists);
 				if (bundleFiles.length > 0) {
 					bundleFindings = scanBundleFileContents(bundleFiles);
 				}
@@ -649,7 +650,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(appBundlePath);
+				localisationStrings = extractLocalisationStrings(appBundlePath, plists);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Localisation extraction error: ${msg}`);
@@ -958,12 +959,13 @@ export class AnalysisSession {
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// Step 3: Scan packaged files and merge all security findings
+		const plists: PlistCache = new Map();
 		let packageFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
 			progressCallback("Scanning package files...", 80);
 			await yieldToEventLoop();
 			packageFindings = [
-				...scanBundleFileContents(readBundleFiles(extraction.dataDir)),
+				...scanBundleFileContents(readBundleFiles(extraction.dataDir, plists)),
 				...findBundleDebugArtifacts(extraction.dataDir)
 			];
 		}
@@ -973,7 +975,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(extraction.dataDir);
+				localisationStrings = extractLocalisationStrings(extraction.dataDir, plists);
 			} catch {
 				// Non-critical
 			}
@@ -1219,6 +1221,7 @@ export class AnalysisSession {
 		const libNames = binaryResult.libraries.map((l) => l.name);
 		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(bundleRoot, libNames) : [];
 
+		const plists: PlistCache = new Map();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -1226,7 +1229,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(bundleRoot);
+				const bundleFiles = readBundleFiles(bundleRoot, plists);
 				if (bundleFiles.length > 0) {
 					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), bundleRoot, bundlePath);
 				}
@@ -1251,7 +1254,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(bundleRoot);
+				localisationStrings = extractLocalisationStrings(bundleRoot, plists);
 			} catch {
 				// Non-critical
 			}
@@ -1408,6 +1411,7 @@ export class AnalysisSession {
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
+		const plists: PlistCache = new Map();
 		let bundleFindings: SecurityFinding[] = [];
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
@@ -1415,7 +1419,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(libraryDir);
+				const bundleFiles = readBundleFiles(libraryDir, plists);
 				if (bundleFiles.length > 0) {
 					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), libraryDir, xcframeworkPath);
 				}
@@ -1435,7 +1439,7 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			try {
-				localisationStrings = extractLocalisationStrings(libraryDir);
+				localisationStrings = extractLocalisationStrings(libraryDir, plists);
 			} catch {
 				// Non-critical
 			}

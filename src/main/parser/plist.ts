@@ -68,6 +68,18 @@ export function silenceXmldom<T>(fn: () => T): T {
 	}
 }
 
+/** Decode text by its byte order mark: UTF-16 in either order, otherwise UTF-8. */
+export function decodeBomText(buf: Buffer): string {
+	if (buf[0] === 0xff && buf[1] === 0xfe) return buf.toString("utf16le", 2);
+	if (buf[0] === 0xfe && buf[1] === 0xff) {
+		return Buffer.from(buf.subarray(2, buf.length & ~1))
+			.swap16()
+			.toString("utf16le");
+	}
+	if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return buf.toString("utf-8", 3);
+	return buf.toString("utf-8");
+}
+
 /**
  * Parse a plist buffer, trying binary format first, then XML.
  */
@@ -83,7 +95,9 @@ export function parsePlistBuffer(buf: Buffer): Record<string, unknown> {
 	}
 
 	// Try XML plist
-	const xmlString = buf.toString("utf-8");
+	const xmlString = decodeBomText(buf);
+	// The XML parser is slow to reject the old-style .strings files that callers try here
+	if (!xmlString.includes("<plist")) throw new Error("Not a plist");
 	const parsed = silenceXmldom(() => plist.parse(xmlString));
 	if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 		return parsed as Record<string, unknown>;

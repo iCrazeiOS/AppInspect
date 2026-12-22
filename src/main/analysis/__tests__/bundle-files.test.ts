@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { extractLocalisationStrings } from "../bundle-files";
+import { extractLocalisationStrings, readBundleFiles } from "../bundle-files";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-bundle-files");
 
@@ -76,5 +76,25 @@ describe("extractLocalisationStrings", () => {
 
 		const results = extractLocalisationStrings(contentsPath);
 		expect(results.some((r) => r.language === "en" && r.key === "HELLO" && r.value === "Hello")).toBe(true);
+	});
+
+	it("reads UTF-16 XML plists, for strings and for the secret scan", () => {
+		const root = path.join(TMP_DIR, "Utf16Xml.app");
+		const xml =
+			'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+			"<key>KEY</key><string>ä &amp; b</string></dict></plist>";
+		const le = Buffer.from(`\ufeff${xml}`, "utf16le");
+		writeFile(path.join(root, "pt.lproj", "Localizable.strings"), le);
+		writeFile(path.join(root, "pt-BR.lproj", "Localizable.strings"), Buffer.from(le).swap16());
+
+		const plists = new Map();
+		expect(readBundleFiles(root, plists).map((f) => JSON.parse(f.content))).toEqual([
+			{ KEY: "ä & b" },
+			{ KEY: "ä & b" }
+		]);
+		expect(extractLocalisationStrings(root, plists).map((r) => [r.language, r.key, r.value])).toEqual([
+			["pt-BR", "KEY", "ä & b"],
+			["pt", "KEY", "ä & b"]
+		]);
 	});
 });
