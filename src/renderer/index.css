@@ -412,8 +412,7 @@ body.platform-darwin .app-title-row {
   text-align: left;
 }
 
-.tab-btn:hover:not(.tab-btn--disabled),
-.tab-btn:not(.active):has(+ .export-tab-btn:hover) {
+.tab-btn:hover:not(.tab-btn--disabled) {
   background-color: var(--accent-muted);
   color: var(--text);
 }
@@ -434,7 +433,7 @@ body.platform-darwin .app-title-row {
   white-space: nowrap;
 }
 
-/* ── Sidebar footer (Export All) ── */
+/* ── Sidebar footer (Export) ── */
 .sidebar-footer {
   margin-top: auto;
   padding: 10px 14px;
@@ -442,7 +441,7 @@ body.platform-darwin .app-title-row {
   -webkit-app-region: no-drag;
 }
 
-.btn-export-all {
+.btn-export {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -460,64 +459,63 @@ body.platform-darwin .app-title-row {
   transition: background-color 150ms ease, color 150ms ease;
 }
 
-.btn-export-all:hover {
+.btn-export:hover {
   background-color: var(--accent-light);
   color: var(--accent-hover);
 }
 
-.btn-export-all:active {
+.btn-export:active {
   transform: scale(0.98);
 }
 
-/* ── Per-tab export button ── */
-.tab-row {
-  position: relative;
-}
-
-.export-tab-btn {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease, border-color 150ms ease;
-}
-
-.export-tab-btn.export-active {
-  visibility: visible;
-}
-
-.tab-btn.hidden + .export-tab-btn {
-  display: none;
-}
-
-.tab-row:hover .export-tab-btn,
-.export-tab-btn:focus-visible {
-  opacity: 1;
-}
-
-.export-tab-btn:hover,
-.export-tab-btn:focus-visible {
+.btn-export:focus-visible {
   background-color: var(--accent-light);
-  color: var(--accent);
-  border-color: var(--accent);
 }
 
-.export-tab-btn:active {
-  transform: translateY(-50%) scale(0.92);
+.btn-export:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+#btn-export {
+  anchor-name: --export-button;
+}
+
+.export-menu {
+  position: fixed;
+  position-anchor: --export-button;
+  inset: auto;
+  bottom: calc(anchor(top) + 6px);
+  left: anchor(left);
+  width: anchor-size(width);
+  max-height: calc(100vh - 80px);
+  padding: 8px;
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  -webkit-app-region: no-drag;
+}
+
+.export-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-sections {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.export-sections .settings-option {
+  padding: 4px 6px;
+}
+
+.export-sections input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* ── Main content ── */

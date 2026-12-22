@@ -2,7 +2,7 @@
 /// <reference path="./global.d.ts" />
 
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../shared/arch";
-import type { SectionName } from "../shared/ipc-types";
+import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import type { AnalysisResult, BinaryInfo } from "../shared/types";
 import { showToast } from "./components/toast";
 import {
@@ -50,6 +50,7 @@ import { renderStrings } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
 import { binaryTypeBadge } from "./utils/cross-binary-search";
+import { isSectionExported, setSectionExported } from "./utils/export-selection";
 import { formatCount, formatSize } from "./utils/format";
 import { CPU_TYPE_NAMES, cpuSubtypeName } from "./utils/macho";
 
@@ -73,7 +74,10 @@ const tabBtnInfoPlist = $<HTMLButtonElement>("#tab-btn-infoplist");
 const tabBtnElectron = $<HTMLButtonElement>("#tab-btn-electron");
 const tabBtnFiles = $<HTMLButtonElement>("#tab-btn-files");
 const tabBtnHooks = $<HTMLButtonElement>("#tab-btn-hooks");
-const exportTabBtns = document.querySelectorAll<HTMLButtonElement>(".export-tab-btn");
+const btnExport = $<HTMLButtonElement>("#btn-export");
+const exportMenu = $<HTMLDivElement>("#export-menu");
+const exportSections = $<HTMLDivElement>("#export-sections");
+const btnExportJson = $<HTMLButtonElement>("#btn-export-json");
 
 const tabButtons = document.querySelectorAll<HTMLButtonElement>(".tab-btn");
 const tabPanels = document.querySelectorAll<HTMLDivElement>(".tab-panel");
@@ -192,9 +196,7 @@ function getSidebarFocusables(): HTMLElement[] {
 	tabButtons.forEach((btn) => {
 		if (!btn.classList.contains("hidden")) items.push(btn);
 	});
-	if (!sidebarFooter.classList.contains("hidden")) {
-		items.push($<HTMLElement>("#btn-export-all"));
-	}
+	if (!sidebarFooter.classList.contains("hidden")) items.push(btnExport);
 	return items;
 }
 
@@ -889,7 +891,7 @@ function activatePanels(sessionId: string | null): void {
 	setActiveFileTabId(sessionId);
 }
 
-/** Hide the selectors and export buttons, which only apply to an analysed file. */
+/** Hide the selectors and the export button, which only apply to an analysed file. */
 function hideFileControls(): void {
 	binarySelector.classList.add("hidden");
 	archSelector.classList.add("hidden");
@@ -1190,17 +1192,51 @@ window.api.onError((data) => {
 // ── JSON Export ──
 
 function updateExportVisibility(visible: boolean): void {
+	exportMenu.hidePopover();
 	sidebarFooter.classList.toggle("hidden", !visible);
-	exportTabBtns.forEach((btn) => {
-		btn.classList.toggle("export-active", visible);
+}
+
+/** Sections of the open file that can be exported, in sidebar order. The Hex tab has no section. */
+function getExportableSections(): { section: SectionName; label: string }[] {
+	return Array.from(tabButtons).flatMap((btn) => {
+		const section = SECTION_NAMES.find((name) => name.toLowerCase() === btn.dataset.tab);
+		return section && !btn.classList.contains("hidden") ? [{ section, label: btn.textContent!.trim() }] : [];
 	});
 }
 
-async function handleExportAll(): Promise<void> {
+function getSelectedSections(): SectionName[] {
+	return getExportableSections()
+		.map(({ section }) => section)
+		.filter(isSectionExported);
+}
+
+exportMenu.addEventListener("beforetoggle", (e) => {
+	if (e.newState !== "open") return;
+	exportSections.replaceChildren(
+		...getExportableSections().map(({ section, label }) => {
+			const option = document.createElement("label");
+			option.className = "settings-option";
+			const checkbox = document.createElement("input");
+			checkbox.type = "checkbox";
+			checkbox.checked = isSectionExported(section);
+			checkbox.addEventListener("change", () => {
+				setSectionExported(section, checkbox.checked);
+				btnExportJson.disabled = getSelectedSections().length === 0;
+			});
+			option.append(checkbox, label);
+			return option;
+		})
+	);
+	btnExportJson.disabled = getSelectedSections().length === 0;
+});
+
+btnExportJson.addEventListener("click", async () => {
 	const tab = getActiveFileTab();
 	if (!tab) return;
+	const sections = getSelectedSections();
+	exportMenu.hidePopover();
 	try {
-		const result = await window.api.exportJSON(tab.sessionId);
+		const result = await window.api.exportJSON(tab.sessionId, sections);
 		if (result.success) {
 			showToast(`Exported to ${result.path}`, "success");
 		}
@@ -1208,31 +1244,6 @@ async function handleExportAll(): Promise<void> {
 		console.error("[AppInspect] Export failed:", err);
 		showToast("Export failed", "error");
 	}
-}
-
-async function handleExportTab(tabName: string): Promise<void> {
-	const tab = getActiveFileTab();
-	if (!tab) return;
-	try {
-		const result = await window.api.exportJSON(tab.sessionId, [tabName as SectionName]);
-		if (result.success) {
-			showToast(`Exported ${tabName} to ${result.path}`, "success");
-		}
-	} catch (err) {
-		console.error(`[AppInspect] Export of ${tabName} failed:`, err);
-		showToast("Export failed", "error");
-	}
-}
-
-$<HTMLButtonElement>("#btn-export-all").addEventListener("click", handleExportAll);
-
-exportTabBtns.forEach((btn) => {
-	btn.addEventListener("click", () => {
-		const tabName = btn.dataset.exportTab;
-		if (tabName) {
-			handleExportTab(tabName);
-		}
-	});
 });
 
 // ── Global error handlers ──
