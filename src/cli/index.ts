@@ -10,8 +10,9 @@
 import * as fs from "node:fs";
 import { version } from "../../package.json";
 import { AnalysisSession } from "../main/analysis/orchestrator";
-import { exportAnalysis } from "../main/export/json";
+import { exportAnalysisChunks } from "../main/export/json";
 import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
+import { gatherChunks, writeFileChunks } from "../main/util/write-chunks";
 import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
@@ -221,18 +222,18 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 
-	let output =
-		options.format === "sarif"
-			? exportSarif(result, session.getActiveBinaryPath() ?? undefined)
-			: exportAnalysis(result, options.sections);
-	if (!options.pretty) {
-		output = JSON.stringify(JSON.parse(output));
-	}
-
-	const text = `${output}\n`;
+	const output = function* (): Generator<string> {
+		if (options.format === "sarif") {
+			const sarif = exportSarif(result, session.getActiveBinaryPath() ?? undefined);
+			yield options.pretty ? sarif : JSON.stringify(JSON.parse(sarif));
+		} else {
+			yield* exportAnalysisChunks(result, options.sections, options.pretty);
+		}
+		yield "\n";
+	};
 	if (options.out) {
 		try {
-			fs.writeFileSync(options.out, text, { flag: options.noClobber ? "wx" : "w" });
+			writeFileChunks(options.out, output(), options.noClobber ? "wx" : "w");
 		} catch (err) {
 			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
 			return 1;
@@ -240,7 +241,9 @@ async function main(argv: string[]): Promise<number> {
 	} else {
 		// Wait until the output is handed off: the caller exits the process
 		// right after, which would otherwise cut a large write to a pipe short.
-		await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
+		for (const text of gatherChunks(output())) {
+			await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
+		}
 	}
 
 	if (options.failOn !== "none" && findingsAtOrAbove(result.security.findings, options.failOn) > 0) {

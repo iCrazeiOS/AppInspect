@@ -6,7 +6,7 @@
  */
 
 import type { SectionName } from "../../shared/ipc-types";
-import { bigintReplacer } from "../../shared/json";
+import { jsonChunks } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 
 /** Result fields that belong to a section but are stored beside it */
@@ -32,13 +32,18 @@ function appVersion(result: AnalysisResult): string {
 }
 
 /**
- * Serialize analysis data as JSON.
+ * Serialize analysis data as JSON, in pieces to be written one after another.
  *
  * @param result - The full analysis result
  * @param sections - If specified, include only these sections' data. If omitted, export everything.
- * @returns JSON string with metadata wrapper
+ * @param isPretty - Whether to indent the output
+ * @returns Pieces of the JSON text with metadata wrapper
  */
-export function exportAnalysis(result: AnalysisResult, sections?: SectionName[]): string {
+export function exportAnalysisChunks(
+	result: AnalysisResult,
+	sections?: SectionName[],
+	isPretty = true
+): Generator<string> {
 	const appName = result.overview?.ipa?.appName ?? "Unknown";
 
 	let data: Record<string, unknown>;
@@ -63,5 +68,10 @@ export function exportAnalysis(result: AnalysisResult, sections?: SectionName[])
 		data
 	};
 
-	return JSON.stringify(wrapper, bigintReplacer, 2);
+	return jsonChunks(wrapper, isPretty);
+}
+
+/** `exportAnalysisChunks` as one string. */
+export function exportAnalysis(result: AnalysisResult, sections?: SectionName[]): string {
+	return [...exportAnalysisChunks(result, sections)].join("");
 }

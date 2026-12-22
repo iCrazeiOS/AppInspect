@@ -18,9 +18,10 @@ import { clearCache, getCacheInfo } from "../analysis/cache";
 import type { SearchableSection } from "../analysis/orchestrator";
 import { AnalysisSession, isSupportedFile } from "../analysis/orchestrator";
 import { buildHeaders } from "../export/headers";
-import { exportAnalysis } from "../export/json";
+import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
 import { isInsideAny } from "../util/safe-path";
+import { writeFileChunks } from "../util/write-chunks";
 
 /**
  * Deep-clone an object, converting all BigInt values to numbers.
@@ -384,8 +385,6 @@ export function registerIPCHandlers(): void {
 				throw new Error("No analysis result available");
 			}
 
-			const jsonString = exportAnalysis(cached, args.sections);
-
 			// Build filename from app/input name + active binary
 			const appName = cached.overview?.ipa?.appName;
 			const inputFile = cached.overview?.filePath;
@@ -406,7 +405,7 @@ export function registerIPCHandlers(): void {
 				return { success: false };
 			}
 
-			writeFileSync(filePath, jsonString, "utf-8");
+			writeFileChunks(filePath, exportAnalysisChunks(cached, args.sections));
 			return { success: true, path: filePath };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
