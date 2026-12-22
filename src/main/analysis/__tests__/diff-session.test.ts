@@ -117,6 +117,30 @@ describe("pairBinaries for XCFrameworks", () => {
 		]);
 		expect(pairBinaries(side("ios/L"), side("tvos/L"))).toHaveLength(2);
 	});
+
+	it("follows a renamed library where its platform leaves no choice", () => {
+		expect(pairBinaries(side("ios/L", "tvos/L"), side("ios/LCore", "tvos/LCore"))).toEqual([
+			[0, 0],
+			[1, 1]
+		]);
+		expect(pairBinaries(side("ios/A", "ios/B"), side("ios/C"))).toHaveLength(3);
+		expect(pairBinaries(side("ios/Kept", "ios/L"), side("ios/LCore", "ios/Kept"))).toContainEqual([1, 0]);
+		const objects = ({ sourceType, binaries }: ReturnType<typeof side>) => ({
+			sourceType,
+			binaries: binaries.map((binary) => ({ ...binary, type: "object" as const }))
+		});
+		expect(pairBinaries(objects(side("ios/a.o", "ios/b.o")), objects(side("ios/a.o", "ios/c.o")))).toHaveLength(3);
+	});
+
+	it("goes by names alone against a version that is no XCFramework", () => {
+		const plain = (...names: string[]) => ({
+			sourceType: "folder" as const,
+			binaries: names.map((name) => ({ type: "framework" as const, path: name }))
+		});
+		expect(pairBinaries(side("ios/L"), plain("LCore"))).toEqual([[0, 0]]);
+		expect(pairBinaries(plain("M", "bin/L"), side("ios/L"))).toContainEqual([1, 0]);
+		expect(pairBinaries(side("ios/L", "tvos/L"), plain("L"))).toHaveLength(3);
+	});
 });
 
 describe("chooseSlices", () => {

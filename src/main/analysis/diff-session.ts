@@ -101,10 +101,11 @@ export function pairBinaries(old: PairingSide, next: PairingSide): [number | nul
 		return found;
 	};
 
-	const hasPlaces = [...old.binaries, ...next.binaries].some((binary) => binary.place !== undefined);
+	// A place says nothing next to a version that has none
+	const hasPlaces = [old, next].every((side) => side.binaries.some((binary) => binary.place !== undefined));
 	const isSingle = openOld.size === 1 && openNew.size === 1 && !hasPlaces;
 	if (isSingle || (HAS_MAIN_EXECUTABLE.has(old.sourceType) && HAS_MAIN_EXECUTABLE.has(next.sourceType))) pair(0, 0);
-	const exact = ({ path: file, place }: Binary) => place ?? file;
+	const exact = ({ path: file, place }: Binary) => (hasPlaces && place) || file;
 	for (const keyOf of [exact, (binary: Binary) => placeOf(exact(binary))]) {
 		const candidates = uniqueBy(next, openNew, keyOf);
 		for (const [key, a] of uniqueBy(old, openOld, keyOf)) {
@@ -112,7 +113,17 @@ export function pairBinaries(old: PairingSide, next: PairingSide): [number | nul
 			if (a !== null && b !== null && b !== undefined) pair(a, b);
 		}
 	}
-	if (!hasPlaces) {
+	if (hasPlaces) {
+		const platform = (binary: Binary) => exact(binary).split("/", 1)[0]!;
+		// One object file replacing another is no rename, unless there never were others
+		const choices = (side: PairingSide, open: ReadonlySet<number>) =>
+			[...side.binaries.keys()].filter((index) => open.has(index) || side.binaries[index]!.type === "object");
+		const candidates = uniqueBy(next, choices(next, openNew), platform);
+		for (const [key, a] of uniqueBy(old, choices(old, openOld), platform)) {
+			const b = candidates.get(key);
+			if (a !== null && b !== null && b !== undefined && openOld.has(a) && openNew.has(b)) pair(a, b);
+		}
+	} else {
 		const fileName = (binary: Binary) => path.posix.basename(binary.path);
 		const candidates = uniqueBy(next, next.binaries.keys(), fileName);
 		for (const [key, a] of uniqueBy(old, old.binaries.keys(), fileName)) {
