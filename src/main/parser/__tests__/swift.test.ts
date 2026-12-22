@@ -923,6 +923,23 @@ describe("Swift methods, vtables, and witness tables", () => {
 		});
 	});
 
+	it("matches a lazy accessor to its own type, not to a nested one", async () => {
+		await initSwiftDemangler();
+		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
+		const accessorFor = (type: string, conformance: string) => {
+			const demangled = `lazy protocol witness table accessor for type ${type} and conformance ${conformance} : Test.Loadable in Test`;
+			const renamed = symbols.map((symbol) => (symbol.name.endsWith("Wl") ? { ...symbol, demangled } : symbol));
+			const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), renamed);
+			return result.conformances.find((item) => item.typeName === "Test.Service")?.witnessTable?.accessor;
+		};
+
+		expect(accessorFor("Test.Service.Kind", "Test.Service.Kind")).toBeUndefined();
+		expect(accessorFor("Test.ServiceKind", "Test.ServiceKind")).toBeUndefined();
+		expect(
+			accessorFor("Test.Service<(Test.A<Test.B>) -> ()>", "<A where A: Test.P> Test.Service<A>")
+		).toBeDefined();
+	});
+
 	it("finds a generic class vtable after the generic header", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildGenericVTableFixture();

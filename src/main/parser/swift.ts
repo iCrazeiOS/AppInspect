@@ -159,6 +159,28 @@ function protocolNameFromSymbol(symbol: string): string | null {
 	return name.length > 0 ? name : null;
 }
 
+/**
+ * `Type : Protocol` from a lazy witness table accessor's name, which reads
+ * `… accessor for type Box<Int> and conformance <A where A: P> Box<A> : P in Module`.
+ * Generic arguments are dropped, since conformance records name the type without them.
+ */
+function lazyAccessorConformance(demangled: string): string | null {
+	if (!demangled.startsWith("lazy protocol witness table accessor for type ")) return null;
+	const marker = " and conformance ";
+	const index = demangled.lastIndexOf(marker);
+	if (index === -1) return null;
+	let conformance = demangled
+		.slice(index + marker.length)
+		.replace(/ in [^\s()]+$/, "")
+		.replaceAll("->", "");
+	for (let previous = ""; previous !== conformance; ) {
+		previous = conformance;
+		conformance = conformance.replace(/<[^<>]*>/g, "");
+	}
+	// Symbols name Core Foundation types by their C typedef, and type records do not
+	return conformance.trim().replace(/^(__C\.\w+)Ref : /, "$1 : ");
+}
+
 /** Mangled type names are plain identifier-ish strings in __TEXT.__const. */
 function isMangledTypeName(value: string): boolean {
 	if (value.length === 0 || value.length > 512) return false;
@@ -194,7 +216,8 @@ class SwiftMetadataReader {
 	private readonly methodNameByDescriptor = new Map<bigint, string>();
 	private readonly classMetadataByDescriptor = new Map<number, { metadataAddress: bigint; metadataOffset: number }>();
 	private readonly metadataSymbolByFullName = new Map<string, { address: bigint; full: boolean }>();
-	private lazyWitnessAccessors: SwiftSymbol[] | undefined;
+	/** By conformance, as `Type : Protocol`. */
+	private lazyWitnessAccessors: Map<string, SwiftSymbol> | undefined;
 	private fieldBudget = MAX_TOTAL_FIELDS;
 
 	constructor(
@@ -721,27 +744,18 @@ class SwiftMetadataReader {
 
 	// ── Witness tables ───────────────────────────────────────────────
 
-	private getLazyWitnessAccessors(): SwiftSymbol[] {
-		if (this.lazyWitnessAccessors === undefined) {
-			const marker = "lazy protocol witness table accessor for ";
-			this.lazyWitnessAccessors = this.symbols.flatMap((symbol) => {
-				const demangled = this.demangledSymbolName(symbol);
-				return demangled?.startsWith(marker) ? [{ ...symbol, demangled }] : [];
-			});
-		}
-		return this.lazyWitnessAccessors;
-	}
-
 	private findLazyWitnessAccessor(typeName: string, protocolName: string): SwiftSymbol | undefined {
-		const needle = `lazy protocol witness table accessor for type ${typeName} and conformance ${typeName} : ${protocolName}`;
-		const accessors = this.getLazyWitnessAccessors();
-		return (
-			accessors.find((symbol) => symbol.demangled?.startsWith(needle)) ??
-			accessors.find(
-				(symbol) =>
-					symbol.demangled?.includes(`for type ${typeName}`) && symbol.demangled.includes(protocolName)
-			)
-		);
+		if (this.lazyWitnessAccessors === undefined) {
+			this.lazyWitnessAccessors = new Map();
+			for (const symbol of this.symbols) {
+				const demangled = this.demangledSymbolName(symbol);
+				const conformance = demangled && lazyAccessorConformance(demangled);
+				if (conformance && !this.lazyWitnessAccessors.has(conformance)) {
+					this.lazyWitnessAccessors.set(conformance, { ...symbol, demangled });
+				}
+			}
+		}
+		return this.lazyWitnessAccessors.get(`${typeName} : ${protocolName}`);
 	}
 
 	private readWitnessTable(
