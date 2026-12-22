@@ -45,6 +45,30 @@ describe("parseFunctionStarts", () => {
 });
 
 describe("buildStringXrefMap", () => {
+	it("follows arm64 code to the nearest aligned pointer of a string table", () => {
+		const BASE = 0x100000000;
+		const TEXT_SIZE = 0x40;
+		const STRINGS_SIZE = 0x400;
+		const buffer = new ArrayBuffer(TEXT_SIZE + STRINGS_SIZE);
+		const view = new DataView(buffer);
+		view.setUint32(0, 0x90000000, true); // adrp x0, #0
+		view.setUint32(4, 0x91080000, true); // add x0, x0, #0x200
+		view.setUint32(8, 0x90000001, true); // adrp x1, #0
+		view.setUint32(12, 0x910c0021, true); // add x1, x1, #0x300
+
+		const text = textSegment(BASE, TEXT_SIZE, STRINGS_SIZE);
+		text.sections[1]!.size = 0x100n; // the tables follow the strings
+		const pointers = new Map([
+			[0x218, BigInt(BASE + 0x60)],
+			[0x204, BigInt(BASE + 0x50)], // not a whole number of pointers from the table
+			[0x210, BigInt(BASE + 0x70)],
+			[0x400, BigInt(BASE + 0x80)] // 256 bytes past the second table
+		]);
+		const symbols = [{ name: "_f", address: BigInt(BASE), type: "local" as const, sectionIndex: 1 }];
+		const xrefs = buildStringXrefMap(buffer, [text], [BigInt(BASE)], symbols, true, pointers);
+		expect([...xrefs]).toEqual([[0x70, ["_f"]]]);
+	});
+
 	it("resolves position-independent string loads in Thumb code", () => {
 		const BASE = 0x1000;
 		const TEXT_SIZE = 0x40;

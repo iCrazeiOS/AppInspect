@@ -467,6 +467,8 @@ interface XrefContext {
 	funcRanges: FunctionRange[];
 	strRanges: VmRange[];
 	indirectVmaddrMap: Map<bigint, number>;
+	/** Keys of `indirectVmaddrMap` in ascending order. */
+	indirectVmaddrs: bigint[];
 	xrefMap: Map<number, string[]>;
 	rebaseMap: Map<number, bigint>;
 	littleEndian: boolean;
@@ -537,6 +539,7 @@ function createXrefContext(
 		funcRanges,
 		strRanges,
 		indirectVmaddrMap,
+		indirectVmaddrs: [...indirectVmaddrMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
 		xrefMap: new Map(),
 		rebaseMap,
 		littleEndian,
@@ -597,14 +600,27 @@ function recordXrefForTarget(ctx: XrefContext, targetVmaddr: bigint, pc: bigint)
 	}
 
 	// 3. Check nearby aligned addresses for indirect pointers (array access patterns)
-	for (let delta = 0n; delta < 256n; delta += ptrSize) {
-		const nearby = ctx.indirectVmaddrMap.get(targetVmaddr + delta);
-		if (nearby !== undefined) {
-			const funcName = findContainingFunction(pc, ctx.funcRanges);
-			if (funcName) addXref(ctx, nearby, funcName);
-			return;
-		}
+	const nearby = nearbyIndirectVmaddr(ctx.indirectVmaddrs, targetVmaddr, ptrSize);
+	if (nearby !== null) {
+		const funcName = findContainingFunction(pc, ctx.funcRanges);
+		if (funcName) addXref(ctx, ctx.indirectVmaddrMap.get(nearby)!, funcName);
 	}
+}
+
+/** The first of the sorted `vmaddrs` within 256 bytes after `target` and a whole number of pointers from it. */
+function nearbyIndirectVmaddr(vmaddrs: bigint[], target: bigint, ptrSize: bigint): bigint | null {
+	let lo = 0;
+	let hi = vmaddrs.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (vmaddrs[mid]! < target) lo = mid + 1;
+		else hi = mid;
+	}
+	const end = target + 256n;
+	for (let i = lo; i < vmaddrs.length && vmaddrs[i]! < end; i++) {
+		if ((vmaddrs[i]! - target) % ptrSize === 0n) return vmaddrs[i]!;
+	}
+	return null;
 }
 
 // ── ARM64 scanner ────────────────────────────────────────────────────
@@ -622,12 +638,16 @@ function scanARM64(ctx: XrefContext): void {
 	// Track register values: register → { computed address, instruction index }
 	const regCache = new Map<number, { addr: bigint; instrIdx: number }>();
 	const MAX_GAP = 8;
+	const ldrOpcode = ctx.is64Bit ? 0xf9400000 : 0xb9400000;
 
 	for (let i = 0; i < instrCount; i++) {
 		const off = sectionOffset + (i << 2);
 		if (off + 4 > buffer.byteLength) break;
 
 		const insn = view.getUint32(off, littleEndian);
+		// Few instructions form an address, and BigInt work on the rest would dominate the scan
+		const isAdr = (insn & 0x1f000000) === 0x10000000;
+		if (!isAdr && (insn & 0xff000000) >>> 0 !== 0x91000000 && (insn & 0xffc00000) >>> 0 !== ldrOpcode) continue;
 		const pc = sectionVmaddr + BigInt(i << 2);
 
 		// ── Try ADRP ──
