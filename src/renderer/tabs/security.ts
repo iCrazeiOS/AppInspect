@@ -100,7 +100,7 @@ export function renderSecurity(
 	container: HTMLElement,
 	{ findings, hardening }: SecuritySectionData["data"],
 	sessionId: string = "",
-	result?: AnalysisResult | null
+	result?: Pick<AnalysisResult, "overview" | "electron"> | null
 ): void {
 	container.innerHTML = "";
 

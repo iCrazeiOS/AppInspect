@@ -1,5 +1,6 @@
-import type { AnalysisResult, AppSettings, FilePreviewContent, LibraryGraphData, SizeTreeNode } from "../shared/types";
+import type { AppSettings, FilePreviewContent, LibraryGraphData, SizeTreeNode } from "../shared/types";
 import type {
+	AnalysisSummary,
 	SectionData,
 	SectionName,
 	ProgressPayload,
@@ -11,13 +12,13 @@ import type {
 } from "../shared/ipc-types";
 
 export interface AppInspectAPI {
-	analyseFile(filePath: string): Promise<{ sessionId: string; result: AnalysisResult } | null>;
+	analyseFile(filePath: string): Promise<{ sessionId: string; result: AnalysisSummary } | null>;
 	analyseBinary(
 		sessionId: string,
 		binaryIndex: number,
 		cpuType?: number,
 		cpuSubtype?: number
-	): Promise<AnalysisResult>;
+	): Promise<AnalysisSummary>;
 	getSectionData(sessionId: string, section: SectionName): Promise<SectionData>;
 	exportJSON(sessionId: string, sections?: SectionName[]): Promise<{ success: boolean; path?: string }>;
 	exportHeaders(sessionId: string): Promise<{ success: boolean; path?: string; files?: number }>;

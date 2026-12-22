@@ -5,14 +5,14 @@
  * and all per-file UI state. Keyed by file path (sessionId).
  */
 
-import type { AnalysisResult } from "../shared/types";
+import type { AnalysisSummary } from "../shared/ipc-types";
 
 export type FileAppState = "loading" | "content" | "error";
 
 export interface FileTabState {
 	sessionId: string;
 	displayName: string;
-	analysisResult: AnalysisResult | null;
+	analysisResult: AnalysisSummary | null;
 	currentSectionTab: string;
 	currentBinaryIndex: number;
 	currentArchIndex: number;

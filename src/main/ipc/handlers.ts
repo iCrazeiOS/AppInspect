@@ -11,9 +11,9 @@ import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "
 import { entitlementsToObject } from "../../shared/entitlements";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
-import type { SectionName } from "../../shared/ipc-types";
+import type { AnalysisSummary, SectionName } from "../../shared/ipc-types";
 import { bigintReplacer } from "../../shared/json";
-import type { AppSettings } from "../../shared/types";
+import type { AnalysisResult, AppSettings } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
 import type { SearchableSection } from "../analysis/orchestrator";
 import { AnalysisSession, isSupportedFile } from "../analysis/orchestrator";
@@ -29,6 +29,10 @@ import { isInsideAny } from "../util/safe-path";
  */
 function sanitizeBigInts<T>(obj: T): T {
 	return JSON.parse(JSON.stringify(obj, bigintReplacer)) as T;
+}
+
+function summarise({ overview, headers, hooks, electron }: AnalysisResult): AnalysisSummary {
+	return sanitizeBigInts({ overview, headers, hooks, electron });
 }
 
 const sessions = new Map<string, AnalysisSession>();
@@ -82,9 +86,9 @@ export function registerIPCHandlers(): void {
 				});
 			});
 
-			const sanitized = sanitizeBigInts(result);
+			const summary = summarise(result);
 			event.sender.send("analysis-complete", { sessionId });
-			return { sessionId, result: sanitized };
+			return { sessionId, result: summary };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			event.sender.send("analysis-error", { sessionId, message });
@@ -113,9 +117,9 @@ export function registerIPCHandlers(): void {
 					args.cpuSubtype
 				);
 
-				const sanitized = sanitizeBigInts(result);
+				const summary = summarise(result);
 				event.sender.send("analysis-complete", { sessionId });
-				return sanitized;
+				return summary;
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				event.sender.send("analysis-error", { sessionId, message });

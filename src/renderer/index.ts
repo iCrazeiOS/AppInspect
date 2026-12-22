@@ -2,8 +2,8 @@
 /// <reference path="./global.d.ts" />
 
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../shared/arch";
-import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
-import type { AnalysisResult, BinaryInfo } from "../shared/types";
+import { type AnalysisSummary, SECTION_NAMES, type SectionName } from "../shared/ipc-types";
+import type { BinaryInfo } from "../shared/types";
 import { showToast } from "./components/toast";
 import {
 	addFileTab as addFileTabToBar,
@@ -268,7 +268,7 @@ function showError(message: string): void {
 }
 
 // ── Tab visibility based on the analysis result ──
-function updateTabsForResult(result: AnalysisResult): void {
+function updateTabsForResult(result: AnalysisSummary): void {
 	const sourceType = result.overview?.sourceType ?? "ipa";
 	const isTweak =
 		sourceType === "deb" || sourceType === "macho" || sourceType === "staticlib" || sourceType === "folder";
@@ -280,7 +280,7 @@ function updateTabsForResult(result: AnalysisResult): void {
 }
 
 // ── Encryption warning banner ──
-function checkEncryptionBanner(tab: FileTabState, result: AnalysisResult): void {
+function checkEncryptionBanner(tab: FileTabState, result: AnalysisSummary): void {
 	const encrypted =
 		result.overview?.hardening?.encrypted === true ||
 		(result.overview?.encryptionInfo?.cryptid != null && result.overview.encryptionInfo.cryptid !== 0);
@@ -679,7 +679,7 @@ function setBinarySwitching(tab: FileTabState, switching: boolean): void {
  * Show a re-analysed binary or architecture for a file tab. A tab the user has
  * since left drops its parked DOM instead, so its next visit renders afresh.
  */
-async function applyBinaryResult(tab: FileTabState, result: AnalysisResult): Promise<void> {
+async function applyBinaryResult(tab: FileTabState, result: AnalysisSummary): Promise<void> {
 	// The tab was closed mid-switch (a reopened file gets a new tab with the same session id)
 	if (getFileTab(tab.sessionId) !== tab) return;
 	// The previous binary's hex viewer would otherwise linger until Hex is next rendered
@@ -778,7 +778,7 @@ interface FatArchInfo {
  * Index of the fat slice the analysis parsed. With no architecture requested the
  * main process picks arm64 when present, which need not be the first slice.
  */
-function analysedArchIndex(result: AnalysisResult): number {
+function analysedArchIndex(result: AnalysisSummary): number {
 	const header = result.overview?.header;
 	const archs = (result.overview?.fatArchs ?? []) as FatArchInfo[];
 	if (!header) return 0;

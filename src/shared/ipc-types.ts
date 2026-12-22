@@ -25,6 +25,12 @@ import type {
 	SymbolEntry
 } from "./types";
 
+/**
+ * The parts of a result the renderer keeps for each open file. Sections are fetched one at a
+ * time through get-section-data, since a whole result can run to hundreds of megabytes.
+ */
+export type AnalysisSummary = Pick<AnalysisResult, "overview" | "headers" | "hooks" | "electron">;
+
 // ── Section data returned by get-section-data ──
 
 export interface OverviewSectionData {
@@ -167,7 +173,7 @@ export const SECTION_NAMES = [
 export type InvokeChannelMap = {
 	"analyse-file": {
 		params: { path: string };
-		result: { sessionId: string; result: AnalysisResult };
+		result: { sessionId: string; result: AnalysisSummary };
 	};
 	"get-section-data": {
 		params: { sessionId: string; section: SectionName };
@@ -199,7 +205,7 @@ export type InvokeChannelMap = {
 	};
 	"analyse-binary": {
 		params: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number };
-		result: AnalysisResult;
+		result: AnalysisSummary;
 	};
 	"search-all-binaries": {
 		params: {
