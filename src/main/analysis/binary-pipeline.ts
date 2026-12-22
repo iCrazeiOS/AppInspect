@@ -532,10 +532,11 @@ async function runBinaryAnalysis(
 				machoFile.littleEndian,
 				machoFile.is64Bit
 			);
-			symbols = convertSymbols(rawSymbols).map((s) => {
-				const demangled = demangleSwiftSymbol(s.name);
-				return demangled ? { ...s, demangled } : s;
-			});
+			symbols = convertSymbols(rawSymbols);
+			for (const symbol of symbols) {
+				const demangled = demangleSwiftSymbol(symbol.name);
+				if (demangled) symbol.demangled = demangled;
+			}
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`Symbol table parse error: ${msg}`);
@@ -699,24 +700,9 @@ async function runBinaryAnalysis(
 		progress("Running security scan...", basePercent + 52);
 		await yieldToEventLoop();
 		try {
-			// Convert strings back to the format security.ts expects
-			const securityStrings = strings.map((s) => ({
-				value: s.value,
-				sectionSource: s.sectionSource,
-				offset: s.offset
-			}));
-
-			// Convert symbols to the format expected by security (with bigint address)
-			const securitySymbols = rawSymbols.map((s) => ({
-				name: s.name,
-				type: s.type as "exported" | "imported" | "local",
-				address: s.address,
-				sectionIndex: s.sectionIndex
-			}));
-
 			findings = runSecurityScan({
-				strings: securityStrings,
-				symbols: securitySymbols,
+				strings,
+				symbols: rawSymbols,
 				headerFlags: header.flags,
 				encryption: encryptionInfo,
 				loadCommands: lcResult!.loadCommands.map((lc) => ({ cmd: lc.cmd })),
@@ -728,7 +714,7 @@ async function runBinaryAnalysis(
 			});
 
 			hardening = getBinaryHardening({
-				symbols: securitySymbols,
+				symbols: rawSymbols,
 				headerFlags: header.flags,
 				encryption: encryptionInfo
 			});
