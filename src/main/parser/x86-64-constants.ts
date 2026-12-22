@@ -191,9 +191,9 @@ export function x86_64Step(
 
 	/** Forget both operands of an instruction that writes one of them, in either register file. */
 	const forget = (tracker: ConstantTracker, reg: number, operand: Operand): void => {
-		tracker.set(reg, undefined);
+		tracker.clear(reg);
 		tracker.setVector(reg, undefined);
-		if (operand.register !== undefined) tracker.set(operand.register, undefined);
+		if (operand.register !== undefined) tracker.clear(operand.register);
 	};
 
 	/** The register that addresses an operand in memory, computing it when there is an index. */
@@ -263,7 +263,10 @@ export function x86_64Step(
 			if (op2 >= 0x80 && op2 <= 0x8f) return branch(tracker, "branch", at, 4);
 			if (op2 === 0x0b) tracker.flow = "stop"; // UD2
 			if (hasNoModRm(op2)) {
-				for (const register of [RAX, RBX, RCX, RDX]) tracker.set(register, undefined);
+				tracker.clear(RAX);
+				tracker.clear(RBX);
+				tracker.clear(RCX);
+				tracker.clear(RDX);
 				return at;
 			}
 			const trailing = hasByteImmediate(op2) ? 1 : 0;
@@ -420,7 +423,7 @@ export function x86_64Step(
 			}
 			case 0x88: {
 				const operand = readOperand(at, rex, 0);
-				if (operand.register !== undefined) tracker.set(operand.register, undefined);
+				if (operand.register !== undefined) tracker.clear(operand.register);
 				else store(tracker, operand, undefined, 1);
 				return operand.end;
 			}
@@ -428,7 +431,7 @@ export function x86_64Step(
 				const reg = regField(at, rex);
 				const { base, index, shift, displacement, end } = readOperand(at, rex, 0);
 				if (base === undefined || base === RIP || size !== 8) {
-					tracker.set(reg, undefined);
+					tracker.clear(reg);
 				} else if (index !== undefined) {
 					tracker.index(reg, base, index, shift ?? 0, displacement);
 				} else {
@@ -443,7 +446,7 @@ export function x86_64Step(
 				const immediateSize = op === 0xc6 ? 1 : fullImmediate;
 				const operand = readOperand(at, rex, immediateSize);
 				if (op === 0xc6 || isOperand16) {
-					if (operand.register !== undefined) tracker.set(operand.register, undefined);
+					if (operand.register !== undefined) tracker.clear(operand.register);
 					else store(tracker, operand, undefined, op === 0xc6 ? 1 : 2);
 				} else {
 					const constant = BigInt.asUintN(size * 8, BigInt(view.getInt32(operand.end, true)));
@@ -535,8 +538,10 @@ export function x86_64Step(
 					}
 				} else {
 					tracker.setFlags(offset);
-					if (operation >= 4) for (const register of [RAX, RDX]) tracker.set(register, undefined);
-					else write(tracker, operand, undefined, size);
+					if (operation >= 4) {
+						tracker.clear(RAX);
+						tracker.clear(RDX);
+					} else write(tracker, operand, undefined, size);
 				}
 				return operand.end + immediateSize;
 			}
@@ -558,24 +563,29 @@ export function x86_64Step(
 		if (op >= 0x58 && op <= 0x5f) {
 			// POP; directly after a PUSH of an immediate, a short way to load one
 			const isPushed = pushed !== undefined && pushed.end === offset;
-			tracker.set((op & 7) | ((rex & 1) << 3), isPushed ? { constant: pushed!.value, offset } : undefined);
+			{
+				const register = (op & 7) | ((rex & 1) << 3);
+				if (isPushed) tracker.set(register, { constant: pushed!.value, offset });
+				else tracker.clear(register);
+			}
 			return at;
 		}
 		if (op >= 0x70 && op <= 0x7f) return branch(tracker, "branch", at, 1);
 		if (op >= 0xe0 && op <= 0xe3) return branch(tracker, "branch", at, 1);
 		if (op >= 0xb0 && op <= 0xb7) {
-			tracker.set((op & 7) | ((rex & 1) << 3), undefined);
+			tracker.clear((op & 7) | ((rex & 1) << 3));
 			return at + 1;
 		}
 		if (op >= 0xb8 && op <= 0xbf) {
 			const constant = is64
 				? view.getBigUint64(at, true)
 				: BigInt(isOperand16 ? view.getUint16(at, true) : view.getUint32(at, true));
-			tracker.set((op & 7) | ((rex & 1) << 3), isOperand16 ? undefined : { constant, offset });
+			if (isOperand16) tracker.clear((op & 7) | ((rex & 1) << 3));
+			else tracker.set((op & 7) | ((rex & 1) << 3), { constant, offset });
 			return at + (is64 ? 8 : fullImmediate);
 		}
 		if (op >= 0xa0 && op <= 0xa3) {
-			if (op < 0xa2) tracker.set(RAX, undefined);
+			if (op < 0xa2) tracker.clear(RAX);
 			return at + 8;
 		}
 
@@ -591,8 +601,8 @@ export function x86_64Step(
 			const reg = regField(at, rex);
 			const operand = readOperand(at, rex, immediateSize);
 			if (op !== 0x8c && op !== 0x8e && op !== 0x8f && op !== 0x63) tracker.setFlags(offset);
-			tracker.set(reg, undefined);
-			if (operand.register !== undefined) tracker.set(operand.register, undefined);
+			tracker.clear(reg);
+			if (operand.register !== undefined) tracker.clear(operand.register);
 			else if (op !== 0x63 && op !== 0x69 && op !== 0x6b) store(tracker, operand, undefined, size);
 			return operand.end + immediateSize;
 		}
@@ -601,7 +611,11 @@ export function x86_64Step(
 			pushed = { value: BigInt.asUintN(64, BigInt(view.getInt8(at))), end: at + 1 };
 			return at + 1;
 		}
-		for (const register of [RAX, RCX, RDX, RSI, RDI]) tracker.set(register, undefined);
+		tracker.clear(RAX);
+		tracker.clear(RCX);
+		tracker.clear(RDX);
+		tracker.clear(RSI);
+		tracker.clear(RDI);
 		return at;
 	};
 }

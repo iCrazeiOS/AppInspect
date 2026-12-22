@@ -164,6 +164,7 @@ function scanCode(
 	const isX86 = cputype === CPU_TYPE_X86_64;
 	const wordSize = isArm64_32 ? 4 : 8;
 	const scratch = new Uint8Array(isArm64_32 ? SIZE_32 : SIZE);
+	const scratchView = new DataView(scratch.buffer);
 	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
 	const seen = new Set<string>();
 
@@ -189,25 +190,39 @@ function scanCode(
 		wordCount: isArm64_32 ? 3 : 2,
 		isTag: (word) => (word & tagMask) === tagValue,
 		// The arm64_32 tag is also built or stored on its own
-		mayBuildTag: (value) => (value & tagMask) === tagValue || (isArm64_32 && isTagByte(value)),
+		mayBuildTag: isArm64_32
+			? (value) => (value & tagMask) === tagValue || isTagByte(value)
+			: (value) => {
+					if (value >= 0n && value < 0xa000000000000000n) return false;
+					return (value & tagMask) === tagValue;
+				},
 		onWords: (words, offset) => {
-			for (const [i, word] of words.entries()) writeWord(scratch, i * wordSize, word, wordSize);
+			if (wordSize === 8) {
+				scratchView.setBigUint64(0, words[0]!, true);
+				scratchView.setBigUint64(8, words[1]!, true);
+			} else {
+				scratchView.setUint32(0, Number(words[0]!), true);
+				scratchView.setUint32(4, Number(words[1]!), true);
+				scratchView.setUint32(8, Number(words[2]!), true);
+			}
 			const value = decode(scratch, 0);
 			if (value === null || seen.has(`${offset}:${value}`)) return;
 			seen.add(`${offset}:${value}`);
 			hits.push({ value, offset, source: SMALL_STRING_CODE_SOURCE });
 		}
 	};
+	const insnWords =
+		isX86 || (start & 3) !== 0 || bytes.byteOffset !== 0
+			? undefined
+			: new Int32Array(bytes.buffer, 0, Math.floor(bytes.byteLength / 4));
 	const step = isX86
 		? x86_64Step(view, bytes, readWords)
-		: arm64Step(view, wordSize, textAddr - BigInt(start), (vmaddr, size, offset) =>
-				readWords(vmaddrToFileOffset(vmaddr, segments), size, offset)
+		: arm64Step(
+				view,
+				wordSize,
+				textAddr - BigInt(start),
+				(vmaddr, size, offset) => readWords(vmaddrToFileOffset(vmaddr, segments), size, offset),
+				insnWords
 			);
 	new ConstantTracker(options, step, start, end).run();
-}
-
-function writeWord(out: Uint8Array, offset: number, value: bigint, size: number): void {
-	for (let i = 0; i < size; i++) {
-		out[offset + i] = Number((value >> BigInt(i * 8)) & 0xffn);
-	}
 }

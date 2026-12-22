@@ -93,6 +93,9 @@ const NONE = new Array<undefined>(REGISTER_COUNT).fill(undefined);
 const ZEROS = new Array<number>(REGISTER_COUNT).fill(0);
 const INITIAL_ORIGINS = ZEROS.map((_, register) => -register - 1);
 
+const TWO_64 = 1n << 64n;
+const BYTE_SHIFTS = Array.from({ length: 32 }, (_, i) => BigInt(i * 8));
+
 /** Longest function followed as if it were inline: the optimiser moves shared instructions into tiny ones. */
 const MAX_INLINE_LENGTH = 16;
 
@@ -105,11 +108,6 @@ const MAX_ARRIVALS = 1000;
 /** Selects nest once per case of a switch; deeper ones are dropped. */
 const MAX_SELECT_DEPTH = 8;
 
-/** Flows after which the next instruction runs too. */
-function fallsThrough(flow: Flow): boolean {
-	return flow === "next" || flow === "call" || flow === "branch";
-}
-
 export class ConstantTracker {
 	/** Set by the decoder for the instruction just applied. */
 	flow: Flow = "next";
@@ -118,7 +116,7 @@ export class ConstantTracker {
 	zeroTest: { register: number; isZeroAtTarget: boolean } | undefined;
 
 	private registers: (Known | undefined)[] = NONE;
-	private vectors: (Known[] | undefined)[] = NONE;
+	private vectors: (Known[] | undefined)[] | undefined;
 	/**
 	 * Address each register holds, as an unknown origin plus a displacement, so stores
 	 * through copies of a pointer land in the same place.
@@ -126,18 +124,18 @@ export class ConstantTracker {
 	private origins = INITIAL_ORIGINS;
 	private displacements = ZEROS;
 	/** Origins of the sums of two registers. */
-	private sums = new Map<string, number>();
+	private sums: Map<string, number> | undefined;
 	/** Registers of which only the bits in `mask` are known. */
-	private partials = new Map<number, Partial>();
+	private partials: Map<number, Partial> | undefined;
 	/** Stored constants by origin and displacement. */
-	private slots = new Map<number, Map<number, Slot>>();
+	private slots!: Map<number, Map<number, Slot>>;
 	/** Identifies the comparison that last set the flags. */
 	private flags: Comparison = { id: 0, first: 0, firstOffset: 0, second: 0, secondOffset: 0 };
 	/** Counts register writes, to give each new value an origin. */
 	private writes = 0;
-	private compared: Known[] = [];
+	private compared!: Known[];
 	/** State a branch arrives with at code ahead that nothing falls through to. */
-	private arrivals = new Map<number, ConstantTracker>();
+	private arrivals!: Map<number, ConstantTracker>;
 	/** State at the last jump table of the current function, whose cases follow it. */
 	private table: ConstantTracker | undefined;
 	/** Whether there is anything to forget. */
@@ -172,6 +170,7 @@ export class ConstantTracker {
 			REGISTER_SETS.set(options, registerSets);
 			this.callerSaved = registerSets.callerSaved;
 			this.preserved = registerSets.preserved;
+			this.arrivals = new Map();
 			this.restart();
 		}
 	}
@@ -181,11 +180,45 @@ export class ConstantTracker {
 	}
 
 	set(register: number, known: Known | undefined): void {
+		if (known === undefined) {
+			this.clear(register);
+			return;
+		}
 		this.registers[register] = known;
 		this.origins[register] = ++this.writes;
 		this.displacements[register] = 0;
-		if (this.partials.size > 0) this.partials.delete(register);
-		if (!known) return;
+		if (this.partials !== undefined) this.partials.delete(register);
+		this.isDirty = true;
+		const constant = known.constant;
+		if (!this.hasConstants) {
+			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
+			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
+		}
+		if (!this.active) {
+			if (typeof constant === "bigint") this.active = this.options.mayBuildTag(constant);
+			else this.active = this.holdsTagPart(constant);
+		}
+	}
+
+	clear(register: number): void {
+		this.registers[register] = undefined;
+		this.origins[register] = ++this.writes;
+		this.displacements[register] = 0;
+		if (this.partials !== undefined) this.partials.delete(register);
+	}
+
+	/** Equivalent to clearing `register` and then setting it, as a load does. */
+	replace(register: number, known: Known | undefined): void {
+		if (known === undefined) {
+			this.writes++;
+			this.clear(register);
+			return;
+		}
+		this.writes += 2;
+		this.registers[register] = known;
+		this.origins[register] = this.writes;
+		this.displacements[register] = 0;
+		if (this.partials !== undefined) this.partials.delete(register);
 		this.isDirty = true;
 		const constant = known.constant;
 		if (!this.hasConstants) {
@@ -202,10 +235,51 @@ export class ConstantTracker {
 	copy(register: number, source: number, delta: number, known: Known | undefined): void {
 		const origin = this.origins[source]!;
 		const displacement = this.displacements[source]! + delta;
-		this.set(register, known && { ...known, isUsed: false });
+		const copied = known && { ...known, isUsed: false };
+		this.writes++;
+		this.registers[register] = copied;
 		this.origins[register] = origin;
 		this.displacements[register] = displacement;
+		if (this.partials !== undefined) this.partials.delete(register);
 		this.isDirty = true;
+		if (!copied) return;
+		const constant = copied.constant;
+		if (!this.hasConstants) {
+			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
+			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
+		}
+		if (!this.active) {
+			if (typeof constant === "bigint") this.active = this.options.mayBuildTag(constant);
+			else this.active = this.holdsTagPart(constant);
+		}
+	}
+
+	/** Set `register` to a derived constant (or unknown), with the origin of `source`. */
+	copyConstant(
+		register: number,
+		source: number,
+		delta: number,
+		constant: Constant | undefined,
+		offset: number
+	): void {
+		const origin = this.origins[source]!;
+		const displacement = this.displacements[source]! + delta;
+		const known = constant === undefined ? undefined : { constant, offset, isUsed: false };
+		this.writes++;
+		this.registers[register] = known;
+		this.origins[register] = origin;
+		this.displacements[register] = displacement;
+		if (this.partials !== undefined) this.partials.delete(register);
+		this.isDirty = true;
+		if (!known) return;
+		if (!this.hasConstants) {
+			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
+			else this.hasConstants = anyValue(constant!, (v) => v >= this.options.minimumConstant);
+		}
+		if (!this.active) {
+			if (typeof constant === "bigint") this.active = this.options.mayBuildTag(constant);
+			else this.active = this.holdsTagPart(constant);
+		}
 	}
 
 	/** Set `register` to the address `base` + (`index` << `shift`) + `delta`, or to its value when `known`. */
@@ -217,8 +291,13 @@ export class ConstantTracker {
 		}
 		const sum = `${this.origins[base]},${this.origins[index]},${this.displacements[index]},${shift}`;
 		const displacement = this.displacements[base]! + delta;
-		const origin = this.sums.get(sum) ?? ++this.writes;
-		this.sums.set(sum, origin);
+		let sums = this.sums;
+		if (sums === undefined) {
+			sums = new Map();
+			this.sums = sums;
+		}
+		const origin = sums.get(sum) ?? ++this.writes;
+		sums.set(sum, origin);
 		this.set(register, known);
 		this.origins[register] = origin;
 		this.displacements[register] = displacement;
@@ -226,24 +305,30 @@ export class ConstantTracker {
 	}
 
 	getPartial(register: number): Partial | undefined {
-		return this.partials.get(register);
+		return this.partials?.get(register);
 	}
 
 	setPartial(register: number, partial: Partial | undefined): void {
 		this.set(register, undefined);
 		if (!partial) return;
+		if (this.partials === undefined) this.partials = new Map();
 		this.partials.set(register, partial);
 		this.isDirty = true;
 	}
 
 	setVector(register: number, words: Known[] | undefined): void {
+		if (words === undefined) {
+			if (this.vectors !== undefined) this.vectors[register] = undefined;
+			return;
+		}
+		if (this.vectors === undefined) this.vectors = NONE.slice();
 		this.vectors[register] = words;
-		if (words) this.isDirty = true;
-		if (words?.some((w) => this.holdsTagPart(w.constant))) this.active = true;
+		this.isDirty = true;
+		if (words.some((w) => this.holdsTagPart(w.constant))) this.active = true;
 	}
 
 	getVector(register: number): Known[] | undefined {
-		return this.vectors[register];
+		return this.vectors?.[register];
 	}
 
 	/**
@@ -262,19 +347,22 @@ export class ConstantTracker {
 	/** Set `register` to `whenTrue` or `whenFalse`; see `choose`. */
 	select(register: number, condition: number, whenTrue: Known | undefined, whenFalse: Known | undefined): void {
 		const known = whenTrue ?? whenFalse;
-		for (const input of [whenTrue, whenFalse]) if (input) input.isUsed = true;
+		if (!known) {
+			this.clear(register);
+			return;
+		}
+		if (whenTrue) whenTrue.isUsed = true;
+		if (whenFalse) whenFalse.isUsed = true;
 		const constant = this.choose(condition, whenTrue?.constant, whenFalse?.constant);
-		this.set(
-			register,
-			known && depth(constant) <= MAX_SELECT_DEPTH ? { constant, offset: known.offset } : undefined
-		);
+		this.set(register, depth(constant) <= MAX_SELECT_DEPTH ? { constant, offset: known.offset } : undefined);
 	}
 
 	/** One of two constants by a condition on the flags; an odd `condition` is the inverse of the even one before it. */
 	choose(condition: number, whenTrue: Constant | undefined, whenFalse: Constant | undefined): Constant {
 		const inverted = (condition & 1) === 1;
+		const { flags } = this;
 		return {
-			condition: `${Object.values(this.flags).join()}:${condition >> 1}`,
+			condition: `${flags.id},${flags.first},${flags.firstOffset},${flags.second},${flags.secondOffset}:${condition >> 1}`,
 			whenTrue: inverted ? whenFalse : whenTrue,
 			whenFalse: inverted ? whenTrue : whenFalse
 		};
@@ -297,7 +385,7 @@ export class ConstantTracker {
 
 	/** Whether storing `known` at `base` matters: it is a constant, or overwrites one. */
 	isStoreRelevant(base: number, known: unknown): boolean {
-		return known !== undefined || this.slots.has(this.origins[base]!);
+		return known !== undefined || (this.slots.size > 0 && this.slots.has(this.origins[base]!));
 	}
 
 	/** Make the outer slot map writable, cloning it if it is shared. */
@@ -325,27 +413,33 @@ export class ConstantTracker {
 	store(base: number, offset: number, size: number, pieces: (Known | undefined)[]): void {
 		const displacement = this.displacements[base]! + offset;
 		const allSlots = this.ownWritableSlots();
-		let slots = allSlots.get(this.origins[base]!);
+		const origin = this.origins[base]!;
+		let slots = allSlots.get(origin);
 		if (!slots) {
 			slots = new Map();
-			allSlots.set(this.origins[base]!, slots);
+			allSlots.set(origin, slots);
 		}
+		const total = pieces.length * size;
 		if (slots.size > 0) {
-			for (let at = displacement + 1 - MAX_SLOT_SIZE; at < displacement + pieces.length * size; at++) {
-				if (at + (slots.get(at)?.size ?? 0) > displacement) slots.delete(at);
+			const minAt = displacement + 1 - MAX_SLOT_SIZE;
+			const maxAt = displacement + total;
+			for (const at of slots.keys()) {
+				if (at >= minAt && at < maxAt && at + slots.get(at)!.size > displacement) slots.delete(at);
 			}
 		}
-		pieces.forEach((known, i) => {
+		for (let i = 0; i < pieces.length; i++) {
+			const known = pieces[i];
 			if (known) slots.set(displacement + i * size, { known, size, epoch: this.epoch });
-		});
+		}
 
 		const { wordSize, wordCount } = this.options;
 		if (!this.active) return;
 		const valueSize = wordSize * wordCount;
-		for (let at = displacement + size - valueSize; at < displacement + pieces.length * size; at += size) {
-			const words = Array.from({ length: wordCount }, (_, i) =>
-				readSlots(slots, at + i * wordSize, wordSize, this.epoch)
-			);
+		for (let at = displacement + size - valueSize; at < displacement + total; at += size) {
+			const words: (Known | undefined)[] = new Array(wordCount);
+			for (let i = 0; i < wordCount; i++) {
+				words[i] = readSlots(slots, at + i * wordSize, wordSize, this.epoch);
+			}
 			if (this.offer(words)) {
 				for (let i = 0; i < valueSize; i++) {
 					const slot = slots.get(at + i);
@@ -359,23 +453,43 @@ export class ConstantTracker {
 
 	/** Record a comparison with a constant: an inlined `==` compares a value's words one after another. */
 	compare(known: Known): void {
-		this.compared = [...this.compared.slice(1 - this.options.wordCount), known];
+		const { wordCount } = this.options;
+		const compared = this.compared;
+		this.compared =
+			compared.length + 1 >= wordCount
+				? [...compared.slice(compared.length + 1 - wordCount), known]
+				: [...compared, known];
 		if (this.offer(this.compared) || this.offer([...this.compared].reverse())) this.compared = [];
 	}
 
 	/** Split the low `size` bytes of a register into words, or one piece if it is smaller than a word. */
 	split(known: Known | undefined, size: number): (Known | undefined)[] {
 		const pieceSize = Math.min(this.options.wordSize, size);
+		const bits = pieceSize * 8;
+		if (pieceSize === size) {
+			if (!known) return [undefined];
+			const value = known.constant;
+			const constant =
+				typeof value === "bigint"
+					? bits === 64 && value >= 0n && value < TWO_64
+						? value
+						: BigInt.asUintN(bits, value)
+					: mapConstant(value, (v) => BigInt.asUintN(bits, v));
+			return [{ constant, offset: known.offset, source: known }];
+		}
 		const pieces: (Known | undefined)[] = [];
 		for (let at = 0; at < size; at += pieceSize) {
-			const shift = BigInt(at * 8);
-			pieces.push(
-				known && {
-					constant: mapConstant(known.constant, (v) => BigInt.asUintN(pieceSize * 8, v >> shift)),
-					offset: known.offset,
-					source: known
-				}
-			);
+			const shift = BYTE_SHIFTS[at]!;
+			if (!known) {
+				pieces.push(undefined);
+				continue;
+			}
+			const value = known.constant;
+			const constant =
+				typeof value === "bigint"
+					? BigInt.asUintN(bits, value >> shift)
+					: mapConstant(value, (v) => BigInt.asUintN(bits, v >> shift));
+			pieces.push({ constant, offset: known.offset, source: known });
 		}
 		return pieces;
 	}
@@ -390,26 +504,43 @@ export class ConstantTracker {
 		if (starts) {
 			while (startIndex < starts.length && starts[startIndex]! < this.start) startIndex++;
 		}
+		const hasStarts = starts !== undefined;
+		let nextStart = hasStarts ? starts![startIndex] : undefined;
 		for (let offset = this.start; offset < this.end; ) {
-			const next = this.apply(offset);
-			const flow = this.flow;
-			if (starts) {
-				while (startIndex < starts.length && starts[startIndex]! < next) startIndex++;
+			const next = this.step(this, offset);
+			if (this.flow !== "next") {
+				if (this.flow === "call") {
+					if (this.isInline(this.target)) this.applyInline(this.target);
+					else this.offerRegisters(this.options.argumentRegisters);
+				} else if (this.flow === "return") {
+					this.offerRegisters(this.options.resultRegisters, this.options.wordCount);
+				} else if (this.flow === "table" || (this.flow === "jump" && !this.isInRange(this.target))) {
+					this.offerRegisters(this.options.argumentRegisters);
+				}
 			}
-			const isFunctionStart = starts !== undefined && starts[startIndex] === next;
-			const { zeroTest } = this;
+			const flow = this.flow as Flow;
+			if (hasStarts) {
+				while (nextStart !== undefined && nextStart < next) {
+					startIndex++;
+					nextStart = starts![startIndex];
+				}
+			}
+			const isFunctionStart = nextStart === next;
+			const zeroTest = this.zeroTest as { register: number; isZeroAtTarget: boolean } | undefined;
 			if (flow === "jump" || flow === "branch") this.follow(next);
 			// Without function starts, the end of the cases of a jump table is unknown
-			else if (flow === "table" && starts) this.table = this.fork();
+			else if (flow === "table" && hasStarts) this.table = this.fork();
 			if (zeroTest && !zeroTest.isZeroAtTarget) this.setZero(zeroTest.register, next);
 			if (isFunctionStart) {
 				this.table = undefined;
 				if (this.arrivals.size > 0) this.arrivals.clear();
 			}
 			if (flow === "call") this.clobber();
-			const falls = fallsThrough(flow);
+			const falls = flow === "next" || flow === "call" || flow === "branch";
 			if (isFunctionStart || !falls) this.reset();
 			if (!falls) this.arrive(next);
+			if (flow !== "next") this.flow = "next";
+			if (zeroTest !== undefined) this.zeroTest = undefined;
 			offset = next;
 		}
 	}
@@ -420,12 +551,14 @@ export class ConstantTracker {
 		this.zeroTest = undefined;
 		const next = this.step(this, offset);
 		const flow = this.flow as Flow; // the decoder may have changed it
-		if (flow === "call" && this.isInline(this.target)) {
-			this.applyInline(this.target);
-		} else if (flow === "call" || flow === "table" || (flow === "jump" && !this.isInRange(this.target))) {
-			this.offerRegisters(this.options.argumentRegisters);
+		if (flow === "next") return next;
+		if (flow === "call") {
+			if (this.isInline(this.target)) this.applyInline(this.target);
+			else this.offerRegisters(this.options.argumentRegisters);
 		} else if (flow === "return") {
 			this.offerRegisters(this.options.resultRegisters, this.options.wordCount);
+		} else if (flow === "table" || (flow === "jump" && !this.isInRange(this.target))) {
+			this.offerRegisters(this.options.argumentRegisters);
 		}
 		return next;
 	}
@@ -523,9 +656,9 @@ export class ConstantTracker {
 
 	private adopt(other: ConstantTracker): void {
 		this.registers = other.registers.slice();
-		this.vectors = other.vectors.slice();
+		this.vectors = other.vectors === undefined ? undefined : other.vectors.slice();
 		if (other.slots.size === 0) {
-			if (this.slotsBorrowed) this.slots = new Map();
+			if (this.slotsBorrowed || this.slots === undefined) this.slots = new Map();
 			else if (this.slots.size > 0) this.slots.clear();
 			this.slotsBorrowed = false;
 			this.slotsInnerShared = false;
@@ -538,10 +671,10 @@ export class ConstantTracker {
 		}
 		this.origins = other.origins.slice();
 		this.displacements = other.displacements.slice();
-		if (other.partials.size === 0) {
-			if (this.partials.size > 0) this.partials.clear();
+		if (other.partials === undefined || other.partials.size === 0) {
+			this.partials = undefined;
 		} else this.partials = new Map(other.partials);
-		if (other.sums.size > 0) this.sums = new Map(other.sums);
+		if (other.sums !== undefined && other.sums.size > 0) this.sums = new Map(other.sums);
 		this.compared = other.compared;
 		const flags = this.flags;
 		const otherFlags = other.flags;
@@ -559,25 +692,68 @@ export class ConstantTracker {
 
 	/** Continue at `offset`, which nothing falls through to, with the state of a branch or jump table that leads there. */
 	private arrive(offset: number): void {
-		const arrival = this.arrivals.get(offset) ?? this.table;
+		const stored = this.arrivals.get(offset);
 		this.arrivals.delete(offset);
-		if (arrival) this.adopt(arrival);
+		if (stored !== undefined) this.moveFrom(stored);
+		else if (this.table) this.adopt(this.table);
+	}
+
+	/** Take over the state of a stored arrival that will not be used again. */
+	private moveFrom(other: ConstantTracker): void {
+		this.registers = other.registers;
+		this.vectors = other.vectors;
+		if (other.slots.size === 0) {
+			if (this.slotsBorrowed) this.slots = new Map();
+			else if (this.slots.size > 0) this.slots.clear();
+			this.slotsBorrowed = false;
+			this.slotsInnerShared = false;
+		} else {
+			this.slots = other.slots;
+			this.slotsBorrowed = other.slotsBorrowed;
+			this.slotsInnerShared = other.slotsInnerShared;
+		}
+		this.origins = other.origins;
+		this.displacements = other.displacements;
+		if (other.partials === undefined || other.partials.size === 0) {
+			this.partials = undefined;
+		} else this.partials = other.partials;
+		if (other.sums !== undefined && other.sums.size > 0) this.sums = other.sums;
+		this.compared = other.compared;
+		const flags = this.flags;
+		const otherFlags = other.flags;
+		flags.id = otherFlags.id;
+		flags.first = otherFlags.first;
+		flags.firstOffset = otherFlags.firstOffset;
+		flags.second = otherFlags.second;
+		flags.secondOffset = otherFlags.secondOffset;
+		this.writes = other.writes;
+		this.active = other.active;
+		this.isDirty = other.isDirty;
+		this.hasConstants = other.hasConstants;
+		this.epoch = other.epoch;
 	}
 
 	/** Offer the values that start at every `step`th register. */
 	private offerRegisters(order: readonly number[], step = 1): void {
 		if (!this.active) return;
-		const { wordCount } = this.options;
+		const { wordCount, wordSize } = this.options;
+		const registers = this.registers;
 		for (let i = 0; i + wordCount <= order.length; i += step) {
-			const registers = order.slice(i, i + wordCount);
-			if (registers.some((register) => this.registers[register]?.isUsed)) continue;
-			this.offer(registers.map((register) => this.wordOf(register)));
+			let used = false;
+			for (let j = 0; j < wordCount; j++) {
+				if (registers[order[i + j]!]?.isUsed) {
+					used = true;
+					break;
+				}
+			}
+			if (used) continue;
+			const words: (Known | undefined)[] = new Array(wordCount);
+			for (let j = 0; j < wordCount; j++) {
+				const known = registers[order[i + j]!];
+				words[j] = wordSize === 8 ? known : this.split(known, 4)[0];
+			}
+			this.offer(words);
 		}
-	}
-
-	private wordOf(register: number): Known | undefined {
-		const known = this.registers[register];
-		return this.options.wordSize === 8 ? known : this.split(known, 4)[0];
 	}
 
 	/** Offer the words on every path that selects them; returns whether there were any. */
@@ -615,29 +791,40 @@ export class ConstantTracker {
 		const displacements = this.displacements;
 		const vectors = this.vectors;
 		let writes = this.writes;
-		for (const register of this.callerSaved) {
+		const callerSaved = this.callerSaved;
+		for (let i = 0; i < callerSaved.length; i++) {
+			const register = callerSaved[i]!;
 			registers[register] = undefined;
 			origins[register] = ++writes;
 			displacements[register] = 0;
-			vectors[register] = undefined;
+		}
+		if (vectors !== undefined) {
+			for (let i = 0; i < callerSaved.length; i++) vectors[callerSaved[i]!] = undefined;
 		}
 		this.writes = writes;
-		if (this.partials.size > 0) {
+		if (this.partials !== undefined) {
 			for (const register of this.partials.keys()) if (!isCalleeSaved(register)) this.partials.delete(register);
+			if (this.partials.size === 0) this.partials = undefined;
 		}
 		if (this.slots.size > 0) {
-			const slotMap = this.ownOuterSlots();
-			const frameOrigins = frameRegisters.map((register) => origins[register]);
-			for (const origin of slotMap.keys()) {
-				let keep = false;
-				for (let i = 0; i < frameOrigins.length; i++) {
-					if (frameOrigins[i] === origin) {
-						keep = true;
-						break;
-					}
+			const slotMap = this.slots;
+			let kept: Map<number, Map<number, Slot>> | undefined;
+			for (const register of frameRegisters) {
+				const origin = origins[register]!;
+				const inner = slotMap.get(origin);
+				if (inner !== undefined) {
+					if (kept === undefined) kept = new Map();
+					kept.set(origin, inner);
 				}
+			}
+			if (kept === undefined) {
+				this.slots = new Map();
+				this.slotsBorrowed = false;
+				this.slotsInnerShared = false;
+			} else {
 				// Still readable, but no longer half of a value being written
-				if (!keep) slotMap.delete(origin);
+				this.slots = kept;
+				this.slotsBorrowed = false;
 			}
 			this.epoch++;
 		}
@@ -657,8 +844,9 @@ export class ConstantTracker {
 
 	/** The constant last stored at an address, if `size` is a whole word. */
 	load(base: number, offset: number, size: number): Known | undefined {
+		if (this.slots.size === 0 || size < this.options.wordSize) return undefined;
 		const slots = this.slots.get(this.origins[base]!);
-		if (!slots || size < this.options.wordSize) return undefined;
+		if (!slots) return undefined;
 		return readSlots(slots, this.displacements[base]! + offset, size, undefined);
 	}
 
@@ -669,17 +857,16 @@ export class ConstantTracker {
 	private restart(): void {
 		if (this.registers === NONE) {
 			this.registers = NONE.slice();
-			this.vectors = NONE.slice();
 			this.origins = INITIAL_ORIGINS.slice();
 			this.displacements = ZEROS.slice();
 		} else {
 			this.registers.fill(undefined);
-			this.vectors.fill(undefined);
 			const origins = this.origins;
 			for (let register = 0; register < REGISTER_COUNT; register++) origins[register] = -register - 1;
 			this.displacements.fill(0);
 		}
-		if (this.slotsBorrowed) {
+		this.vectors = undefined;
+		if (this.slotsBorrowed || this.slots === undefined) {
 			this.slots = new Map();
 			this.slotsBorrowed = false;
 			this.slotsInnerShared = false;
@@ -687,8 +874,8 @@ export class ConstantTracker {
 			this.slots.clear();
 			this.slotsInnerShared = false;
 		}
-		if (this.partials.size > 0) this.partials.clear();
-		if (this.sums.size > 0) this.sums.clear();
+		this.partials = undefined;
+		this.sums = undefined;
 		this.compared = [];
 		this.active = false;
 		this.hasConstants = false;
@@ -723,6 +910,12 @@ function readSlots(
 	wordSize: number,
 	epoch: number | undefined
 ): Known | undefined {
+	const first = slots.get(at);
+	if (first === undefined) return undefined;
+	if (first.size === wordSize) {
+		if (epoch !== undefined && (first.isSettled || first.epoch !== epoch)) return undefined;
+		return first.known;
+	}
 	let word: Known | undefined;
 	for (let i = 0; i < wordSize; ) {
 		const slot = slots.get(at + i);
