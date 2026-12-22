@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import bplist from "bplist-parser";
 import plist from "plist";
+import { parseSimplePlistXml } from "./plist-xml";
 import type { Result } from "./result";
 
 // ── Info.plist Types ──────────────────────────────────────────────────
@@ -49,7 +50,7 @@ export interface MobileprovisionData {
  * The `plist` package uses xmldom which dumps parse warnings to the console
  * for malformed XML — this silences them.
  */
-export function silenceXmldom<T>(fn: () => T): T {
+function silenceXmldom<T>(fn: () => T): T {
 	const origWarn = console.warn;
 	const origError = console.error;
 	console.warn = (...args: unknown[]) => {
@@ -66,6 +67,11 @@ export function silenceXmldom<T>(fn: () => T): T {
 		console.warn = origWarn;
 		console.error = origError;
 	}
+}
+
+/** Parse an XML plist. Throws when it is malformed. */
+export function parseXmlPlist(xml: string): unknown {
+	return parseSimplePlistXml(xml) ?? silenceXmldom(() => plist.parse(xml));
 }
 
 /** Decode text by its byte order mark: UTF-16 in either order, otherwise UTF-8. */
@@ -98,7 +104,7 @@ export function parsePlistBuffer(buf: Buffer): Record<string, unknown> {
 	const xmlString = decodeBomText(buf);
 	// The XML parser is slow to reject the old-style .strings files that callers try here
 	if (!xmlString.includes("<plist")) throw new Error("Not a plist");
-	const parsed = silenceXmldom(() => plist.parse(xmlString));
+	const parsed = parseXmlPlist(xmlString);
 	if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 		return parsed as Record<string, unknown>;
 	}
@@ -211,7 +217,7 @@ export function parseMobileprovision(appBundlePath: string): Result<Mobileprovis
 		}
 
 		const xmlString = buf.toString("utf8", xmlStart, xmlEnd + "</plist>".length);
-		const parsed = silenceXmldom(() => plist.parse(xmlString)) as Record<string, unknown>;
+		const parsed = parseXmlPlist(xmlString) as Record<string, unknown>;
 
 		const data: MobileprovisionData = {
 			TeamIdentifier: parsed.TeamIdentifier as string[] | undefined,

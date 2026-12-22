@@ -11,9 +11,8 @@
  * certificate chains, or parse requirements blobs.
  */
 
-import plist from "plist";
 import { readCString } from "./load-commands";
-import { silenceXmldom } from "./plist";
+import { parseXmlPlist } from "./plist";
 import type { Result } from "./result";
 
 // ── Magic Constants ──────────────────────────────────────────────────
@@ -83,7 +82,7 @@ function parseEntitlementsBlob(
 	const xmlString = new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + blobStart + 8, xmlLength));
 
 	try {
-		const parsed = silenceXmldom(() => plist.parse(xmlString));
+		const parsed = parseXmlPlist(xmlString);
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 			return { entitlements: parsed as Record<string, unknown>, raw: xmlString };
 		}
