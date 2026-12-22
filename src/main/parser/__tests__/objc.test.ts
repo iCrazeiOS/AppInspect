@@ -553,14 +553,21 @@ describe("objc", () => {
 			view.setBigUint64(0x1000 + 40, 0n, le); // optionalInstanceMethods
 			view.setBigUint64(0x1000 + 48, 0n, le); // optionalClassMethods
 			view.setBigUint64(0x1000 + 56, propertiesVmaddr, le); // instanceProperties
-			view.setUint32(0x1000 + 64, 80, le); // size
+			view.setUint32(0x1000 + 64, 96, le); // size
 			view.setBigUint64(0x1000 + 72, baseVmaddr + 0x7400n, le); // extendedMethodTypes
+			view.setBigUint64(0x1000 + 88, baseVmaddr + 0x7100n, le); // classProperties
 
 			// Extended types: one pointer per method, instance methods first
 			view.setBigUint64(0x7400, baseVmaddr + 0x7500n, le);
 			view.setBigUint64(0x7408, baseVmaddr + 0x7600n, le);
 			writeCString(view, 0x7500, 'v24@0:8@?<v@?@"NSError">16');
 			writeCString(view, 0x7600, '@"NSCache"16@0:8');
+
+			// Class property list at 0x7100: "value", the same entry as the instance property
+			view.setUint32(0x7100, 16, le);
+			view.setUint32(0x7104, 1, le);
+			view.setBigUint64(0x7108, baseVmaddr + 0x7200n, le);
+			view.setBigUint64(0x7110, baseVmaddr + 0x7300n, le);
 
 			// Protocol name
 			writeCString(view, 0x2000, "MyProtocol");
@@ -628,9 +635,13 @@ describe("objc", () => {
 			expect(proto.classMethods[0]!.selector).toBe("sharedInstance");
 			expect(proto.classMethods[0]!.signature).toBe("+(NSCache *)sharedInstance");
 			expect(proto.protocols).toEqual(["ParentProtocol"]);
-			expect(proto.properties).toHaveLength(1);
+			expect(proto.properties).toHaveLength(2);
 			expect(proto.properties?.[0]?.name).toBe("value");
 			expect(proto.properties?.[0]?.type).toBe("NSString *");
+			expect(proto.properties?.map((p) => p.attributeList)).toEqual([
+				["readonly", "nonatomic"],
+				["class", "readonly", "nonatomic"]
+			]);
 			expect(proto.optionalInstanceMethods).toEqual([]);
 			expect(proto.optionalClassMethods).toEqual([]);
 		});

@@ -140,7 +140,8 @@ const PROPERTY_ENTRY_SIZE_64 = 16;
 const PROPERTY_ENTRY_SIZE_32 = 8;
 
 // category_t layout:
-// 64-bit: name(8) + cls(8) + instanceMethods(8) + classMethods(8) + protocols(8) + instanceProperties(8)
+// 64-bit: name(8) + cls(8) + instanceMethods(8) + classMethods(8) + protocols(8) + instanceProperties(8) +
+//         classProperties(8)
 // 32-bit: same fields with 4-byte pointers
 const CATEGORY_CLS_OFFSET_64 = 8;
 const CATEGORY_CLS_OFFSET_32 = 4;
@@ -152,11 +153,15 @@ const CATEGORY_PROTOCOLS_OFFSET_64 = 32;
 const CATEGORY_PROTOCOLS_OFFSET_32 = 16;
 const CATEGORY_INSTANCE_PROPERTIES_OFFSET_64 = 40;
 const CATEGORY_INSTANCE_PROPERTIES_OFFSET_32 = 20;
+// Present only when the image info flags say so
+const CATEGORY_CLASS_PROPERTIES_OFFSET_64 = 48;
+const CATEGORY_CLASS_PROPERTIES_OFFSET_32 = 24;
+const IMAGE_INFO_CATEGORY_CLASS_PROPERTIES = 1 << 6;
 
 // protocol_t layout:
 // 64-bit: isa(8) + mangledName(8) + protocols(8) + instanceMethods(8) + classMethods(8) +
 //         optionalInstanceMethods(8) + optionalClassMethods(8) + instanceProperties(8) + size(4) + flags(4) +
-//         extendedMethodTypes(8)
+//         extendedMethodTypes(8) + demangledName(8) + classProperties(8)
 // 32-bit: same fields with 4-byte pointers
 const PROTOCOL_NAME_OFFSET_64 = 8;
 const PROTOCOL_NAME_OFFSET_32 = 4;
@@ -177,6 +182,8 @@ const PROTOCOL_SIZE_OFFSET_64 = 64;
 const PROTOCOL_SIZE_OFFSET_32 = 32;
 const PROTOCOL_EXTENDED_TYPES_OFFSET_64 = 72;
 const PROTOCOL_EXTENDED_TYPES_OFFSET_32 = 40;
+const PROTOCOL_CLASS_PROPERTIES_OFFSET_64 = 88;
+const PROTOCOL_CLASS_PROPERTIES_OFFSET_32 = 48;
 
 // Absolute method entry size:
 // 64-bit: name_ptr(8) + types_ptr(8) + imp_ptr(8) = 24 bytes
@@ -1416,6 +1423,14 @@ function parsePropertyListField(
 	return list ? parsePropertyList(view, list.fileOffset, segments, rebaseMap, le, is64Bit) : [];
 }
 
+/** As `parsePropertyListField` for a list of class properties, marked with the `class` attribute. */
+function parseClassPropertyListField(...args: Parameters<typeof parsePropertyListField>): ObjCProperty[] {
+	return parsePropertyListField(...args).map((property) => ({
+		...property,
+		attributeList: ["class", ...property.attributeList]
+	}));
+}
+
 /** Resolve a protocol-list pointer field to the names of its protocols, or []. */
 function parseProtocolListField(
 	view: DataView,
@@ -1612,6 +1627,16 @@ function parseClass(
 							false
 						)
 					);
+					properties.push(
+						...parseClassPropertyListField(
+							view,
+							metaRoOff + roBasePropertiesOffset,
+							segments,
+							rebaseMap,
+							le,
+							is64Bit
+						)
+					);
 				}
 			}
 		}
@@ -1655,6 +1680,16 @@ function parseCategories(
 	const instPropertiesOffset = is64Bit
 		? CATEGORY_INSTANCE_PROPERTIES_OFFSET_64
 		: CATEGORY_INSTANCE_PROPERTIES_OFFSET_32;
+
+	const classPropertiesOffset = is64Bit ? CATEGORY_CLASS_PROPERTIES_OFFSET_64 : CATEGORY_CLASS_PROPERTIES_OFFSET_32;
+	// objc_image_info: version(4) + flags(4)
+	const imageInfo = findObjCSection(sections, "__objc_imageinfo");
+	const imageInfoOffset = imageInfo
+		? (vmaddrToFileOffset(imageInfo.addr, segments) ?? imageInfo.offset)
+		: view.byteLength;
+	const hasClassProperties =
+		imageInfoOffset + 8 <= view.byteLength &&
+		(view.getUint32(imageInfoOffset + 4, le) & IMAGE_INFO_CATEGORY_CLASS_PROPERTIES) !== 0;
 
 	const sectionOffset = vmaddrToFileOffset(catlistSection.addr, segments) ?? catlistSection.offset;
 	const pointerCount = Math.floor(Number(catlistSection.size) / ptrSize);
@@ -1702,6 +1737,18 @@ function parseCategories(
 			le,
 			is64Bit
 		);
+		if (hasClassProperties) {
+			properties.push(
+				...parseClassPropertyListField(
+					view,
+					catFileOffset + classPropertiesOffset,
+					segments,
+					rebaseMap,
+					le,
+					is64Bit
+				)
+			);
+		}
 
 		const protocols = parseProtocolListField(
 			view,
@@ -1812,6 +1859,7 @@ function parseProtocolDetail(
 	const sizeOffset = protoFileOffset + (is64Bit ? PROTOCOL_SIZE_OFFSET_64 : PROTOCOL_SIZE_OFFSET_32);
 	const size = sizeOffset + 4 <= view.byteLength ? view.getUint32(sizeOffset, le) : 0;
 	const extendedTypesOffset = is64Bit ? PROTOCOL_EXTENDED_TYPES_OFFSET_64 : PROTOCOL_EXTENDED_TYPES_OFFSET_32;
+	const classPropertiesOffset = is64Bit ? PROTOCOL_CLASS_PROPERTIES_OFFSET_64 : PROTOCOL_CLASS_PROPERTIES_OFFSET_32;
 	const extendedTypes =
 		size >= extendedTypesOffset + ptrSize
 			? resolveListField(view, protoFileOffset + extendedTypesOffset, segments, rebaseMap, le, is64Bit)
@@ -1835,7 +1883,19 @@ function parseProtocolDetail(
 	return {
 		name,
 		protocols: parseProtocolListField(view, protoFileOffset + protocolsOffset, segments, rebaseMap, le, is64Bit),
-		properties: parsePropertyListField(view, protoFileOffset + propertiesOffset, segments, rebaseMap, le, is64Bit),
+		properties: [
+			...parsePropertyListField(view, protoFileOffset + propertiesOffset, segments, rebaseMap, le, is64Bit),
+			...(size >= classPropertiesOffset + ptrSize
+				? parseClassPropertyListField(
+						view,
+						protoFileOffset + classPropertiesOffset,
+						segments,
+						rebaseMap,
+						le,
+						is64Bit
+					)
+				: [])
+		],
 		instanceMethods: parseMethodsAt(instMethodsOffset, true),
 		classMethods: parseMethodsAt(classMethodsOffset, false),
 		optionalInstanceMethods: parseMethodsAt(optInstMethodsOffset, true),
