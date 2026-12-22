@@ -182,14 +182,25 @@ describe("cachedSwiftSmallStrings", () => {
 		return { cacheDir, binary };
 	}
 
+	/** A scan over the cacheable duration threshold. */
+	function cacheable<T>(scan: () => T): () => T {
+		return () => {
+			const end = performance.now() + 30;
+			while (performance.now() < end) {
+				// Burn enough time to be cached.
+			}
+			return scan();
+		};
+	}
+
 	it("reuses the cached hits when metadata and content hash match", () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
 		let scans = 0;
-		const scan = () => {
+		const scan = cacheable(() => {
 			scans++;
 			return hits;
-		};
+		});
 
 		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
 		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
@@ -203,10 +214,10 @@ describe("cachedSwiftSmallStrings", () => {
 		const secondBuffer = new Uint8Array(16).fill(2).buffer;
 		const replacement: SmallStringHit[] = [{ value: "changed", offset: 12, source: SMALL_STRING_CODE_SOURCE }];
 		let scans = 0;
-		const scan = () => {
+		const scan = cacheable(() => {
 			scans++;
 			return scans === 1 ? hits : replacement;
-		};
+		});
 
 		expect(cachedSwiftSmallStrings(binary, slice, firstBuffer, scan, cacheDir)).toEqual(hits);
 		expect(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir)).toEqual(replacement);
@@ -218,10 +229,10 @@ describe("cachedSwiftSmallStrings", () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
 		let scans = 0;
-		const scan = () => {
+		const scan = cacheable(() => {
 			scans++;
 			return hits;
-		};
+		});
 
 		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
 		fs.utimesSync(binary, new Date(), new Date(Date.now() + 5000));
@@ -233,10 +244,10 @@ describe("cachedSwiftSmallStrings", () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
 		let scans = 0;
-		const scan = () => {
+		const scan = cacheable(() => {
 			scans++;
 			return hits;
-		};
+		});
 
 		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
 		const entry = path.join(cacheDir, fs.readdirSync(cacheDir)[0]!);
@@ -244,6 +255,46 @@ describe("cachedSwiftSmallStrings", () => {
 		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
 		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
 		expect(scans).toBe(2);
+	});
+
+	it("does not cache short scans", () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = () => {
+			scans++;
+			return hits;
+		};
+
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		expect(scans).toBe(2);
+		expect(fs.existsSync(cacheDir)).toBe(false);
+	});
+
+	it("touches a cache entry's mtime at most once per day", () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = cacheable(() => {
+			scans++;
+			return hits;
+		});
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		const entry = path.join(cacheDir, fs.readdirSync(cacheDir)[0]!);
+
+		const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+		fs.utimesSync(entry, hourAgo, hourAgo);
+		const before = fs.statSync(entry).mtimeMs;
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		expect(fs.statSync(entry).mtimeMs).toBe(before);
+
+		const dayAndHourAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+		fs.utimesSync(entry, dayAndHourAgo, dayAndHourAgo);
+		const old = fs.statSync(entry).mtimeMs;
+		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		expect(fs.statSync(entry).mtimeMs).toBeGreaterThan(old);
+		expect(scans).toBe(1);
 	});
 });
 

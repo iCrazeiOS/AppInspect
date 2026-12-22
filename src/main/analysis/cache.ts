@@ -11,13 +11,19 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
 import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../parser/swift-small-strings";
 
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
 
 /** Bump when inline Swift string scanning changes so old cached hits are not reused. */
-const SCAN_CACHE_VERSION = 1;
+const SCAN_CACHE_VERSION = 2;
 const SCAN_CACHE_PREFIX = "scan-";
+const SCAN_CACHE_SUFFIX = ".deflate";
+/** Cache only scans expensive enough that writing the entry is worthwhile. */
+const SCAN_CACHE_MIN_MS = 20;
+/** Touch a cache hit's mtime at most once per day for LRU pruning. */
+const SCAN_CACHE_TOUCH_MS = 24 * 60 * 60 * 1000;
 
 export interface SwiftScanSlice {
 	offset: number;
@@ -53,7 +59,7 @@ function isValidHits(value: unknown, bufferLength: number): value is SmallString
  * slice. The metadata key is only a lookup hint; a cache hit is accepted only
  * when the SHA-256 of the current slice matches the digest stored in the
  * entry. On a metadata miss the slice is not hashed for lookup; it is hashed
- * once to store the new entry.
+ * once to store the new entry if the scan was expensive enough.
  */
 export function cachedSwiftSmallStrings(
 	binaryPath: string,
@@ -77,9 +83,12 @@ export function cachedSwiftSmallStrings(
 			buffer.byteLength
 		].join("\0");
 		const key = crypto.createHash("md5").update(meta).digest("hex");
-		cacheFile = path.join(baseDir, `${SCAN_CACHE_PREFIX}${key}.json`);
+		cacheFile = path.join(baseDir, `${SCAN_CACHE_PREFIX}${key}${SCAN_CACHE_SUFFIX}`);
 		if (fs.existsSync(cacheFile)) {
-			const entry = JSON.parse(fs.readFileSync(cacheFile, "utf8")) as Partial<SwiftScanCacheEntry>;
+			const cacheStat = fs.statSync(cacheFile);
+			const entry = JSON.parse(
+				zlib.inflateRawSync(fs.readFileSync(cacheFile)).toString("utf8")
+			) as Partial<SwiftScanCacheEntry>;
 			if (
 				entry.version === SCAN_CACHE_VERSION &&
 				typeof entry.hash === "string" &&
@@ -87,8 +96,10 @@ export function cachedSwiftSmallStrings(
 			) {
 				hash = crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
 				if (entry.hash === hash) {
-					const now = new Date();
-					fs.utimesSync(cacheFile, now, now);
+					if (Date.now() - cacheStat.mtimeMs >= SCAN_CACHE_TOUCH_MS) {
+						const now = new Date();
+						fs.utimesSync(cacheFile, now, now);
+					}
 					return entry.hits;
 				}
 			}
@@ -97,25 +108,36 @@ export function cachedSwiftSmallStrings(
 		// Missing/corrupt cache entries fall through to a fresh scan.
 	}
 
+	const scanStart = performance.now();
 	const hits = scan();
+	const scanMs = performance.now() - scanStart;
 	if (cacheFile !== null) {
-		try {
-			hash ??= crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
-			const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
-			fs.mkdirSync(baseDir, { recursive: true });
-			const temp = `${cacheFile}-tmp-${crypto.randomUUID()}`;
+		if (scanMs >= SCAN_CACHE_MIN_MS) {
 			try {
-				fs.writeFileSync(temp, JSON.stringify(payload));
-				fs.renameSync(temp, cacheFile);
-			} finally {
+				hash ??= crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+				const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
+				const compressed = zlib.deflateRawSync(JSON.stringify(payload));
+				fs.mkdirSync(baseDir, { recursive: true });
+				const temp = `${cacheFile}-tmp-${crypto.randomUUID()}`;
 				try {
-					fs.rmSync(temp, { force: true });
-				} catch {
-					/* best-effort */
+					fs.writeFileSync(temp, compressed);
+					fs.renameSync(temp, cacheFile);
+				} finally {
+					try {
+						fs.rmSync(temp, { force: true });
+					} catch {
+						/* best-effort */
+					}
 				}
+			} catch {
+				// Cache writes are best-effort.
 			}
-		} catch {
-			// Cache writes are best-effort.
+		} else {
+			try {
+				if (fs.existsSync(cacheFile)) fs.rmSync(cacheFile, { force: true });
+			} catch {
+				// Ignore stale entries that cannot be removed.
+			}
 		}
 	}
 	return hits;
