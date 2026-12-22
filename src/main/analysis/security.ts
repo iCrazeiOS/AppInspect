@@ -375,7 +375,7 @@ function isAssetJSON(content: string): boolean {
  * Scans line-by-line to prevent greedy patterns (e.g. URL-with-credentials)
  * from spanning across unrelated content and producing false positives.
  */
-export function scanBundleFileContents(files: BundleFileEntry[]): SecurityFinding[] {
+export function scanBundleFileContents(files: Iterable<BundleFileEntry>): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>(); // dedupe by category+message+evidence+source
 	const budget: SecretScanBudget = { base64Decodes: MAX_BUNDLE_BASE64_DECODES };

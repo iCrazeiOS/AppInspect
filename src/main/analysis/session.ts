@@ -64,7 +64,7 @@ import {
 	buildAnalysisResult,
 	yieldToEventLoop
 } from "./binary-pipeline";
-import { extractLocalisationStrings, type PlistCache, readBundleFiles } from "./bundle-files";
+import { extractLocalisationStrings, type PlistCache, scanBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
 import {
 	assembleBinaryList,
@@ -756,10 +756,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(appBundlePath, plists);
-				if (bundleFiles.length > 0) {
-					bundleFindings = scanBundleFileContents(bundleFiles);
-				}
+				bundleFindings = scanBundleFiles(appBundlePath, plists);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Bundle file scan error: ${msg}`);
@@ -1095,7 +1092,7 @@ export class AnalysisSession {
 			progressCallback("Scanning package files...", 80);
 			await yieldToEventLoop();
 			packageFindings = [
-				...scanBundleFileContents(readBundleFiles(extraction.dataDir, plists)),
+				...scanBundleFiles(extraction.dataDir, plists),
 				...findBundleDebugArtifacts(extraction.dataDir)
 			];
 		}
@@ -1359,10 +1356,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(bundleRoot, plists);
-				if (bundleFiles.length > 0) {
-					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), bundleRoot, bundlePath);
-				}
+				bundleFindings = locateInBundle(scanBundleFiles(bundleRoot, plists), bundleRoot, bundlePath);
 			} catch {
 				// Non-critical
 			}
@@ -1549,10 +1543,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 80);
 			await yieldToEventLoop();
 			try {
-				const bundleFiles = readBundleFiles(libraryDir, plists);
-				if (bundleFiles.length > 0) {
-					bundleFindings = locateInBundle(scanBundleFileContents(bundleFiles), libraryDir, xcframeworkPath);
-				}
+				bundleFindings = locateInBundle(scanBundleFiles(libraryDir, plists), libraryDir, xcframeworkPath);
 			} catch {
 				// Non-critical
 			}

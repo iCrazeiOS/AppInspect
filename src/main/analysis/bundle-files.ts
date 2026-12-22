@@ -8,13 +8,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import type { LocalisationString } from "../../shared/types";
+import type { LocalisationString, SecurityFinding } from "../../shared/types";
 import { decodeBomText, parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
 import { withoutAsar } from "../util/no-asar";
 import { readDirSorted } from "../util/read-dir";
 import type { BundleFileEntry } from "./security";
-import { isScannableFile } from "./security";
+import { isScannableFile, scanBundleFileContents } from "./security";
 
 function getBundleSizeLimits(): { maxTotal: number; maxSingle: number } {
 	const settings = loadSettings();
@@ -56,15 +56,19 @@ function hasBinaryContent(buf: Buffer): boolean {
 }
 
 export function readBundleFiles(appBundlePath: string, plists: PlistCache = new Map()): BundleFileEntry[] {
-	return withoutAsar(() => readFiles(appBundlePath, plists));
+	return withoutAsar(() => [...readFiles(appBundlePath, plists)]);
 }
 
-function readFiles(appBundlePath: string, plists: PlistCache): BundleFileEntry[] {
-	const files: BundleFileEntry[] = [];
+/** Scan the files `readBundleFiles` returns, holding only one in memory at a time. */
+export function scanBundleFiles(appBundlePath: string, plists: PlistCache = new Map()): SecurityFinding[] {
+	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists)));
+}
+
+function* readFiles(appBundlePath: string, plists: PlistCache): Generator<BundleFileEntry> {
 	let totalSize = 0;
 	const { maxTotal, maxSingle } = getBundleSizeLimits();
 
-	function walk(dir: string): void {
+	function* walk(dir: string): Generator<BundleFileEntry> {
 		if (totalSize >= maxTotal) return;
 
 		let entries: fs.Dirent[];
@@ -83,7 +87,7 @@ function readFiles(appBundlePath: string, plists: PlistCache): BundleFileEntry[]
 				if (entry.name === "Frameworks" || entry.name === "PlugIns" || entry.name === "_CodeSignature") {
 					continue;
 				}
-				walk(fullPath);
+				yield* walk(fullPath);
 				continue;
 			}
 
@@ -91,12 +95,12 @@ function readFiles(appBundlePath: string, plists: PlistCache): BundleFileEntry[]
 
 			if (!isScannableFile(entry.name)) continue;
 
+			let content: string;
 			try {
 				const stat = fs.statSync(fullPath);
 				if (stat.size === 0 || stat.size > maxSingle) continue;
 
 				const rawBuf = fs.readFileSync(fullPath);
-				let content: string;
 
 				// Try parsing plists (.plist, .strings can be binary or XML plist format)
 				const parsed = parsePlist(fullPath, rawBuf, plists);
@@ -109,17 +113,15 @@ function readFiles(appBundlePath: string, plists: PlistCache): BundleFileEntry[]
 					content = rawBuf.toString("utf-8");
 				}
 
-				const relativePath = path.relative(appBundlePath, fullPath).replace(/\\/g, "/");
-				files.push({ relativePath, content });
 				totalSize += stat.size;
 			} catch {
-				// Skip unreadable files
+				continue; // Skip unreadable files
 			}
+			yield { relativePath: path.relative(appBundlePath, fullPath).replace(/\\/g, "/"), content };
 		}
 	}
 
-	walk(appBundlePath);
-	return files;
+	yield* walk(appBundlePath);
 }
 
 // ── Localisation string extraction ──────────────────────────────────
