@@ -263,6 +263,17 @@ const WEB_PREFERENCE_PATTERNS: ElectronCheck[] = [
 ];
 
 /**
+ * Names of the preferences in a text, found in one pass. Longer names come first
+ * so `nodeIntegration` does not hide them; every pattern above starts at a word boundary too.
+ */
+const WEB_PREFERENCE_NAMES = new RegExp(
+	`\\b(?:${WEB_PREFERENCE_PATTERNS.map((check) => check.name)
+		.sort((a, b) => b.length - a.length)
+		.join("|")})`,
+	"g"
+);
+
+/**
  * `<webview>` markup. Names deliberately match the JS checks so the
  * nodeIntegration + contextIsolation combo also fires for markup.
  */
@@ -1027,8 +1038,9 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 
 		const matches = new Map<string, MatchedCheck>();
 		// Looking for the name first is far quicker than running every pattern on large bundles
+		const names = new Set(file.content.match(WEB_PREFERENCE_NAMES));
 		const checks = [
-			...WEB_PREFERENCE_PATTERNS.filter((check) => file.content.includes(check.name)),
+			...WEB_PREFERENCE_PATTERNS.filter((check) => names.has(check.name)),
 			...(/<webview/i.test(file.content) ? WEBVIEW_PATTERNS : [])
 		];
 		for (const check of checks) {
@@ -1126,7 +1138,9 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 		}
 
 		// A port on its own is loopback-only. Only a non-loopback address is remote RCE.
-		const port = firstUncommentedMatch(file, DEBUG_PORT_PATTERN);
+		const port = file.content.includes("remote-debugging-port")
+			? firstUncommentedMatch(file, DEBUG_PORT_PATTERN)
+			: null;
 		if (port) {
 			// Minified bundles are single-line, so correlate by character distance.
 			const address = nearestUncommentedMatch(file, DEBUG_ADDRESS_PATTERN, port.index, DEBUG_ADDRESS_RANGE);
