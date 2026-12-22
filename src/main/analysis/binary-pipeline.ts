@@ -805,9 +805,11 @@ async function runBinaryAnalysis(
 					try {
 						hits = scanSmallStrings();
 					} catch (err) {
+						// Everything else is already complete, so keep it
 						const msg = err instanceof Error ? err.message : String(err);
 						errors.push(`String extraction error: ${msg}`);
-						throw err;
+						console.error(`[AppInspect] Inline string scan failed: ${msg}`);
+						return;
 					}
 					const merged = strings.map((entry) => ({ ...entry }));
 					mergeSwiftSmallStringHits(merged, hits);

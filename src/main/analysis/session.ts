@@ -144,8 +144,6 @@ export class AnalysisSession {
 		promise: Promise<void> | null;
 		timer: ReturnType<typeof setTimeout> | null;
 	} | null = null;
-	/** Sticky failure from deferred work, rethrown to later consumers. */
-	private deferredError: unknown = null;
 	/** Set on session close so background work does not start and late results are ignored. */
 	private disposed = false;
 
@@ -190,27 +188,19 @@ export class AnalysisSession {
 		if (!work || work.promise || work.timer !== null || this.disposed) return;
 		work.timer = setTimeout(() => {
 			work.timer = null;
-			if (this.deferredWork === work) this.runDeferredWork(work);
+			if (this.deferredWork === work) void this.runDeferredWork(work);
 		}, 0);
 	}
 
-	/**
-	 * Wait for deferred work to finish. Consumers that read strings, security,
-	 * hooks, or exports call this first; failures reject and stay surfaced.
-	 */
+	/** Wait for deferred work to finish. Consumers that read strings, security, hooks, or exports call this first. */
 	async ensureComplete(): Promise<void> {
 		const work = this.deferredWork;
-		if (work) {
-			if (!work.promise) {
-				if (work.timer !== null) {
-					clearTimeout(work.timer);
-					work.timer = null;
-				}
-				this.runDeferredWork(work);
-			}
-			await work.promise;
+		if (!work) return;
+		if (work.timer !== null) {
+			clearTimeout(work.timer);
+			work.timer = null;
 		}
-		if (this.deferredError) throw this.deferredError;
+		await this.runDeferredWork(work);
 	}
 
 	/** Stop background work that has not started and ignore any in-flight completion. */
@@ -222,23 +212,19 @@ export class AnalysisSession {
 	}
 
 	private runDeferredWork(work: NonNullable<AnalysisSession["deferredWork"]>): Promise<void> {
-		if (work.promise) return work.promise;
-		const promise = (async () => {
-			if (this.disposed) return;
-			await work.complete();
-			if (this.disposed || this.deferredWork !== work) return;
-			this.applyCompletedBinaryResult(work.binaryResult);
-			if (this.deferredWork === work) this.deferredWork = null;
-		})();
-		work.promise = promise;
-		promise.then(undefined, (err) => {
-			this.deferredError = err;
-			if (!this.disposed) {
+		work.promise ??= (async () => {
+			try {
+				await work.complete();
+				if (this.deferredWork === work) this.applyCompletedBinaryResult(work.binaryResult);
+			} catch (err) {
+				// The rest of the analysis stands without the deferred strings
 				const message = err instanceof Error ? err.message : String(err);
 				console.error(`[AppInspect] Deferred inline string scan failed: ${message}`);
+			} finally {
+				if (this.deferredWork === work) this.deferredWork = null;
 			}
-		});
-		return promise;
+		})();
+		return work.promise;
 	}
 
 	/** Refresh the active result after deferred inline strings (and dependent fields) complete. */
@@ -1707,7 +1693,6 @@ export class AnalysisSession {
 	): Promise<AnalysisResult> {
 		if (this.deferredWork?.timer != null) clearTimeout(this.deferredWork.timer);
 		this.deferredWork = null;
-		this.deferredError = null;
 		const fileType = detectFileType(filePath);
 
 		switch (fileType) {

@@ -2,9 +2,10 @@
  * Tests for deferred inline Swift small-string scanning (GUI lazy mode).
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import * as smallStrings from "../../parser/swift-small-strings";
 import { AnalysisSession } from "../session";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-lazy-inline-strings-test");
@@ -141,6 +142,25 @@ describe("deferred inline Swift string scanning", () => {
 		const resolved = await session.resolveBinary(0);
 		expect(resolved.result.strings.map((s) => s.value)).toContain("mongodb://abc");
 		expect(resolved.result.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
+	});
+
+	it("keeps the rest of the analysis when the deferred scan fails", async () => {
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		await session.analyseMachO(TEST_FILE, () => {});
+		const log = spyOn(console, "error").mockImplementation(() => {});
+		const scan = spyOn(smallStrings, "scanSwiftSmallStrings").mockImplementation(() => {
+			throw new Error("scan failed");
+		});
+		try {
+			await session.ensureComplete();
+			expect(scan).toHaveBeenCalled();
+		} finally {
+			scan.mockRestore();
+			log.mockRestore();
+		}
+		await session.ensureComplete();
+		expect(session.getResult()!.strings.map((s) => s.value)).toEqual(["baseMarker", "sharedInline"]);
 	});
 
 	it("does not start deferred work after dispose", async () => {
