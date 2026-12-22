@@ -13,128 +13,35 @@ import type {
 	VersionDiff
 } from "../../shared/diff";
 import { countItems, DIFF_CHANGES, totalCount } from "../../shared/diff";
+import {
+	CHANGE_LABELS,
+	describeValue,
+	formatSizeChange,
+	isFullSignature,
+	isGarbled,
+	listNames,
+	PLAIN_KINDS,
+	printable,
+	SECTION_TITLES,
+	shorten
+} from "../../shared/diff-format";
 import { formatCount, formatSize, plural } from "../../shared/format";
 import type { SectionName } from "../../shared/ipc-types";
-import type { PlistValue } from "../../shared/types";
 
 /** Entries listed for each kind of change in a section. */
 const MAX_ITEMS = 20;
 const MAX_MEMBERS = 8;
-/** Sets of look-alikes listed, and the names from each side of one. */
+/** Sets of look-alikes listed. */
 const MAX_GROUPS = 5;
-const MAX_NAMES = 3;
 /** Names of types and members listed among the strings before they are only counted. */
 const MAX_METADATA_NAMES = 5;
-const MAX_VALUE_LENGTH = 160;
-
-const SECTION_TITLES: Record<SectionName, string> = {
-	overview: "Overview",
-	strings: "Strings",
-	headers: "Headers",
-	libraries: "Libraries",
-	symbols: "Symbols",
-	objc: "Objective-C",
-	swift: "Swift",
-	entitlements: "Entitlements",
-	infoPlist: "Info.plist",
-	electron: "Electron",
-	hooks: "Hooks",
-	security: "Security",
-	files: "Files",
-	size: "Size"
-};
 
 const MARKS: Record<DiffChange, string> = { added: "+", removed: "-", changed: "~", renamed: ">", unpaired: "?" };
-
-const CHANGE_LABELS: Record<DiffChange, string> = {
-	added: "added",
-	removed: "removed",
-	changed: "changed",
-	renamed: "likely renamed",
-	unpaired: "renamed but can't be paired"
-};
-
-/** Names come from the files compared, so must not be able to control the terminal. */
-function printable(text: string): string {
-	return text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
-}
-
-function isGarbled(text: string): boolean {
-	return /[\ufffd\p{Co}\p{Cn}]|(?![\t\n\r])\p{Cc}/u.test(text);
-}
-
-function shorten(text: string, length = MAX_VALUE_LENGTH): string {
-	const characters = [...printable(text.slice(0, length * 2))];
-	return characters.length > length ? `${characters.slice(0, length).join("")}…` : characters.join("");
-}
 
 function describeCounts(counts: DiffCounts): string {
 	return DIFF_CHANGES.filter((change) => counts[change] > 0)
 		.map((change) => `${counts[change].toLocaleString()} ${CHANGE_LABELS[change]}`)
 		.join(", ");
-}
-
-function formatValue(value: PlistValue): string {
-	if (typeof value !== "object") return shorten(String(value));
-	return shorten(JSON.stringify(value));
-}
-
-function isDictionary(value: PlistValue | undefined): value is { [key: string]: PlistValue } {
-	return typeof value === "object" && !Array.isArray(value);
-}
-
-function formatSizeChange(before: number, after: number): string {
-	const delta = after - before;
-	return `${formatSize(before)} → ${formatSize(after)} (${delta < 0 ? "-" : "+"}${formatSize(Math.abs(delta))})`;
-}
-
-/** What follows the name of an entry: its value, or how it changed. */
-function describeValue(section: SectionName, { kind, before, after, change }: DiffItem): string {
-	const isSize = section === "size" || kind === "file" || kind === "archived file";
-	if (isSize && typeof (before ?? after) === "number") {
-		if (typeof before === "number" && typeof after === "number") {
-			return before === after ? `contents changed (${formatSize(after)})` : formatSizeChange(before, after);
-		}
-		return formatSize(Number(before ?? after));
-	}
-	if (section === "security" && isDictionary(before ?? after)) {
-		if (isDictionary(before) && isDictionary(after)) return describeFields(before, after);
-		const { severity, evidence } = (before ?? after) as { [key: string]: PlistValue };
-		return `${formatValue(evidence ?? "")} [${formatValue(severity ?? "")}]`;
-	}
-	if (before !== undefined && after !== undefined) {
-		if (isDictionary(before) && isDictionary(after)) return describeFields(before, after);
-		return `${formatValue(before)} → ${formatValue(after)}`;
-	}
-	const value = before ?? after;
-	if (value === undefined || value === "") return "";
-	if (section === "libraries" && isDictionary(value)) {
-		return `${formatValue(value.version ?? "")}${value.weak ? ", weak" : ""}`;
-	}
-	return change === "changed"
-		? `${before === undefined ? "" : formatValue(before)} → ${formatValue(value)}`
-		: formatValue(value);
-}
-
-/** Only the fields of a value that differ. */
-function describeFields(before: { [key: string]: PlistValue }, after: { [key: string]: PlistValue }): string {
-	const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
-	return keys
-		.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-		.map((key) => `${printable(key)} ${formatValue(before[key] ?? "none")} → ${formatValue(after[key] ?? "none")}`)
-		.join(", ");
-}
-
-/** Kinds that say nothing the section title does not. */
-const PLAIN_KINDS = new Set([
-	...["string", "library", "entitlement", "key", "file", "archived file"],
-	...["build", "signature", "package", "electron", "total", "module"]
-]);
-
-function listNames(names: readonly string[] = []): string {
-	const shown = names.slice(0, MAX_NAMES).map((name) => shorten(name));
-	const rest = names.length - shown.length;
-	return `${shown.join(", ")}${rest > 0 ? ` and ${rest.toLocaleString()} more` : ""}`;
 }
 
 function formatItem(section: SectionName, item: DiffItem): string {
@@ -154,8 +61,7 @@ function formatItem(section: SectionName, item: DiffItem): string {
 	const repeats = count > 1 ? ` ×${count.toLocaleString()}` : "";
 	const source = item.source ? ` (in ${shorten(item.source)})` : "";
 	const value = describeValue(section, item);
-	// An Objective-C signature spells the name out already
-	if (/^[-+]/.test(item.name) && item.kind.endsWith("method") && value.startsWith(item.name[0]!)) {
+	if (isFullSignature(item, value)) {
 		return `${MARKS[item.change]} ${kind}${value}${repeats}`;
 	}
 	return `${MARKS[item.change]} ${kind}${oldName}${name}${repeats}${source}${value && `: ${value}`}`;
