@@ -462,7 +462,7 @@ export function scanBundleFileContents(files: Iterable<BundleFileEntry>): Securi
 // ── Public API ──
 
 // iOS-family platforms (from LC_BUILD_VERSION)
-const IOS_PLATFORMS = new Set([2, 3, 4, 7, 8, 9, 11, 12]); // iOS, tvOS, watchOS, simulators, visionOS
+export const IOS_PLATFORMS = new Set([2, 3, 4, 7, 8, 9, 11, 12]); // iOS, tvOS, watchOS, simulators, visionOS
 
 export interface SecurityScanParams {
 	strings: StringEntry[];
@@ -941,7 +941,7 @@ export function dedupeAndCapFindings(findings: SecurityFinding[]): SecurityFindi
 		// Cross-file collapse is only safe for credentials: the same token is the
 		// same remediation. Electron/webPreferences/debug findings are per-file
 		// evidence, so keep their source in the key.
-		const source = finding.category === "credential-leak" ? "" : (finding.source ?? "");
+		const source = finding.category === "credential-leak" ? "" : (finding.path ?? finding.source ?? "");
 		const key = `${finding.category}|${message}|${normalizeEvidence(finding.evidence)}|${source}`;
 		if (seen.has(key)) continue;
 		seen.add(key);

@@ -85,6 +85,7 @@ import { discoverFolderBinaries } from "./folder";
 import { detectAppFrameworks } from "./framework-detection";
 import { type HexReadResult, readHexAt, searchHexInFile } from "./hex";
 import { buildLibraryGraph } from "./library-graph";
+import { checkPrivacyManifests } from "./privacy-manifest";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
 import { adjustElectronHardeningFindings, dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
@@ -783,6 +784,16 @@ export class AnalysisSession {
 				const msg = err instanceof Error ? err.message : String(err);
 				errors.push(`Debug artifact scan error: ${msg}`);
 			}
+
+			bundleArtifactFindings.push(
+				...(await checkPrivacyManifests(
+					binaries,
+					appBundlePath,
+					binaryResult.buildVersion?.platform,
+					list,
+					this.preferredArch ?? undefined
+				))
+			);
 		}
 
 		// Step 14b: Extract localisation strings from .lproj directories
@@ -1389,6 +1400,16 @@ export class AnalysisSession {
 			} catch {
 				// Non-critical
 			}
+
+			bundleArtifactFindings.push(
+				...(await checkPrivacyManifests(
+					binaries,
+					bundlePath,
+					binaryResult.buildVersion?.platform,
+					list,
+					this.preferredArch ?? undefined
+				))
+			);
 		}
 
 		// Detect an Electron bundle and scan app.asar.

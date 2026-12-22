@@ -15,7 +15,9 @@ import type {
 	LinkedLibrary
 } from "../../shared/types";
 import type { BinaryInfo } from "../ipa/extractor";
+import type { LoadCommandsResult } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
+import type { MachOFile } from "../parser/macho";
 import { parseFatHeader, parseMachOHeader, readForFatHeader } from "../parser/macho";
 import { readFileRange } from "../util/read-range";
 
@@ -45,41 +47,49 @@ function isTweakDep(libName: string): boolean {
 }
 
 /**
- * Lightweight: read a binary and parse only its load commands to extract
- * linked libraries. Skips strings, symbols, ObjC, signatures, etc.
+ * Lightweight: read one slice of a binary and parse only its load commands.
+ * Skips strings, symbols, ObjC, signatures, etc. Null when it is not a Mach-O;
+ * throws when the file cannot be read.
  */
+export function readLoadCommands(
+	binaryPath: string,
+	preferredArch?: ArchPreference
+): { buffer: ArrayBuffer; machO: MachOFile; loadCommands: LoadCommandsResult } | null {
+	let { buffer, isHeaderOnly } = readForFatHeader(binaryPath);
+
+	// Handle fat binary — use the requested slice, else arm64, else first arch
+	const fatResult = parseFatHeader(buffer);
+	if (fatResult.ok) {
+		const requested = preferredArch ? fatResult.data.find((a) => archMatches(a, preferredArch)) : undefined;
+		const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
+		const arch = requested ?? arm64 ?? fatResult.data[0];
+		if (arch && arch.offset > 0) {
+			buffer = readFileRange(binaryPath, arch.offset, arch.size);
+		} else if (isHeaderOnly) {
+			buffer = readFileRange(binaryPath);
+		}
+	}
+
+	const headerResult = parseMachOHeader(buffer, 0);
+	if (!headerResult.ok) return null;
+
+	const machO = headerResult.data;
+	const headerSize = machO.is64Bit ? 32 : 28;
+	const lcOffset = machO.offset + headerSize;
+	const loadCommands = parseLoadCommands(
+		buffer,
+		lcOffset,
+		machO.header.ncmds,
+		machO.header.sizeofcmds,
+		machO.littleEndian
+	);
+	return { buffer, machO, loadCommands };
+}
+
+/** The libraries a binary links; empty when it cannot be parsed. */
 function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPreference): LinkedLibrary[] {
 	try {
-		let { buffer, isHeaderOnly } = readForFatHeader(binaryPath);
-
-		// Handle fat binary — use the requested slice, else arm64, else first arch
-		const fatResult = parseFatHeader(buffer);
-		if (fatResult.ok) {
-			const requested = preferredArch ? fatResult.data.find((a) => archMatches(a, preferredArch)) : undefined;
-			const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
-			const arch = requested ?? arm64 ?? fatResult.data[0];
-			if (arch && arch.offset > 0) {
-				buffer = readFileRange(binaryPath, arch.offset, arch.size);
-			} else if (isHeaderOnly) {
-				buffer = readFileRange(binaryPath);
-			}
-		}
-
-		const headerResult = parseMachOHeader(buffer, 0);
-		if (!headerResult.ok) return [];
-
-		const machO = headerResult.data;
-		const headerSize = machO.is64Bit ? 32 : 28;
-		const lcOffset = machO.offset + headerSize;
-		const lcResult = parseLoadCommands(
-			buffer,
-			lcOffset,
-			machO.header.ncmds,
-			machO.header.sizeofcmds,
-			machO.littleEndian
-		);
-
-		return lcResult.libraries.map((lib) => ({
+		return (readLoadCommands(binaryPath, preferredArch)?.loadCommands.libraries ?? []).map((lib) => ({
 			name: lib.name,
 			currentVersion: lib.currentVersion,
 			compatVersion: lib.compatVersion,
