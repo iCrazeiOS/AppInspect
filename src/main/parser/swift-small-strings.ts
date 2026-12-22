@@ -165,7 +165,6 @@ function scanCode(
 	const wordSize = isArm64_32 ? 4 : 8;
 	const scratch = new Uint8Array(isArm64_32 ? SIZE_32 : SIZE);
 	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
-	const tagShift = isArm64_32 ? 8n : 56n;
 	const seen = new Set<string>();
 
 	const readWords = (at: number | null, size: number, offset: number): Known[] | null => {
@@ -176,21 +175,21 @@ function scanCode(
 		}));
 	};
 	const isTagByte = (byte: bigint): boolean => (Number(byte & 0xffn) & TAG_MASK) === TAG_VALUE;
+	const tagMask = isArm64_32 ? BigInt(TAG_MASK) << 8n : BigInt(TAG_MASK) << 56n;
+	const tagValue = isArm64_32 ? BigInt(TAG_VALUE) << 8n : BigInt(TAG_VALUE) << 56n;
 	const options: TrackerOptions = {
 		argumentRegisters: isX86 ? X86_64_ARGUMENTS : ARM64_ARGUMENTS,
 		resultRegisters: isX86 ? X86_64_RESULTS : ARM64_ARGUMENTS,
 		frameRegisters: isX86 ? X86_64_FRAME : ARM64_FRAME,
 		functionStarts:
-			functionStarts.length > 0
-				? new Set(functionStarts.map((addr) => start + Number(addr - textAddr)))
-				: undefined,
+			functionStarts.length > 0 ? functionStarts.map((addr) => start + Number(addr - textAddr)) : undefined,
 		minimumConstant: isArm64_32 ? 0n : 0x100n,
 		isCalleeSaved: isX86 ? isX86CalleeSaved : isArm64CalleeSaved,
 		wordSize,
 		wordCount: isArm64_32 ? 3 : 2,
-		isTag: (word) => isTagByte(word >> tagShift),
+		isTag: (word) => (word & tagMask) === tagValue,
 		// The arm64_32 tag is also built or stored on its own
-		mayBuildTag: (value) => isTagByte(value >> tagShift) || (isArm64_32 && isTagByte(value)),
+		mayBuildTag: (value) => (value & tagMask) === tagValue || (isArm64_32 && isTagByte(value)),
 		onWords: (words, offset) => {
 			for (const [i, word] of words.entries()) writeWord(scratch, i * wordSize, word, wordSize);
 			const value = decode(scratch, 0);

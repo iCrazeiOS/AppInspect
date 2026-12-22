@@ -48,6 +48,8 @@ interface Slot {
 	size: number;
 	/** Part of a value already seen or written before a call, so not to be joined with later stores. */
 	isSettled?: boolean;
+	/** Clobber generation the slot was written in. */
+	epoch: number;
 }
 
 export interface TrackerOptions {
@@ -67,8 +69,8 @@ export interface TrackerOptions {
 	minimumConstant: bigint;
 	/** Registers that address the stack frame, whose contents a call leaves alone. */
 	frameRegisters: readonly number[];
-	/** Offsets at which functions start, when known. */
-	functionStarts?: ReadonlySet<number>;
+	/** Sorted offsets at which functions start, when known. */
+	functionStarts?: readonly number[];
 }
 
 /** How an instruction leaves the straight line. */
@@ -104,7 +106,9 @@ const MAX_ARRIVALS = 1000;
 const MAX_SELECT_DEPTH = 8;
 
 /** Flows after which the next instruction runs too. */
-const FALLS_THROUGH: ReadonlySet<Flow> = new Set<Flow>(["next", "call", "branch"]);
+function fallsThrough(flow: Flow): boolean {
+	return flow === "next" || flow === "call" || flow === "branch";
+}
 
 export class ConstantTracker {
 	/** Set by the decoder for the instruction just applied. */
@@ -138,7 +142,11 @@ export class ConstantTracker {
 	private table: ConstantTracker | undefined;
 	/** Whether there is anything to forget. */
 	private isDirty = false;
+	private epoch = 0;
+	private slotsBorrowed = false;
+	private slotsInnerShared = false;
 	private readonly callerSaved: readonly number[];
+	private readonly preserved: readonly number[];
 	/** Whether any register holds a constant worth following a branch for. */
 	private hasConstants = false;
 	/** Whether a tag may be held, i.e. whether anything could be offered. */
@@ -155,9 +163,17 @@ export class ConstantTracker {
 		/** Tracker to copy the state of. */
 		source?: ConstantTracker
 	) {
-		this.callerSaved = source?.callerSaved ?? callerSavedRegisters(options);
-		if (source) this.adopt(source);
-		else this.restart();
+		if (source) {
+			this.callerSaved = source.callerSaved;
+			this.preserved = source.preserved;
+			this.adopt(source);
+		} else {
+			const registerSets = REGISTER_SETS.get(options) ?? buildRegisterSets(options);
+			REGISTER_SETS.set(options, registerSets);
+			this.callerSaved = registerSets.callerSaved;
+			this.preserved = registerSets.preserved;
+			this.restart();
+		}
 	}
 
 	get(register: number): Known | undefined {
@@ -171,8 +187,15 @@ export class ConstantTracker {
 		if (this.partials.size > 0) this.partials.delete(register);
 		if (!known) return;
 		this.isDirty = true;
-		if (!this.hasConstants) this.hasConstants = anyValue(known.constant, (v) => v >= this.options.minimumConstant);
-		if (!this.active) this.active = this.holdsTagPart(known.constant);
+		const constant = known.constant;
+		if (!this.hasConstants) {
+			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
+			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
+		}
+		if (!this.active) {
+			if (typeof constant === "bigint") this.active = this.options.mayBuildTag(constant);
+			else this.active = this.holdsTagPart(constant);
+		}
 	}
 
 	/** Set `register` to `known`, which is the value of `source` plus `delta`. */
@@ -277,13 +300,35 @@ export class ConstantTracker {
 		return known !== undefined || this.slots.has(this.origins[base]!);
 	}
 
+	/** Make the outer slot map writable, cloning it if it is shared. */
+	private ownOuterSlots(): Map<number, Map<number, Slot>> {
+		if (this.slotsBorrowed) {
+			this.slots = new Map(this.slots);
+			this.slotsBorrowed = false;
+		}
+		return this.slots;
+	}
+
+	/** Make the slot maps writable, cloning borrowed maps. */
+	private ownWritableSlots(): Map<number, Map<number, Slot>> {
+		let slots = this.ownOuterSlots();
+		if (this.slotsInnerShared) {
+			const copy = new Map<number, Map<number, Slot>>();
+			for (const [origin, inner] of slots) copy.set(origin, new Map(inner));
+			this.slots = slots = copy;
+			this.slotsInnerShared = false;
+		}
+		return slots;
+	}
+
 	/** Record a store of consecutive pieces of `size` bytes, and offer the values it completes. */
 	store(base: number, offset: number, size: number, pieces: (Known | undefined)[]): void {
 		const displacement = this.displacements[base]! + offset;
-		let slots = this.slots.get(this.origins[base]!);
+		const allSlots = this.ownWritableSlots();
+		let slots = allSlots.get(this.origins[base]!);
 		if (!slots) {
 			slots = new Map();
-			this.slots.set(this.origins[base]!, slots);
+			allSlots.set(this.origins[base]!, slots);
 		}
 		if (slots.size > 0) {
 			for (let at = displacement + 1 - MAX_SLOT_SIZE; at < displacement + pieces.length * size; at++) {
@@ -291,7 +336,7 @@ export class ConstantTracker {
 			}
 		}
 		pieces.forEach((known, i) => {
-			if (known) slots.set(displacement + i * size, { known, size });
+			if (known) slots.set(displacement + i * size, { known, size, epoch: this.epoch });
 		});
 
 		const { wordSize, wordCount } = this.options;
@@ -299,13 +344,13 @@ export class ConstantTracker {
 		const valueSize = wordSize * wordCount;
 		for (let at = displacement + size - valueSize; at < displacement + pieces.length * size; at += size) {
 			const words = Array.from({ length: wordCount }, (_, i) =>
-				readSlots(slots, at + i * wordSize, wordSize, true)
+				readSlots(slots, at + i * wordSize, wordSize, this.epoch)
 			);
 			if (this.offer(words)) {
 				for (let i = 0; i < valueSize; i++) {
 					const slot = slots.get(at + i);
 					if (!slot) continue;
-					slot.isSettled = true;
+					if (!slot.isSettled) slots.set(at + i, { ...slot, isSettled: true });
 					if (slot.known.source) slot.known.source.isUsed = true;
 				}
 			}
@@ -340,22 +385,31 @@ export class ConstantTracker {
 	 * unconditional one starts afresh, so words always meet on a path that can run.
 	 */
 	run(): void {
+		const starts = this.options.functionStarts;
+		let startIndex = 0;
+		if (starts) {
+			while (startIndex < starts.length && starts[startIndex]! < this.start) startIndex++;
+		}
 		for (let offset = this.start; offset < this.end; ) {
 			const next = this.apply(offset);
-			const { flow } = this;
-			const isFunctionStart = this.options.functionStarts?.has(next) ?? false;
+			const flow = this.flow;
+			if (starts) {
+				while (startIndex < starts.length && starts[startIndex]! < next) startIndex++;
+			}
+			const isFunctionStart = starts !== undefined && starts[startIndex] === next;
 			const { zeroTest } = this;
 			if (flow === "jump" || flow === "branch") this.follow(next);
 			// Without function starts, the end of the cases of a jump table is unknown
-			else if (flow === "table" && this.options.functionStarts) this.table = this.fork();
+			else if (flow === "table" && starts) this.table = this.fork();
 			if (zeroTest && !zeroTest.isZeroAtTarget) this.setZero(zeroTest.register, next);
 			if (isFunctionStart) {
 				this.table = undefined;
-				this.arrivals.clear();
+				if (this.arrivals.size > 0) this.arrivals.clear();
 			}
 			if (flow === "call") this.clobber();
-			if (isFunctionStart || !FALLS_THROUGH.has(flow)) this.reset();
-			if (!FALLS_THROUGH.has(flow)) this.arrive(next);
+			const falls = fallsThrough(flow);
+			if (isFunctionStart || !falls) this.reset();
+			if (!falls) this.arrive(next);
 			offset = next;
 		}
 	}
@@ -384,7 +438,28 @@ export class ConstantTracker {
 	private isInline(start: number): boolean {
 		const cached = this.inlineEnds.get(start);
 		if (cached !== undefined) return cached !== null;
-		const probe = new ConstantTracker(this.options, this.step, this.start, this.end);
+		if (!this.isInRange(start)) {
+			this.inlineEnds.set(start, null);
+			return false;
+		}
+		let probe = INLINE_PROBES.get(this.inlineEnds);
+		if (probe) {
+			probe.restart();
+			probe.flow = "next";
+			probe.target = 0;
+			probe.zeroTest = undefined;
+			probe.table = undefined;
+			if (probe.arrivals.size > 0) probe.arrivals.clear();
+			probe.writes = 0;
+			probe.flags.id = 0;
+			probe.flags.first = 0;
+			probe.flags.firstOffset = 0;
+			probe.flags.second = 0;
+			probe.flags.secondOffset = 0;
+		} else {
+			probe = new ConstantTracker(this.options, this.step, this.start, this.end);
+			INLINE_PROBES.set(this.inlineEnds, probe);
+		}
 		let offset = start;
 		let end: number | null = null;
 		for (let i = 0; i < MAX_INLINE_LENGTH && this.isInRange(offset); i++) {
@@ -449,19 +524,37 @@ export class ConstantTracker {
 	private adopt(other: ConstantTracker): void {
 		this.registers = other.registers.slice();
 		this.vectors = other.vectors.slice();
-		this.slots = new Map(
-			[...other.slots].map(([base, slots]) => [base, new Map([...slots].map(([at, slot]) => [at, { ...slot }]))])
-		);
+		if (other.slots.size === 0) {
+			if (this.slotsBorrowed) this.slots = new Map();
+			else if (this.slots.size > 0) this.slots.clear();
+			this.slotsBorrowed = false;
+			this.slotsInnerShared = false;
+		} else {
+			this.slots = other.slots;
+			other.slotsBorrowed = true;
+			other.slotsInnerShared = true;
+			this.slotsBorrowed = true;
+			this.slotsInnerShared = true;
+		}
 		this.origins = other.origins.slice();
 		this.displacements = other.displacements.slice();
-		this.partials = new Map(other.partials);
-		this.sums = other.sums.size > 0 ? new Map(other.sums) : this.sums;
+		if (other.partials.size === 0) {
+			if (this.partials.size > 0) this.partials.clear();
+		} else this.partials = new Map(other.partials);
+		if (other.sums.size > 0) this.sums = new Map(other.sums);
 		this.compared = other.compared;
-		this.flags = { ...other.flags };
+		const flags = this.flags;
+		const otherFlags = other.flags;
+		flags.id = otherFlags.id;
+		flags.first = otherFlags.first;
+		flags.firstOffset = otherFlags.firstOffset;
+		flags.second = otherFlags.second;
+		flags.secondOffset = otherFlags.secondOffset;
 		this.writes = other.writes;
 		this.active = other.active;
 		this.isDirty = other.isDirty;
 		this.hasConstants = other.hasConstants;
+		this.epoch = other.epoch;
 	}
 
 	/** Continue at `offset`, which nothing falls through to, with the state of a branch or jump table that leads there. */
@@ -492,7 +585,11 @@ export class ConstantTracker {
 		if (words.length < this.options.wordCount || words.some((w) => !w)) return false;
 		const known = words as Known[];
 		const constants = known.map((w) => w.constant);
-		if (!anyValue(constants.at(-1), this.options.isTag)) return false;
+		const last = constants[constants.length - 1];
+		if (last === undefined) return false;
+		if (typeof last === "bigint") {
+			if (!this.options.isTag(last)) return false;
+		} else if (!anyValue(last, this.options.isTag)) return false;
 
 		// Words selected by unrelated conditions could pair up in ways that never run
 		const conditions = constants.map((c) => conditionsOf(c)).sort((a, b) => b.size - a.size);
@@ -504,6 +601,8 @@ export class ConstantTracker {
 	}
 
 	private holdsTagPart(constant: Constant | undefined): boolean {
+		if (constant === undefined) return false;
+		if (typeof constant === "bigint") return this.options.mayBuildTag(constant);
 		return anyValue(constant, this.options.mayBuildTag);
 	}
 
@@ -511,31 +610,56 @@ export class ConstantTracker {
 	private clobber(): void {
 		if (!this.isDirty) return;
 		const { isCalleeSaved, frameRegisters } = this.options;
+		const registers = this.registers;
+		const origins = this.origins;
+		const displacements = this.displacements;
+		const vectors = this.vectors;
+		let writes = this.writes;
 		for (const register of this.callerSaved) {
-			this.registers[register] = undefined;
-			this.origins[register] = ++this.writes;
-			this.displacements[register] = 0;
-			this.vectors[register] = undefined;
+			registers[register] = undefined;
+			origins[register] = ++writes;
+			displacements[register] = 0;
+			vectors[register] = undefined;
 		}
+		this.writes = writes;
 		if (this.partials.size > 0) {
 			for (const register of this.partials.keys()) if (!isCalleeSaved(register)) this.partials.delete(register);
 		}
 		if (this.slots.size > 0) {
-			for (const [origin, slots] of this.slots) {
-				if (!frameRegisters.some((register) => this.origins[register] === origin)) this.slots.delete(origin);
+			const slotMap = this.ownOuterSlots();
+			const frameOrigins = frameRegisters.map((register) => origins[register]);
+			for (const origin of slotMap.keys()) {
+				let keep = false;
+				for (let i = 0; i < frameOrigins.length; i++) {
+					if (frameOrigins[i] === origin) {
+						keep = true;
+						break;
+					}
+				}
 				// Still readable, but no longer half of a value being written
-				else for (const slot of slots.values()) slot.isSettled = true;
+				if (!keep) slotMap.delete(origin);
 			}
+			this.epoch++;
 		}
 		this.compared = [];
-		if (this.active) this.active = this.registers.some((known) => known && this.holdsTagPart(known.constant));
+		if (this.active) {
+			let active = false;
+			for (const register of this.preserved) {
+				const known = registers[register];
+				if (known && this.holdsTagPart(known.constant)) {
+					active = true;
+					break;
+				}
+			}
+			this.active = active;
+		}
 	}
 
 	/** The constant last stored at an address, if `size` is a whole word. */
 	load(base: number, offset: number, size: number): Known | undefined {
 		const slots = this.slots.get(this.origins[base]!);
 		if (!slots || size < this.options.wordSize) return undefined;
-		return readSlots(slots, this.displacements[base]! + offset, size, false);
+		return readSlots(slots, this.displacements[base]! + offset, size, undefined);
 	}
 
 	private reset(): void {
@@ -543,32 +667,67 @@ export class ConstantTracker {
 	}
 
 	private restart(): void {
-		this.registers = NONE.slice();
-		this.vectors = NONE.slice();
-		this.origins = INITIAL_ORIGINS.slice();
-		this.displacements = ZEROS.slice();
-		this.slots.clear();
-		this.partials.clear();
-		this.sums.clear();
+		if (this.registers === NONE) {
+			this.registers = NONE.slice();
+			this.vectors = NONE.slice();
+			this.origins = INITIAL_ORIGINS.slice();
+			this.displacements = ZEROS.slice();
+		} else {
+			this.registers.fill(undefined);
+			this.vectors.fill(undefined);
+			const origins = this.origins;
+			for (let register = 0; register < REGISTER_COUNT; register++) origins[register] = -register - 1;
+			this.displacements.fill(0);
+		}
+		if (this.slotsBorrowed) {
+			this.slots = new Map();
+			this.slotsBorrowed = false;
+			this.slotsInnerShared = false;
+		} else if (this.slots.size > 0) {
+			this.slots.clear();
+			this.slotsInnerShared = false;
+		}
+		if (this.partials.size > 0) this.partials.clear();
+		if (this.sums.size > 0) this.sums.clear();
 		this.compared = [];
 		this.active = false;
 		this.hasConstants = false;
 		this.isDirty = false;
+		this.epoch = 0;
 	}
 }
 
-function callerSavedRegisters({ isCalleeSaved, frameRegisters }: TrackerOptions): number[] {
-	return ZEROS.map((_, register) => register).filter(
-		(register) => !isCalleeSaved(register) && !frameRegisters.includes(register)
-	);
+interface RegisterSets {
+	callerSaved: readonly number[];
+	preserved: readonly number[];
+}
+
+const REGISTER_SETS = new WeakMap<TrackerOptions, RegisterSets>();
+const INLINE_PROBES = new WeakMap<Map<number, number | null>, ConstantTracker>();
+
+function buildRegisterSets(options: TrackerOptions): RegisterSets {
+	const { isCalleeSaved, frameRegisters } = options;
+	const callerSaved: number[] = [];
+	const preserved: number[] = [];
+	for (let register = 0; register < REGISTER_COUNT; register++) {
+		if (!isCalleeSaved(register) && !frameRegisters.includes(register)) callerSaved.push(register);
+		else preserved.push(register);
+	}
+	return { callerSaved, preserved };
 }
 
 /** The word stored at `at`, joined from smaller pieces if need be. */
-function readSlots(slots: Map<number, Slot>, at: number, wordSize: number, isUnsettled: boolean): Known | undefined {
+function readSlots(
+	slots: Map<number, Slot>,
+	at: number,
+	wordSize: number,
+	epoch: number | undefined
+): Known | undefined {
 	let word: Known | undefined;
 	for (let i = 0; i < wordSize; ) {
 		const slot = slots.get(at + i);
-		if (!slot || i + slot.size > wordSize || (isUnsettled && slot.isSettled)) return undefined;
+		if (!slot || i + slot.size > wordSize || (epoch !== undefined && (slot.isSettled || slot.epoch !== epoch)))
+			return undefined;
 		if (!word) {
 			word = slot.known;
 		} else {

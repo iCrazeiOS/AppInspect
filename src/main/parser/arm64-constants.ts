@@ -8,7 +8,6 @@ import {
 	mapConstant,
 	type Step
 } from "./constant-tracker";
-import { decodeADRP } from "./xrefs";
 
 /** x0-x7 carry arguments and results. */
 export const ARM64_ARGUMENTS = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -35,21 +34,15 @@ export function arm64Step(
 	readWords: (vmaddr: bigint, size: number, offset: number) => Known[] | null
 ): Step {
 	const pages: (bigint | undefined)[] = [];
+	const byteLength = view.byteLength;
+	const deltaLow = Number(((textDelta % 4096n) + 4096n) % 4096n);
+	let cachedPage = Number.NaN;
+	let cachedPageBase = 0n;
 
 	const loadOrStore = (tracker: ConstantTracker, insn: number, offset: number): void => {
 		const rt = insn & 31;
 		let rn = (insn >>> 5) & 31;
 		const isVector = (insn & 0x04000000) !== 0;
-		const held = (register: number): Known | Known[] | undefined =>
-			isVector ? tracker.getVector(register) : read(tracker, register, offset);
-		const pieces = (register: number, size: number): (Known | undefined)[] => {
-			const known = held(register);
-			return Array.isArray(known) ? known : tracker.split(known, size);
-		};
-		const forget = (register: number): void => {
-			if (isVector) tracker.setVector(register, undefined);
-			else if (register !== ZERO_OR_SP) tracker.set(register, undefined);
-		};
 
 		// LDP/STP, whose modes other than signed offset write the base back
 		if ((insn & 0x3a000000) === 0x28000000) {
@@ -57,11 +50,25 @@ export function arm64Step(
 			const size = isVector ? 4 << (insn >>> 30) : insn >>> 31 ? 8 : 4;
 			const mode = (insn >>> 23) & 3;
 			if (((insn >>> 22) & 1) === 1) {
-				forget(rt);
-				forget(rt2);
-			} else if (mode !== 3 && mode !== 1 && tracker.isStoreRelevant(rn, held(rt) ?? held(rt2))) {
-				const displacement = ((insn << 10) >> 25) * size;
-				tracker.store(rn, displacement, Math.min(size, wordSize), [...pieces(rt, size), ...pieces(rt2, size)]);
+				if (isVector) {
+					tracker.setVector(rt, undefined);
+					tracker.setVector(rt2, undefined);
+				} else {
+					if (rt !== ZERO_OR_SP) tracker.set(rt, undefined);
+					if (rt2 !== ZERO_OR_SP) tracker.set(rt2, undefined);
+				}
+			} else if (mode !== 3 && mode !== 1) {
+				const held =
+					(isVector ? tracker.getVector(rt) : read(tracker, rt, offset)) ??
+					(isVector ? tracker.getVector(rt2) : read(tracker, rt2, offset));
+				if (tracker.isStoreRelevant(rn, held)) {
+					const displacement = ((insn << 10) >> 25) * size;
+					const firstKnown = isVector ? tracker.getVector(rt) : read(tracker, rt, offset);
+					const first = Array.isArray(firstKnown) ? firstKnown : tracker.split(firstKnown, size);
+					const secondKnown = isVector ? tracker.getVector(rt2) : read(tracker, rt2, offset);
+					const second = Array.isArray(secondKnown) ? secondKnown : tracker.split(secondKnown, size);
+					tracker.store(rn, displacement, Math.min(size, wordSize), [...first, ...second]);
+				}
 			}
 			if (mode === 1 || mode === 3) tracker.set(rn, undefined);
 			return;
@@ -86,24 +93,30 @@ export function arm64Step(
 			if (!isStore) {
 				const page = isScaled && isVector && size >= 8 ? pages[rn] : undefined;
 				const loaded = tracker.load(rn, displacement, size);
-				forget(rt);
+				if (isVector) tracker.setVector(rt, undefined);
+				else if (rt !== ZERO_OR_SP) tracker.set(rt, undefined);
 				if (page !== undefined) {
 					tracker.setVector(rt, readWords(page + BigInt(displacement), size, offset) ?? undefined);
 				} else if (!isVector && opc === 1 && rt !== ZERO_OR_SP && isOffset) {
 					tracker.set(rt, loaded);
 				}
-			} else if (isOffset && tracker.isStoreRelevant(rn, held(rt))) {
-				tracker.store(rn, displacement, Math.min(size, wordSize), pieces(rt, size));
+			} else if (isOffset) {
+				const held = isVector ? tracker.getVector(rt) : read(tracker, rt, offset);
+				if (tracker.isStoreRelevant(rn, held)) {
+					const pieces = Array.isArray(held) ? held : tracker.split(held, size);
+					tracker.store(rn, displacement, Math.min(size, wordSize), pieces);
+				}
 			}
 			if (!isScaled && !isRegisterOffset && (mode & 1) === 1) tracker.set(rn, undefined);
 			return;
 		}
-		forget(rt);
+		if (isVector) tracker.setVector(rt, undefined);
+		else if (rt !== ZERO_OR_SP) tracker.set(rt, undefined);
 	};
 
 	return (tracker, offset) => {
 		const next = offset + 4;
-		if (next > view.byteLength) return next;
+		if (next > byteLength) return next;
 		const insn = view.getInt32(offset, true);
 		const rd = insn & 31;
 		const rn = (insn >>> 5) & 31;
@@ -172,7 +185,14 @@ export function arm64Step(
 		if (rd === ZERO_OR_SP && (insn & 0x3f000000) !== 0x11000000) return next;
 
 		if ((insn & 0x9f000000) >>> 0 === 0x90000000) {
-			pages[rd] = decodeADRP(insn, BigInt(offset) + textDelta)?.target;
+			const page = Math.floor((offset + deltaLow) / 4096);
+			if (page !== cachedPage) {
+				cachedPage = page;
+				cachedPageBase = (BigInt(offset) + textDelta) & ~0xfffn;
+			}
+			let imm21 = ((insn >>> 5) & 0x7ffff) * 4 + ((insn >>> 29) & 3);
+			if (imm21 & 0x100000) imm21 |= ~0x1fffff;
+			pages[rd] = cachedPageBase + (BigInt(imm21) << 12n);
 			tracker.set(rd, undefined);
 			return next;
 		}
@@ -204,27 +224,16 @@ export function arm64Step(
 			return next;
 		}
 
-		/** Set the destination to a value computed from `source`. */
-		const derive = (source: Known | undefined, fn: (value: bigint) => bigint): Known | undefined =>
-			source && {
-				constant: mapConstant(source.constant, (v) => BigInt.asUintN(width, fn(v))),
-				offset: source.offset
-			};
-
 		if ((insn & 0x3f800000) === 0x11000000) {
 			// ADD and SUB with an immediate, where 31 is the stack pointer
 			const imm = ((insn >>> 10) & 0xfff) << ((insn >>> 22) & 1 ? 12 : 0);
 			const delta = (insn & 0x40000000) !== 0 ? -imm : imm;
 			const source = rn === ZERO_OR_SP ? undefined : tracker.get(rn);
-			tracker.copy(
-				rd,
-				rn,
-				delta,
-				derive(source, (v) => v + BigInt(delta))
-			);
+			const known = derive(source, width, delta);
+			tracker.copy(rd, rn, delta, known);
 		} else if ((insn & 0x7fe0ffe0) === 0x2a0003e0) {
 			// MOV, an ORR with the zero register
-			const source = derive(read(tracker, rm, offset), (v) => v);
+			const source = deriveIdentity(read(tracker, rm, offset), width);
 			if (rm === ZERO_OR_SP) tracker.set(rd, source);
 			else tracker.copy(rd, rm, 0, source);
 		} else if ((insn & 0x7fe00000) === 0x2a000000 || (insn & 0x7fe00000) === 0x0b000000) {
@@ -232,39 +241,75 @@ export function arm64Step(
 			const isAdd = (insn & 0x7fe00000) === 0x0b000000;
 			const left = read(tracker, rn, offset);
 			const right = read(tracker, rm, offset);
-			const shift = BigInt((insn >>> 10) & 63);
-			const constant =
-				left &&
-				right &&
-				combineConstants(left.constant, right.constant, (a, b) =>
-					BigInt.asUintN(width, isAdd ? a + (b << shift) : a | (b << shift))
-				);
-			const known = constant === undefined ? undefined : { constant, offset: left!.offset };
-			if (isAdd) tracker.index(rd, rn, rm, Number(shift), 0, known);
+			const shift = (insn >>> 10) & 63;
+			const known = combineKnown(left, right, width, isAdd, shift);
+			if (isAdd) tracker.index(rd, rn, rm, shift, 0, known);
 			else tracker.set(rd, known);
 		} else if ((insn & 0x1f800000) === 0x12000000) {
 			// AND, ORR, EOR and ANDS with an immediate
 			const mask = bitmaskImmediate(insn);
 			const operation = (insn >>> 29) & 3;
-			tracker.set(
-				rd,
-				derive(read(tracker, rn, offset), (v) =>
-					operation === 1 ? v | mask : operation === 2 ? v ^ mask : v & mask
-				)
-			);
+			tracker.set(rd, deriveLogical(read(tracker, rn, offset), width, operation, mask));
 		} else if ((insn & 0x7f800000) === 0x53000000) {
 			// UBFM as LSR #immr, or as LSL #n when it is #-n, #(width - 1 - n)
 			const immr = (insn >>> 16) & 63;
 			const imms = (insn >>> 10) & 63;
 			const isRight = imms === width - 1;
-			const shift = BigInt(isRight ? immr : width - immr);
+			const shift = isRight ? immr : width - immr;
 			const isShift = isRight || immr === imms + 1;
-			tracker.set(rd, isShift ? derive(tracker.get(rn), (v) => (isRight ? v >> shift : v << shift)) : undefined);
+			tracker.set(rd, isShift ? deriveShift(tracker.get(rn), width, isRight, shift) : undefined);
 		} else {
 			tracker.set(rd, undefined);
 		}
 		return next;
 	};
+}
+
+function derive(source: Known | undefined, width: number, delta: number): Known | undefined {
+	if (!source) return undefined;
+	const constant =
+		typeof source.constant === "bigint"
+			? BigInt.asUintN(width, source.constant + BigInt(delta))
+			: mapConstant(source.constant, (v) => BigInt.asUintN(width, v + BigInt(delta)));
+	return { constant, offset: source.offset };
+}
+
+function deriveIdentity(source: Known | undefined, width: number): Known | undefined {
+	if (!source) return undefined;
+	const constant =
+		typeof source.constant === "bigint"
+			? BigInt.asUintN(width, source.constant)
+			: mapConstant(source.constant, (v) => BigInt.asUintN(width, v));
+	return { constant, offset: source.offset };
+}
+
+function combineKnown(
+	left: Known | undefined,
+	right: Known | undefined,
+	width: number,
+	isAdd: boolean,
+	shift: number
+): Known | undefined {
+	if (!left || !right) return undefined;
+	const combine = (a: bigint, b: bigint) =>
+		BigInt.asUintN(width, isAdd ? a + (b << BigInt(shift)) : a | (b << BigInt(shift)));
+	const constant = combineConstants(left.constant, right.constant, combine);
+	return constant === undefined ? undefined : { constant, offset: left.offset };
+}
+
+function deriveLogical(source: Known | undefined, width: number, operation: number, mask: bigint): Known | undefined {
+	if (!source) return undefined;
+	const apply = (v: bigint) =>
+		BigInt.asUintN(width, operation === 1 ? v | mask : operation === 2 ? v ^ mask : v & mask);
+	const constant = typeof source.constant === "bigint" ? apply(source.constant) : mapConstant(source.constant, apply);
+	return { constant, offset: source.offset };
+}
+
+function deriveShift(source: Known | undefined, width: number, isRight: boolean, shift: number): Known | undefined {
+	if (!source) return undefined;
+	const apply = (v: bigint) => BigInt.asUintN(width, isRight ? v >> BigInt(shift) : v << BigInt(shift));
+	const constant = typeof source.constant === "bigint" ? apply(source.constant) : mapConstant(source.constant, apply);
+	return { constant, offset: source.offset };
 }
 
 /** The repeating pattern a logical instruction encodes: a run of ones, rotated right, in elements of 2 to 64 bits. */
