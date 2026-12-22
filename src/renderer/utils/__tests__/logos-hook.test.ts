@@ -46,6 +46,9 @@ describe("generateLogosHook", () => {
 		for (const type of ["id", "NSString *", "UIView *", "_TtC3App3Bar *", "id<Bar>", "NSView<A, B> *"]) {
 			expect(logged(type)).toBe("%@, arg0);");
 		}
+		for (const type of ["id /* block */", "void (^)(int, ABCThing *)", "void (^(^)(int))(BOOL)"]) {
+			expect(logged(type)).toBe("%@, arg0);");
+		}
 		expect(logged("ABCThing *", new Set(["ABCThing"]))).toBe("%@, arg0);");
 	});
 
@@ -57,7 +60,9 @@ describe("generateLogosHook", () => {
 			"char[16]",
 			"CGPoint (*)[4]",
 			"struct { id x0; } *",
-			"std::vector<int> *"
+			"std::vector<int> *",
+			"void (^*)(int)",
+			"id /* block */ *"
 		]) {
 			expect(logged(type)).toBe("%p, arg0);");
 		}

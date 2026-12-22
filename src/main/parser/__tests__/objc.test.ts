@@ -803,11 +803,23 @@ describe("objc", () => {
 
 	describe("buildMethodSignature", () => {
 		it("reads a block as a single argument", () => {
-			// - (void)load:(void (^)(int))cb count:(int)n name:(NSString *)s
-			const expected = "-(void)load:(id)arg0 count:(int)arg1 name:(id)arg2";
-			expect(buildMethodSignature("load:count:name:", "v36@0:8@?16i24@28")).toBe(expected);
+			// - (void)load:(void (^)(void (^)(void), int))cb count:(int)n name:(NSString *)s
+			const signature = (block: string) => buildMethodSignature("load:count:name:", `v36@0:8${block}16i24@28`);
+			expect(signature("@?")).toBe("-(void)load:(id /* block */)arg0 count:(int)arg1 name:(id)arg2");
 			// Protocols can record the block's own signature
-			expect(buildMethodSignature("load:count:name:", "v36@0:8@?<v@?@?<v@?>i>16i24@28")).toBe(expected);
+			expect(signature("@?<v@?@?<v@?>i>")).toBe(
+				"-(void)load:(void (^)(void (^)(void), int))arg0 count:(int)arg1 name:(id)arg2"
+			);
+		});
+
+		it("nests blocks, arrays and pointers the way C does", () => {
+			const argument = (type: string) =>
+				/\((?!void\)s)(.*)\)arg0/.exec(buildMethodSignature("s:", `v@:${type}`))![1];
+			expect(argument('@?<@?<B@?i>@?@"NSURL">')).toBe("BOOL (^(^)(NSURL *))(int)");
+			expect(argument("^@?<v@?>")).toBe("void (^*)(void)");
+			expect(argument("^@?")).toBe("id /* block */ *");
+			expect(argument("^^[4{CGPoint=dd}]")).toBe("CGPoint (**)[4]");
+			expect(argument("^{?=i@?}")).toBe("struct { int x0; id /* block */ x1; } *");
 		});
 
 		it("decodes _Atomic, _Complex and extended scalar types", () => {
@@ -831,6 +843,9 @@ describe("objc", () => {
 			expect(declare("^[4c]")).toBe("char (*v)[4]");
 			expect(declare("[2^[4c]]")).toBe("char (*v[2])[4]");
 			expect(declare("b3")).toBe("unsigned int v : 3");
+			expect(declare("@?")).toBe("id /* block */ v");
+			expect(declare("@?<v@?i>")).toBe("void (^v)(int)");
+			expect(declare("[2@?<v@?>]")).toBe("void (^v[2])(void)");
 			expect(declare("b40")).toBe("unsigned long long v : 40");
 		});
 

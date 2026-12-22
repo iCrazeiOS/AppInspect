@@ -123,9 +123,13 @@ function isClassName(name: string, knownClasses: ReadonlySet<string>): boolean {
 
 /**
  * Spell a decoded type so that a hook compiles without the app's own headers: protocols and
- * classes outside the SDK become `id`, and pointers to types that may not be declared `void *`.
+ * classes outside the SDK and blocks become `id`, and pointers to types that may not be declared `void *`.
  */
-function hookType(decoded: string, knownClasses: ReadonlySet<string>): string {
+function hookType(spelled: string, knownClasses: ReadonlySet<string>): string {
+	const decoded = spelled.replaceAll(" /* block */", "");
+	// A block's signature may name undeclared types; `(^*)` is a pointer to one
+	const block = /^[^{<]*?\(\^(.)/.exec(decoded);
+	if (block) return /[)(]/.test(block[1]!) ? "id" : "void *";
 	if (decoded.startsWith("id<")) return "id";
 	// An array argument is passed as a pointer
 	if (decoded.endsWith("]")) return "void *";

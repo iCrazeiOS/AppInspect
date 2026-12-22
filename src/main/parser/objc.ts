@@ -308,6 +308,9 @@ const TYPE_MAP: Record<string, string> = {
 /** r(const) n(in) N(inout) o(out) O(bycopy) R(byref) V(oneway) A(_Atomic), dropped from decoded types. */
 const TYPE_QUALIFIERS = "rnNoORVA";
 
+/** A block whose signature the binary does not record. Still valid as a C type. */
+const OPAQUE_BLOCK = "id /* block */";
+
 /**
  * Find the matching closing delimiter for nested bracket-like pairs.
  * Handles {}, (), [] and <> with proper nesting.
@@ -329,6 +332,12 @@ function objectType(quoted: string): string {
 	if (open === -1) return `${quoted} *`;
 	const protocols = quoted.slice(open).replaceAll("><", ", ");
 	return open === 0 ? `id${protocols}` : `${quoted.slice(0, open)}${protocols} *`;
+}
+
+/** Type of a block from the encoding of its signature: `v@?i` → `void (^)(int)`. */
+function blockType(signature: string): string {
+	const [returnType, , ...args] = parseTypeEncoding(signature); // the second type is the block itself
+	return returnType ? declareVariable(returnType, `(^)(${args.join(", ") || "void"})`) : OPAQUE_BLOCK;
 }
 
 /** Decode the members of an anonymous struct or union, whose encoding is all that identifies it. */
@@ -376,8 +385,11 @@ function decodeType(enc: string, pos: number, namedMember = false): { type: stri
 		const inner = decodeType(enc, pos + 1, namedMember);
 		// Functions and opaque anonymous structs have no type to point at
 		if (inner.type === "unknown" || inner.type === "?") return { type: "void *", next: inner.next };
-		const isArray = /\[\d+\]$/.test(inner.type);
-		return { type: isArray ? declareVariable(inner.type, "(*)") : `${inner.type} *`, next: inner.next };
+		// A pointer to a pointer-to-array or to a block goes inside its parentheses
+		const isNested = /^[^{<]*\([*^]/.test(inner.type);
+		if (isNested) return { type: declareVariable(inner.type, "*"), next: inner.next };
+		if (/\[\d+\]$/.test(inner.type)) return { type: declareVariable(inner.type, "(*)"), next: inner.next };
+		return { type: `${inner.type} *`, next: inner.next };
 	}
 
 	if (ch === "j") {
@@ -386,10 +398,11 @@ function decodeType(enc: string, pos: number, namedMember = false): { type: stri
 	}
 
 	if (ch === "@") {
-		// Block: @?, or @?<...> when the block's own signature is recorded
+		// Block: @?, or @?<...> in a protocol's extended types, which record its signature
 		if (enc[pos + 1] === "?") {
 			const close = enc[pos + 2] === "<" ? findMatchingClose(enc, pos + 2, "<", ">") : -1;
-			return { type: "id", next: close !== -1 ? close + 1 : pos + 2 };
+			if (close === -1) return { type: OPAQUE_BLOCK, next: pos + 2 };
+			return { type: blockType(enc.slice(pos + 3, close)), next: close + 1 };
 		}
 		// Check for @"ClassName"
 		if (pos + 1 < enc.length && enc[pos + 1] === '"') {
