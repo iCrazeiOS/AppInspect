@@ -563,11 +563,7 @@ export function x86_64Step(
 		if (op >= 0x58 && op <= 0x5f) {
 			// POP; directly after a PUSH of an immediate, a short way to load one
 			const isPushed = pushed !== undefined && pushed.end === offset;
-			{
-				const register = (op & 7) | ((rex & 1) << 3);
-				if (isPushed) tracker.set(register, { constant: pushed!.value, offset });
-				else tracker.clear(register);
-			}
+			tracker.set((op & 7) | ((rex & 1) << 3), isPushed ? { constant: pushed!.value, offset } : undefined);
 			return at;
 		}
 		if (op >= 0x70 && op <= 0x7f) return branch(tracker, "branch", at, 1);
