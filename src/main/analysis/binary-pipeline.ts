@@ -809,14 +809,16 @@ async function runBinaryAnalysis(
 						errors.push(`String extraction error: ${msg}`);
 						throw err;
 					}
-					mergeSwiftSmallStringHits(strings, hits);
-					out.strings = strings;
+					const merged = strings.map((entry) => ({ ...entry }));
+					mergeSwiftSmallStringHits(merged, hits);
+					strings = merged;
 					await runSecurityPass(false);
-					out.security = { findings, hardening };
 					if (!options.skipHooks) {
 						hooks = detectHooks(symbols, classes, strings);
-						out.hooks = hooks;
 					}
+					out.strings = strings;
+					out.security = { findings, hardening };
+					if (!options.skipHooks) out.hooks = hooks;
 				})();
 				return completion;
 			}
