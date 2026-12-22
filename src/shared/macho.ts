@@ -64,3 +64,80 @@ const LC_NAMES: Record<number, string> = {
 export function decodeLCName(cmd: number): string {
 	return LC_NAMES[cmd] ?? `LC_UNKNOWN(0x${cmd.toString(16)})`;
 }
+
+/** LC_BUILD_VERSION platform constants */
+const PLATFORM_NAMES: Record<number, string> = {
+	1: "macOS",
+	2: "iOS",
+	3: "tvOS",
+	4: "watchOS",
+	5: "bridgeOS",
+	6: "Mac Catalyst",
+	7: "iOS Simulator",
+	8: "tvOS Simulator",
+	9: "watchOS Simulator",
+	10: "DriverKit",
+	11: "visionOS",
+	12: "visionOS Simulator"
+};
+
+export function decodePlatform(platform: number): string {
+	return PLATFORM_NAMES[platform] ?? `Unknown (${platform})`;
+}
+
+const FILE_TYPE_NAMES: Record<number, string> = {
+	1: "MH_OBJECT",
+	2: "MH_EXECUTE",
+	5: "MH_CORE",
+	6: "MH_DYLIB",
+	7: "MH_DYLINKER",
+	8: "MH_BUNDLE",
+	9: "MH_DYLIB_STUB",
+	10: "MH_DSYM",
+	11: "MH_KEXT_BUNDLE"
+};
+
+export function decodeFileType(filetype: number): string {
+	return FILE_TYPE_NAMES[filetype] ?? `Unknown (${filetype})`;
+}
+
+/** MH_* flags from Apple XNU mach-o/loader.h, by bit */
+const HEADER_FLAG_NAMES = [
+	"MH_NOUNDEFS",
+	"MH_INCRLINK",
+	"MH_DYLDLINK",
+	"MH_BINDATLOAD",
+	"MH_PREBOUND",
+	"MH_SPLIT_SEGS",
+	"MH_LAZY_INIT",
+	"MH_TWOLEVEL",
+	"MH_FORCE_FLAT",
+	"MH_NOMULTIDEFS",
+	"MH_NOFIXPREBINDING",
+	"MH_PREBINDABLE",
+	"MH_ALLMODSBOUND",
+	"MH_SUBSECTIONS_VIA_SYMBOLS",
+	"MH_CANONICAL",
+	"MH_WEAK_DEFINES",
+	"MH_BINDS_TO_WEAK",
+	"MH_ALLOW_STACK_EXECUTION",
+	"MH_ROOT_SAFE",
+	"MH_SETUID_SAFE",
+	"MH_NO_REEXPORTED_DYLIBS",
+	"MH_PIE",
+	"MH_DEAD_STRIPPABLE_DYLIB",
+	"MH_HAS_TLV_DESCRIPTORS",
+	"MH_NO_HEAP_EXECUTION",
+	"MH_APP_EXTENSION_SAFE",
+	"MH_NLIST_OUTOFSYNC_WITH_DYLDINFO",
+	"MH_SIM_SUPPORT",
+	"MH_IMPLICIT_PAGEZERO"
+];
+
+export function decodeHeaderFlags(flags: number): string[] {
+	const names: string[] = [];
+	for (let bit = 0; bit < 32; bit++) {
+		if ((flags >>> bit) & 1) names.push(HEADER_FLAG_NAMES[bit] ?? `0x${((1 << bit) >>> 0).toString(16)}`);
+	}
+	return names;
+}

@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ArchPreference } from "../../shared/arch";
+import { type ArchPreference, archMatches } from "../../shared/arch";
 import {
 	FILE_PREVIEW_BYTES,
 	FILE_PREVIEW_FULL_BYTES,
@@ -154,6 +154,8 @@ export class AnalysisSession {
 	>();
 	/** Defer the main binary's inline Swift small-string scan until after the GUI summary is returned. */
 	private deferInlineStrings = false;
+	/** The active binary's own analysis, before it was merged with the container's data into `result`. */
+	private activeAnalysis: BinaryAnalysisResult | null = null;
 	/** Pending deferred work for the main binary, awaited by every consumer that needs complete data. */
 	private deferredWork: {
 		binaryResult: BinaryAnalysisResult;
@@ -267,16 +269,17 @@ export class AnalysisSession {
 	}
 
 	/** Skip flags matching the requested sections, honouring their dependencies. */
-	private scanOptions(): ScanOptions {
-		if (!this.requestedSections) return {};
-		const symbols = this.needsSection("symbols", "overview", "security", "size", "hooks", "objc", "swift");
-		const objc = this.needsSection("objc", "size", "hooks");
-		const swift = this.needsSection("swift");
-		const strings = this.needsSection("strings", "security", "hooks");
-		const security = this.needsSection("security", "overview");
-		const codesign = this.needsSection("entitlements", "overview");
-		const hooks = this.needsSection("hooks");
-		const size = this.needsSection("size");
+	private scanOptions(requested: ReadonlySet<SectionName> | null = this.requestedSections): ScanOptions {
+		if (!requested) return {};
+		const needs = (...sections: SectionName[]) => sections.some((section) => requested.has(section));
+		const symbols = needs("symbols", "overview", "security", "size", "hooks", "objc", "swift");
+		const objc = needs("objc", "size", "hooks");
+		const swift = needs("swift");
+		const strings = needs("strings", "security", "hooks");
+		const security = needs("security", "overview");
+		const codesign = needs("entitlements", "overview");
+		const hooks = needs("hooks");
+		const size = needs("size");
 		return {
 			skipStrings: !strings,
 			skipSymbols: !symbols,
@@ -327,18 +330,19 @@ export class AnalysisSession {
 	}
 
 	/** Analyse the main binary, deferring inline string scanning in GUI lazy mode. */
-	private analyseMainSlice(
+	private async analyseMainSlice(
 		binaryPath: string,
 		progressCallback: (phase: string, percent: number) => void,
 		basePercent: number
 	): Promise<BinaryAnalysisResult> {
-		return this.analyseSlice(
+		this.activeAnalysis = await this.analyseSlice(
 			binaryPath,
 			progressCallback,
 			basePercent,
 			this.scanOptions(),
 			this.deferInlineStrings
 		);
+		return this.activeAnalysis;
 	}
 
 	/** Return the cached analysis result, or null if no file has been analysed. */
@@ -889,6 +893,7 @@ export class AnalysisSession {
 		// A later switch started meanwhile decides the active binary
 		if (request === this.switchRequest) {
 			this.activeBinaryIndex = binaryIndex;
+			this.activeAnalysis = binaryResult;
 			this.fatSliceOffset = binaryResult.fatSliceOffset;
 			this.fatSliceSize = binaryResult.fatSliceSize;
 			this.result = result;
@@ -932,6 +937,44 @@ export class AnalysisSession {
 			this.binaryCache.set(binaryIndex, entry);
 		}
 		return { ...entry, path: binary.path };
+	}
+
+	/**
+	 * One slice of a binary for a version diff, with only its own findings and all of them. Reuses the
+	 * active binary's analysis where that covers `sections`; anything else is analysed afresh and not
+	 * kept, so a diff can go through every binary of a large app without holding them all.
+	 */
+	async analyseForDiff(
+		binaryIndex: number,
+		arch: ArchPreference,
+		sections: readonly SectionName[]
+	): Promise<AnalysisResult> {
+		await this.ensureComplete();
+		const active = binaryIndex === this.activeBinaryIndex ? this.activeAnalysis : null;
+		const isReusable =
+			active !== null && archMatches(active.header, arch) && sections.every((s) => this.needsSection(s));
+		const binaryResult = isReusable
+			? active
+			: await analyseBinaryFile(
+					this.binaries[binaryIndex]!.path,
+					() => {},
+					0,
+					arch.cpuType,
+					arch.cpuSubtype,
+					this.scanOptions(new Set(sections))
+				);
+		const result = this.composeBinaryResult(binaryIndex, binaryResult);
+		return { ...result, security: { ...result.security, findings: ownFindings(binaryResult, result.electron) } };
+	}
+
+	/** Findings about the package rather than one of its binaries. */
+	getContainerFindings(): SecurityFinding[] {
+		return this.containerFindings;
+	}
+
+	/** The bundle's app.asar, when it ships a readable one. */
+	getAsarArchive(): AsarArchive | null {
+		return this.asarArchive;
 	}
 
 	/** Merge per-binary analysis with the container-level info held on the session. */

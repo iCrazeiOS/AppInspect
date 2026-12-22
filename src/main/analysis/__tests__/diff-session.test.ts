@@ -1,0 +1,244 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { CPU_SUBTYPE_ARM64E, CPU_TYPE_ARM64, CPU_TYPE_X86_64, parseArch } from "../../../shared/arch";
+import type { VersionDiff } from "../../../shared/diff";
+import type { BinaryInfo, SourceType } from "../../../shared/types";
+import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import { chooseSlices, type DiffOptions, diffSessions, pairBinaries } from "../diff-session";
+import { AnalysisSession } from "../session";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-diff-"));
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function write(relPath: string, data: string | Uint8Array): string {
+	const full = path.join(root, relPath);
+	fs.mkdirSync(path.dirname(full), { recursive: true });
+	fs.writeFileSync(full, data);
+	return full;
+}
+
+/** A Mach-O holding the given strings. */
+function machO(strings: string[], cputype = CPU_TYPE_ARM64, cpusubtype = 0): Uint8Array {
+	const data = new TextEncoder().encode(strings.map((text) => `${text}\0`).join(""));
+	const sections = [{ sectname: "__cstring", segname: "__TEXT", data, flags: 2 }];
+	return new Uint8Array(buildObjectFile({ cputype, cpusubtype, sections }).buffer);
+}
+
+function fat(...slices: { cputype: number; data: Uint8Array }[]): Uint8Array {
+	const out = Buffer.alloc(0x1000 * (slices.length + 1));
+	out.writeUInt32BE(0xcafebabe, 0);
+	out.writeUInt32BE(slices.length, 4);
+	slices.forEach(({ cputype, data }, i) => {
+		const offset = 0x1000 * (i + 1);
+		const subtype = cputype === CPU_TYPE_X86_64 ? 3 : 0;
+		[cputype, subtype, offset, data.length, 12].forEach((value, field) => {
+			out.writeUInt32BE(value, 8 + i * 20 + field * 4);
+		});
+		out.set(data, offset);
+	});
+	return out;
+}
+
+async function open(file: string): Promise<AnalysisSession> {
+	const session = new AnalysisSession();
+	await session.analyseFile(file, () => {});
+	return session;
+}
+
+async function diff(old: string, next: string, options?: DiffOptions): Promise<VersionDiff> {
+	return diffSessions(await open(old), await open(next), options);
+}
+
+const stringsOf = (result: VersionDiff, index = 0) =>
+	(result.binaries[index]!.sections.find((s) => s.section === "strings")?.items ?? []).map(
+		(i) => `${i.change} ${i.name}`
+	);
+
+describe("pairBinaries", () => {
+	const side = (sourceType: SourceType, ...binaries: [BinaryInfo["type"], string][]) => ({
+		sourceType,
+		binaries: binaries.map(([type, file]) => ({ type, path: file }))
+	});
+
+	it("pairs renamed main executables, and frameworks wherever they are listed", () => {
+		const pairs = pairBinaries(
+			side("ipa", ["main", "OldApp"], ["framework", "Frameworks/A"], ["framework", "Frameworks/B"]),
+			side("ipa", ["main", "NewApp"], ["framework", "Frameworks/B"], ["framework", "Frameworks/C"])
+		);
+		expect(pairs).toEqual([
+			[0, 0],
+			[1, null],
+			[2, 1],
+			[null, 2]
+		]);
+	});
+
+	it("follows a binary through a version folder, a rootless prefix and a move, but not to a namesake", () => {
+		const pairs = pairBinaries(
+			side(
+				"deb",
+				["framework", "V/1.2/Helper"],
+				["main", "Library/T.dylib"],
+				["main", "a/Moved"],
+				["main", "a/Twin"]
+			),
+			side(
+				"deb",
+				...([
+					["main", "b/Twin"],
+					["main", "c/Twin"],
+					["main", "b/Moved"],
+					["main", "var/jb/Library/T.dylib"],
+					["framework", "V/1.10/Helper"]
+				] as [BinaryInfo["type"], string][])
+			)
+		);
+		expect(pairs.filter(([a, b]) => a !== null && b !== null).sort()).toEqual([
+			[0, 4],
+			[1, 3],
+			[2, 2]
+		]);
+	});
+});
+
+describe("chooseSlices", () => {
+	const arm64 = { cputype: CPU_TYPE_ARM64, cpusubtype: 0 };
+	const arm64v8 = { cputype: CPU_TYPE_ARM64, cpusubtype: 1 };
+	const arm64e = { cputype: CPU_TYPE_ARM64, cpusubtype: 0x80000000 | CPU_SUBTYPE_ARM64E };
+	const x86 = { cputype: CPU_TYPE_X86_64, cpusubtype: 3 };
+
+	it("prefers a slice both have over the default one that only one has", () => {
+		expect(chooseSlices([x86, arm64e, arm64], [arm64v8, x86])).toEqual({ old: arm64, new: arm64v8 });
+		expect(chooseSlices([x86, arm64], [x86])).toEqual({ old: x86, new: x86 });
+		expect(chooseSlices([arm64, x86], [arm64e, x86])).toEqual({ old: x86, new: x86 });
+	});
+
+	it("falls back to arm64 against arm64e, but not when one was asked for", () => {
+		expect(chooseSlices([arm64], [arm64e])).toEqual({ old: arm64, new: arm64e });
+		expect(chooseSlices([arm64], [arm64e], parseArch("arm64e")!)).toBeNull();
+		expect(chooseSlices([arm64], [x86])).toBeNull();
+	});
+});
+
+describe("diffSessions", () => {
+	it("compares each binary with its counterpart and mirrors when swapped", async () => {
+		const app = (version: string, main: string[], kit: string[]) => {
+			write(`${version}/My.app/My`, machO(main));
+			write(`${version}/My.app/Frameworks/Kit.framework/Kit`, machO(kit));
+			write(`${version}/My.app/data.bin`, version);
+			return path.join(root, version, "My.app");
+		};
+		const old = app("one", ["same", "only in old"], ["kit"]);
+		const next = app("two", ["same"], ["kit", "only in new"]);
+		write("two/My.app/Frameworks/Extra.framework/Extra", machO(["extra"]));
+
+		const result = await diff(old, next);
+		expect(result.binaries.map((b) => [b.name, b.status])).toEqual([
+			["My", "compared"],
+			["Extra", "added"],
+			["Kit", "compared"]
+		]);
+		expect(stringsOf(result)).toEqual(["removed only in old"]);
+		expect(stringsOf(result, 2)).toEqual(["added only in new"]);
+		// Binaries are not listed as files as well
+		const files = result.container.find((s) => s.section === "files")!;
+		expect(files.items).toEqual([{ change: "changed", kind: "file", name: "data.bin", before: 3, after: 3 }]);
+		expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+
+		const swapped = await diff(next, old);
+		expect(swapped.counts).toEqual({
+			...result.counts,
+			added: result.counts.removed,
+			removed: result.counts.added
+		});
+		expect(stringsOf(swapped)).toEqual(["added only in old"]);
+	});
+
+	it("finds nothing between a file and itself, or a copy elsewhere", async () => {
+		write("same/a/App.app/App", machO(["text", "more"]));
+		write("same/a/App.app/Frameworks/Kit.framework/Kit", machO(["kit"]));
+		write("same/a/App.app/en.lproj/Localizable.strings", '"key" = "value";');
+		const app = path.join(root, "same/a/App.app");
+		const copy = path.join(root, "same/b/App.app");
+		fs.cpSync(app, copy, { recursive: true });
+		for (const other of [app, copy]) {
+			const result = await diff(app, other);
+			expect(result.hasDifferences).toBe(false);
+			expect(result.binaries.every((binary) => binary.isIdentical)).toBe(true);
+		}
+	});
+
+	it("compares the slice a thin binary shares with a fat one, whatever the default", async () => {
+		const fatFile = write(
+			"arch/fat",
+			fat(
+				{ cputype: CPU_TYPE_ARM64, data: machO(["arm text"]) },
+				{ cputype: CPU_TYPE_X86_64, data: machO(["intel text"], CPU_TYPE_X86_64, 3) }
+			)
+		);
+		const thin = write("arch/thin", machO(["intel text", "more"], CPU_TYPE_X86_64, 3));
+		const result = await diff(fatFile, thin);
+		expect(result.binaries[0]!.arch).toEqual({ old: "x86_64", new: "x86_64" });
+		expect(stringsOf(result)).toEqual(["added more"]);
+
+		await expect(diff(fatFile, thin, { arch: parseArch("arm64")! })).rejects.toThrow(
+			"arm64 is not in both versions"
+		);
+	});
+
+	it("says so when only the pointer authentication variant matches", async () => {
+		const result = await diff(
+			write("pac/old", machO(["text"])),
+			write("pac/new", machO(["text"], CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E))
+		);
+		expect(result.binaries[0]!.arch).toEqual({ old: "arm64", new: "arm64e" });
+		expect(result.binaries[0]!.notes).toHaveLength(1);
+	});
+
+	it("gives the same answer from sessions with another binary or slice active", async () => {
+		const paths = ["old", "new"].map((version) => {
+			write(`active/${version}/App.app/App`, machO(["main", version]));
+			write(`active/${version}/App.app/Frameworks/Kit.framework/Kit`, machO(["kit", version]));
+			return path.join(root, "active", version, "App.app");
+		});
+		const sessions = [await open(paths[0]!), await open(paths[1]!)] as const;
+		const expected = await diffSessions(...sessions);
+		await sessions[0].analyseBinary(1, () => {});
+		expect(await diffSessions(...sessions)).toEqual(expected);
+		expect(sessions[0].getActiveBinaryIndex()).toBe(1);
+	});
+
+	it("limits the result to the sections asked for", async () => {
+		const [old, next] = [write("limit/old", machO(["a"])), write("limit/new", machO(["b"]))];
+		const result = await diff(old, next, { sections: ["strings"] });
+		expect(result.binaries[0]!.sections.map((s) => s.section)).toEqual(["strings"]);
+		expect(result.container.map((s) => s.section)).toEqual(["strings"]);
+	});
+
+	it("compares files by content and links by target, and marks what signing rewrites", async () => {
+		const outside = write("outside.txt", "secret one");
+		const app = (version: string, target: string) => {
+			const base = `files/${version}/App.app`;
+			write(`${base}/App`, machO(["x"]));
+			write(`${base}/same.txt`, "same");
+			write(`${base}/edited.txt`, version);
+			write(`${base}/_CodeSignature/CodeResources`, version);
+			write(`${base}/Versions/${version === "old" ? "1.0" : "1.1"}/page.html`, "page");
+			fs.symlinkSync(target, path.join(root, base, "link"));
+			fs.symlinkSync("missing", path.join(root, base, "dangling"));
+			return path.join(root, base);
+		};
+		const result = await diff(app("old", outside), app("new", write("other.txt", "secret two")), {
+			sections: ["files"]
+		});
+		const { items } = result.container[0]!;
+		expect(items.map((item) => [item.change, item.kind, item.name, item.isExpected])).toEqual([
+			["changed", "file", "_CodeSignature/CodeResources", true],
+			["changed", "file", "edited.txt", undefined],
+			["changed", "link", "link", undefined],
+			["renamed", "folder", "Versions/1.1", undefined]
+		]);
+	});
+});

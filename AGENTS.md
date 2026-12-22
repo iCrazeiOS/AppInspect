@@ -23,7 +23,7 @@ Three Electron processes with strict context isolation:
 - **Renderer** (`src/renderer/`) — vanilla TypeScript DOM manipulation, no framework
 - **Preload** (`src/preload/`) — typed `window.api` bridge via contextBridge
 - **MCP** (`src/mcp/`) — standalone MCP server for AI agents (runs under Bun, no Electron). **Important:** After running `bun run build:mcp`, you must restart Claude Code (or the MCP client) to pick up changes — the server process keeps running old code until restarted. If MCP tool results don't reflect your code changes, this is likely why.
-- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF (runs under Bun, no Electron)
+- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF, or a version diff as text or JSON (runs under Bun, no Electron)
 - **Shared** (`src/shared/`) — types (`types.ts`, `ipc-types.ts`) and helpers shared across all processes
 
 IPC: renderer invokes main via typed channels defined in `src/shared/ipc-types.ts`. Main sends progress/completion/error events back. Invoke channels are typed in `InvokeChannelMap`; event payloads are `ProgressPayload`, `AnalysisCompletePayload` and `AnalysisErrorPayload`.
@@ -33,6 +33,8 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 ### Analysis pipeline
 
 `AnalysisSession` (`src/main/analysis/session.ts`) drives one loaded container: extract → discover binaries → analyse the main binary → framework detection → bundle file scan → localisation → file tree. `binary-pipeline.ts` analyses each binary: Mach-O header → load commands → fixups → strings → symbols → ObjC metadata → Swift metadata → size breakdown → code signature → security scan → hook detection. `orchestrator.ts` only re-exports the API used by the IPC handlers, MCP server and CLI.
+
+`diffSessions` (`diff-session.ts`) compares two analysed sessions: it pairs their binaries, reduces one pair at a time to snapshots without addresses, and compares those with the pure functions in `diff.ts`. `diff-renames.ts` matches types an obfuscator renamed and `diff-files.ts` compares bundle files. The result (`VersionDiff` in `src/shared/diff.ts`) is plain JSON.
 
 The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
 
