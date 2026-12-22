@@ -76,6 +76,8 @@ interface CompareState {
 	group: string | null;
 	section: SectionName | null;
 	headings: Map<string, boolean>;
+	/** The same during a search, which starts with everything it found open. */
+	searchHeadings: Map<string, boolean>;
 	openItems: Set<DiffItem>;
 	/** Where the tab is mounted, on screen or parked. */
 	sides: HTMLElement;
@@ -91,6 +93,7 @@ function resetFilters(state: CompareState): void {
 	state.group = null;
 	state.section = null;
 	state.headings.clear();
+	state.searchHeadings.clear();
 	saveSearchState(state.sessionId, "compare", "", false);
 }
 
@@ -151,6 +154,9 @@ function swap(state: CompareState): void {
 
 // ── The two versions ──
 
+/** Controls that keep the keyboard focus when the sides are drawn again. */
+const SIDE_CONTROLS = [".cmp-swap", ".cmp-file-select", ".cmp-browse-file", ".cmp-browse-folder"];
+
 function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
 	const element = el("button", className, label);
 	element.type = "button";
@@ -158,33 +164,49 @@ function button(className: string, label: string, onClick: () => void): HTMLButt
 	return element;
 }
 
-function buildFilePicker(state: CompareState, names: Map<string, string>, openPaths: string[]): HTMLElement {
-	const select = el("select", "binary-dropdown cmp-file-select");
-	select.setAttribute("aria-label", "File to compare with");
-	const addOption = (value: string, label: string) => {
-		const option = el("option", undefined, label);
-		option.value = value;
-		select.appendChild(option);
-	};
-	const { otherPath } = state;
-	addOption(
-		"",
-		otherPath !== null ? "No file" : openPaths.length > 0 ? "Choose an open file\u2026" : "No other files open"
+/** Files to choose from, and names that tell them and the active file apart. */
+function listChoices({ sessionId, otherPath }: CompareState): { names: Map<string, string>; openPaths: string[] } {
+	const openPaths = getOpenFileTabs()
+		.filter((tab) => tab.sessionId !== sessionId && tab.appState === "content")
+		.map((tab) => tab.sessionId);
+	return { names: distinctNames([sessionId, ...openPaths, ...(otherPath === null ? [] : [otherPath])]), openPaths };
+}
+
+/** Bring names and choices up to date, keeping the elements: the picker may be in use. */
+function updateNames(state: CompareState, sides: HTMLElement): void {
+	const { sessionId, otherPath } = state;
+	const { names, openPaths } = listChoices(state);
+	sides.querySelector(".cmp-side-name")!.textContent = printable(names.get(sessionId)!);
+
+	const choices: [value: string, label: string][] = [
+		[
+			"",
+			otherPath !== null ? "No file" : openPaths.length > 0 ? "Choose an open file\u2026" : "No other files open"
+		],
+		...openPaths.map((path): [string, string] => [path, printable(names.get(path)!)])
+	];
+	if (otherPath !== null && !openPaths.includes(otherPath)) {
+		choices.push([otherPath, printable(names.get(otherPath)!)]);
+	}
+	const select = sides.querySelector<HTMLSelectElement>(".cmp-file-select")!;
+	const current = Array.from(select.options);
+	const isSame =
+		current.length === choices.length &&
+		choices.every(([value, label], i) => current[i]!.value === value && current[i]!.textContent === label);
+	if (isSame) return;
+	select.replaceChildren(
+		...choices.map(([value, label]) => {
+			const option = el("option", undefined, label);
+			option.value = value;
+			return option;
+		})
 	);
-	for (const path of openPaths) addOption(path, printable(names.get(path)!));
-	if (otherPath !== null && !openPaths.includes(otherPath)) addOption(otherPath, printable(names.get(otherPath)!));
 	select.value = otherPath ?? "";
-	select.disabled = select.options.length === 1;
-	select.addEventListener("change", () => choose(state, select.value || null));
-	return select;
+	select.disabled = choices.length === 1;
 }
 
 function drawSides(state: CompareState): void {
 	const { sessionId, otherPath, isOtherNewer, outcome } = state;
-	const openPaths = getOpenFileTabs()
-		.filter((tab) => tab.sessionId !== sessionId && tab.appState === "content")
-		.map((tab) => tab.sessionId);
-	const names = distinctNames([sessionId, ...openPaths, ...(otherPath === null ? [] : [otherPath])]);
 
 	const buildSide = (isNew: boolean): HTMLElement => {
 		const isOther = isNew === isOtherNewer;
@@ -192,39 +214,51 @@ function drawSides(state: CompareState): void {
 		const side = el("div", "cmp-side");
 		const top = el("div", "cmp-side-top");
 		top.appendChild(el("span", "cmp-side-label", isNew ? "New" : "Old"));
-		const { appName, version } = (outcome?.status === "done" && outcome.diff[isNew ? "new" : "old"]) || {};
+		const described = outcome?.status === "done" ? outcome.diff[isNew ? "new" : "old"] : null;
 		// Without a version the name is only that of the file
-		if (appName !== undefined && version !== undefined) {
-			const about = `${appName} ${version}`;
+		if (described?.version !== undefined) {
+			const about = `${described.appName} ${described.version}`;
 			const aboutEl = el("span", "cmp-side-about", shorten(about, MAX_ROW_TEXT));
 			aboutEl.title = aboutEl.textContent!;
 			top.appendChild(aboutEl);
 		}
 		side.appendChild(top);
 		if (isOther) {
+			const select = el("select", "binary-dropdown cmp-file-select");
+			select.setAttribute("aria-label", "File to compare with");
+			select.addEventListener("change", () => choose(state, select.value || null));
 			const row = el("div", "cmp-side-choice");
 			row.append(
-				buildFilePicker(state, names, openPaths),
-				button("cmp-btn", "Browse\u2026", () => void browse(state, "file")),
-				button("cmp-btn", "Folder\u2026", () => void browse(state, "folder"))
+				select,
+				button("cmp-btn cmp-browse-file", "Browse\u2026", () => void browse(state, "file")),
+				button("cmp-btn cmp-browse-folder", "Folder\u2026", () => void browse(state, "folder"))
 			);
 			side.appendChild(row);
 		} else {
-			side.appendChild(el("div", "cmp-side-name", printable(names.get(sessionId)!)));
+			side.appendChild(el("div", "cmp-side-name"));
 		}
 		const pathEl = el("div", "cmp-side-path", path === null ? "Another version of this file" : printable(path));
 		if (path !== null) pathEl.title = pathEl.textContent!;
 		side.appendChild(pathEl);
+		if (described?.hasChangedSinceOpened) {
+			side.appendChild(
+				el(
+					"div",
+					"cmp-side-stale",
+					"Changed since it was opened. Compared as it is now; its other tabs show it as it was."
+				)
+			);
+		}
 		return side;
 	};
 
-	const swapBtn = button("cmp-btn cmp-swap", "\u21C4", () => {
-		swap(state);
-		state.sides.querySelector<HTMLElement>(".cmp-swap")?.focus();
-	});
+	const swapBtn = button("cmp-btn cmp-swap", "\u21C4", () => swap(state));
 	swapBtn.title = "Swap old and new";
 	swapBtn.setAttribute("aria-label", "Swap old and new");
+	const focused = SIDE_CONTROLS.find((control) => state.sides.querySelector(control)?.matches(":focus"));
 	state.sides.replaceChildren(buildSide(false), swapBtn, buildSide(true));
+	updateNames(state, state.sides);
+	if (focused) state.sides.querySelector<HTMLElement>(focused)?.focus();
 }
 
 // ── Rows ──
@@ -390,6 +424,7 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 
 	let matches: ((value: string) => boolean) | null = null;
 	let isReady = false;
+	const headings = () => (matches ? state.searchHeadings : state.headings);
 
 	// ── Filter by change ──
 	const chips = el("div", "filter-chip-bar cmp-chips");
@@ -449,7 +484,7 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 	const setAll = (isOpen: boolean) => {
 		// Closing leaves the binaries open, to show what each has
 		const groupKeys = new Set(groups.map((group) => group.key));
-		for (const key of headingKeys(groups)) state.headings.set(key, isOpen || groupKeys.has(key));
+		for (const key of headingKeys(groups)) headings().set(key, isOpen || groupKeys.has(key));
 		update(true);
 	};
 	tools.append(
@@ -459,6 +494,10 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 
 	// ── Search ──
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
+		const last = getSearchState(sessionId, "compare");
+		if (last?.term !== term || last.isRegex !== isRegex || last.caseSensitive !== caseSensitive) {
+			state.searchHeadings.clear();
+		}
 		matches = compileSearchMatcher(term, isRegex, caseSensitive);
 		saveSearchState(sessionId, "compare", term, isRegex, caseSensitive);
 		if (isReady) update(true);
@@ -471,7 +510,7 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 	let rows: DiffRow[] = [];
 	const toggle = (row: DiffRow): void => {
 		if (!("isOpen" in row) || row.isOpen === undefined) return;
-		if (row.type !== "item") state.headings.set(row.key, !row.isOpen);
+		if (row.type !== "item") headings().set(row.key, !row.isOpen);
 		else {
 			if (!state.openItems.delete(row.item)) state.openItems.add(row.item);
 		}
@@ -514,7 +553,7 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 		const view = buildDiffView(
 			groups,
 			{ changes: state.changes, group: state.group, section: state.section, matches },
-			{ headings: state.headings, items: state.openItems }
+			{ headings: headings(), items: state.openItems }
 		);
 		rows = view.rows;
 		for (const [change, count] of chipCounts) {
@@ -572,7 +611,10 @@ function drawBody(state: CompareState): void {
 
 function draw(state: CompareState): void {
 	drawSides(state);
+	// Buttons in place of a result start a comparison, which takes them away
+	const hadFocus = state.body.contains(document.activeElement);
 	drawBody(state);
+	if (hadFocus) state.sides.querySelector<HTMLElement>(".cmp-swap")?.focus();
 }
 
 /** Show the comparison of an open file, or the choice of what to compare it with. */
@@ -594,6 +636,7 @@ export function renderCompare(container: HTMLElement, sessionId: string): void {
 			group: null,
 			section: null,
 			headings: new Map(),
+			searchHeadings: new Map(),
 			openItems: new Set(),
 			sides,
 			body
@@ -609,7 +652,7 @@ export function renderCompare(container: HTMLElement, sessionId: string): void {
 /** Bring the files on offer up to date with those open. */
 export function refreshCompareFiles(sessionId: string): void {
 	const state = states.get(sessionId);
-	if (state) drawSides(state);
+	if (state) updateNames(state, state.sides);
 }
 
 /** Drop a file tab's comparison (call when closing the file tab). */

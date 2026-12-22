@@ -75,6 +75,11 @@
   color: var(--text-muted);
 }
 
+.cmp-side-stale {
+  font-size: 11px;
+  color: #d29922;
+}
+
 .cmp-side-choice {
   display: flex;
   gap: 6px;
