@@ -35,6 +35,8 @@ interface Comparison {
 	firstOffset: number;
 	second: number;
 	secondOffset: number;
+	/** The number the first register was compared with, if it was one. */
+	immediate?: number;
 	/** Cached string form of the fields above, invalidated when the flags change. */
 	prefix?: string;
 }
@@ -73,6 +75,8 @@ export interface TrackerOptions {
 	minimumConstant: bigint;
 	/** Smallest value that could satisfy `isTag`; skips the call for ordinary small constants. */
 	minimumTag?: bigint;
+	/** The bits of a value's last word that hold its tag. */
+	tagBits: bigint;
 	/** Registers that address the stack frame, whose contents a call leaves alone. */
 	frameRegisters: readonly number[];
 	/** Sorted offsets at which functions start, when known. */
@@ -105,6 +109,9 @@ const EMPTY_COMPARED: Known[] = [];
 
 const BYTE_SHIFTS = Array.from({ length: 32 }, (_, i) => BigInt(i * 8));
 
+/** Instructions within which code jumped to must build a tag for text built before the jump. */
+const TAG_LOOKAHEAD = 4;
+
 /** Longest function followed as if it were inline: the optimiser moves shared instructions into tiny ones. */
 const MAX_INLINE_LENGTH = 16;
 
@@ -126,6 +133,8 @@ class InlineCache {
 	readonly ends: Int32Array | null;
 	readonly map: Map<number, number | null> | null;
 	probe: ConstantTracker | null = null;
+	/** Whether the code at an offset soon builds a tag. */
+	readonly tagStarts = new Map<number, boolean>();
 
 	constructor(start: number, end: number, isAligned: boolean) {
 		const count = Math.max(0, Math.ceil((end - start) / 4));
@@ -344,14 +353,23 @@ export class ConstantTracker {
 	 * Record what set the flags. Repeating the same comparison of unchanged registers gives
 	 * the same outcome, so values selected by either still pair up.
 	 */
-	setFlags(id: number, first = -1, second = -1): void {
+	setFlags(id: number, first = -1, second = -1, immediate?: number): void {
 		const { flags, origins, displacements } = this;
 		flags.id = id;
+		flags.immediate = immediate;
 		flags.first = first < 0 ? 0 : origins[first]!;
 		flags.firstOffset = first < 0 ? 0 : displacements[first]!;
 		flags.second = second < 0 ? 0 : origins[second]!;
 		flags.secondOffset = second < 0 ? 0 : displacements[second]!;
 		flags.prefix = undefined;
+	}
+
+	/** What `register` holds if the last comparison found it equal to a number. */
+	equalTo(register: number, offset: number): Known | undefined {
+		const { immediate, first, firstOffset } = this.flags;
+		if (immediate === undefined) return undefined;
+		const isCompared = this.origins[register] === first && this.displacements[register] === firstOffset;
+		return isCompared ? { constant: BigInt(immediate), offset } : undefined;
 	}
 
 	/** Set `register` to `whenTrue` or `whenFalse`; see `choose`. */
@@ -640,24 +658,7 @@ export class ConstantTracker {
 			cached = cache.map!.get(start);
 			if (cached !== undefined) return cached !== null;
 		}
-		let probe = cache.probe;
-		if (probe) {
-			probe.restart();
-			probe.flow = "next";
-			probe.target = 0;
-			probe.zeroTest = undefined;
-			probe.table = undefined;
-			if (probe.arrivals.size > 0) probe.arrivals.clear();
-			probe.writes = 0;
-			probe.flags.id = 0;
-			probe.flags.first = 0;
-			probe.flags.firstOffset = 0;
-			probe.flags.second = 0;
-			probe.flags.secondOffset = 0;
-		} else {
-			probe = new ConstantTracker(this.options, this.step, this.start, this.end, cache);
-			cache.probe = probe;
-		}
+		const probe = this.freshProbe();
 		let offset = start;
 		let end: number | null = null;
 		for (let i = 0; i < MAX_INLINE_LENGTH && this.isInRange(offset); i++) {
@@ -668,6 +669,15 @@ export class ConstantTracker {
 		if (cache.ends !== null) cache.ends[index] = end === null ? -1 : end + 1;
 		else cache.map!.set(start, end);
 		return end !== null;
+	}
+
+	/** A tracker that knows nothing yet, reused between calls. */
+	private freshProbe(): ConstantTracker {
+		const cache = this.inlineEnds;
+		cache.probe ??= new ConstantTracker(this.options, this.step, this.start, this.end, cache);
+		cache.probe.restart();
+		cache.probe.flow = "next";
+		return cache.probe;
 	}
 
 	private applyInline(start: number): void {
@@ -688,23 +698,45 @@ export class ConstantTracker {
 
 	/** Follow a branch: apply the code it leads to, and keep the state for when `run` gets there. */
 	private follow(next: number): void {
-		if (!this.hasConstants && !this.zeroTest?.isZeroAtTarget) return;
 		if (!this.isInRange(this.target)) return;
+		const isBeforeTag = this.flow === "jump" && !this.active && this.isDirty && this.startsWithTag(this.target);
+		if (!this.hasConstants && !this.zeroTest?.isZeroAtTarget && !isBeforeTag) return;
 		if (this.arrivals.size >= MAX_ARRIVALS) this.arrivals.clear(); // mostly passed already
 		const isNew = this.target > next && !this.arrivals.has(this.target);
-		const isWorthApplying = this.active || this.isInline(this.target);
+		const isWorthApplying = this.active || isBeforeTag || this.isInline(this.target);
 		if (!isNew && !isWorthApplying) return;
 		const ahead = this.fork();
 		if (this.zeroTest?.isZeroAtTarget) ahead.setZero(this.zeroTest.register, this.target);
 		if (isNew) this.arrivals.set(this.target, isWorthApplying ? ahead.fork() : ahead);
 		if (!isWorthApplying) return;
-		let offset = this.target;
+		ahead.applyFrom(this.target);
+	}
+
+	/** Apply the first instructions from `offset`, to reach the use of values already held. */
+	private applyFrom(offset: number): void {
 		for (let i = 0; i < BRANCH_LOOKAHEAD && this.isInRange(offset); i++) {
-			offset = ahead.apply(offset);
-			if (ahead.flow === "call") ahead.clobber();
-			else if (ahead.flow === "jump") offset = ahead.target;
-			else if (ahead.flow !== "next" && ahead.flow !== "branch") return;
+			offset = this.apply(offset);
+			if (this.flow === "call") this.clobber();
+			else if (this.flow === "jump") offset = this.target;
+			else if (this.flow !== "next" && this.flow !== "branch") return;
 		}
+	}
+
+	/** Whether code at `start` soon builds a tag, for text that was built before jumping there. */
+	private startsWithTag(start: number): boolean {
+		const { tagStarts } = this.inlineEnds;
+		let result = tagStarts.get(start);
+		if (result === undefined) {
+			const probe = this.freshProbe();
+			let offset = start;
+			for (let i = 0; i < TAG_LOOKAHEAD && !probe.active && this.isInRange(offset); i++) {
+				offset = this.step(probe, offset);
+				if (probe.flow !== "next") break;
+			}
+			result = probe.active;
+			tagStarts.set(start, result);
+		}
+		return result;
 	}
 
 	/** Record that `register`, and any copy of it, is zero. */
@@ -804,7 +836,9 @@ export class ConstantTracker {
 		for (let i = 0; i + wordCount <= order.length; i += step) {
 			let used = false;
 			for (let j = 0; j < wordCount; j++) {
-				if (registers[order[i + j]!]?.isUsed) {
+				const known = registers[order[i + j]!];
+				// A tag with no text in it fits any string of its length, so the compiler keeps it around
+				if (known?.isUsed && !(j === wordCount - 1 && this.isBareTag(known.constant))) {
 					used = true;
 					break;
 				}
@@ -817,6 +851,10 @@ export class ConstantTracker {
 			}
 			this.offer(words);
 		}
+	}
+
+	private isBareTag(constant: Constant): boolean {
+		return typeof constant === "bigint" && (constant & ~this.options.tagBits) === 0n;
 	}
 
 	/** Offer the words on every path that selects them; returns whether there were any. */
@@ -937,8 +975,7 @@ export class ConstantTracker {
 	load(base: number, offset: number, size: number): Known | undefined {
 		if (this.slots === EMPTY_SLOTS || size < this.options.wordSize) return undefined;
 		const slots = this.slots.get(this.origins[base]!);
-		if (!slots) return undefined;
-		return readSlots(slots, this.displacements[base]! + offset, size, undefined);
+		return slots && readSlots(slots, this.displacements[base]! + offset, size, undefined);
 	}
 
 	/** Set `register` to the constant last stored at an address. */

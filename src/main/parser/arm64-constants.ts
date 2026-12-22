@@ -17,6 +17,7 @@ export const ARM64_FRAME = [29, 31];
 export const isArm64CalleeSaved = (register: number): boolean => register >= 19 && register <= 28;
 
 const ZERO_OR_SP = 31;
+const [EQUAL, NOT_EQUAL] = [0, 1] as const;
 
 /** A source register, where 31 is the zero register. */
 function read(tracker: ConstantTracker, register: number, offset: number): Known | undefined {
@@ -183,7 +184,9 @@ export function arm64Step(
 
 		// Instructions that set the flags: ADDS, SUBS and ANDS, with an immediate then with a register
 		if ((insn & 0x3f000000) === 0x31000000 || (insn & 0x7f800000) === 0x72000000) {
-			tracker.setFlags(insn, rn);
+			// SUBS shows the register to equal the immediate when the result is zero
+			const isCompare = (insn & 0x7fc00000) === 0x71000000;
+			tracker.setFlags(insn, rn, -1, isCompare ? (insn >>> 10) & 0xfff : undefined);
 		} else if ((insn & 0x3f000000) === 0x2b000000 || (insn & 0x7f000000) === 0x6a000000) {
 			tracker.setFlags(insn, rn, rm);
 		}
@@ -228,7 +231,11 @@ export function arm64Step(
 						: mapConstant(other.constant, (v) => BigInt.asUintN(width, v + increment));
 				whenFalse = { constant, offset: other.offset };
 			}
-			tracker.select(rd, (insn >>> 12) & 15, read(tracker, rn, offset), whenFalse);
+			const condition = (insn >>> 12) & 15;
+			let whenTrue = read(tracker, rn, offset);
+			if (condition === EQUAL) whenTrue ??= tracker.equalTo(rn, offset);
+			else if (condition === NOT_EQUAL && increment === 0n) whenFalse ??= tracker.equalTo(rm, offset);
+			tracker.select(rd, condition, whenTrue, whenFalse);
 			return next;
 		}
 

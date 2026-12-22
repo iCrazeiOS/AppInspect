@@ -28,6 +28,8 @@ const OPERATIONS: Partial<Record<number, (a: bigint, b: bigint) => bigint>> = {
 	[XOR]: (a, b) => a ^ b
 };
 
+const ALL_BITS = 0xffffffffffffffffn;
+
 /** Identifies TEST register, 1, however it is encoded. */
 const LOW_BIT_TEST = -1;
 const CONDITION_EQUAL = 4;
@@ -188,6 +190,18 @@ export function x86_64Step(
 		constant: tracker.chooseBy(LOW_BIT_TEST, register, CONDITION_EQUAL, 0n, 1n),
 		mask: 1n
 	});
+
+	/** Set a 64-bit register of which the bits in `mask` are known. */
+	const setKnownBits = (
+		tracker: ConstantTracker,
+		register: number,
+		constant: Constant,
+		mask: bigint,
+		offset: number
+	): void => {
+		if (mask === ALL_BITS) tracker.set(register, { constant, offset });
+		else tracker.setPartial(register, { constant, mask });
+	};
 
 	/** Forget both operands of an instruction that writes one of them, in either register file. */
 	const forget = (tracker: ConstantTracker, reg: number, operand: Operand): void => {
@@ -378,7 +392,17 @@ export function x86_64Step(
 				const isSum = operation === ADD && width === 8 && source !== undefined && destination !== undefined;
 				if (destination === undefined) store(tracker, operand, undefined, width);
 				else if (isSum && value === undefined) tracker.index(destination, destination, source, 0, 0);
-				else applyOperation(tracker, operation, destination, value, width, offset);
+				else if (operation === OR && width === 8 && value === undefined && source !== undefined) {
+					// Bits the constant sets are known whatever the other register holds
+					const partial = tracker.getPartial(source);
+					const old = tracker.get(destination)?.constant;
+					if (partial && typeof old === "bigint") {
+						const combined = mapConstant(partial.constant, (v) => (v & partial.mask) | old);
+						setKnownBits(tracker, destination, combined, partial.mask | old, offset);
+					} else {
+						tracker.clear(destination);
+					}
+				} else applyOperation(tracker, operation, destination, value, width, offset);
 			}
 			return operand.end;
 		}
@@ -433,7 +457,16 @@ export function x86_64Step(
 				if (base === undefined || base === RIP || size !== 8) {
 					tracker.clear(reg);
 				} else if (index !== undefined) {
-					tracker.index(reg, base, index, shift ?? 0, displacement);
+					const left = tracker.get(base);
+					const right = tracker.get(index);
+					const scale = BigInt(shift ?? 0);
+					const sum =
+						left &&
+						right &&
+						combineConstants(left.constant, right.constant, (a, b) =>
+							BigInt.asUintN(64, a + (b << scale) + BigInt(displacement))
+						);
+					tracker.index(reg, base, index, shift ?? 0, displacement, known(sum, offset));
 				} else {
 					const old = tracker.get(base);
 					const value = old && mapConstant(old.constant, (v) => BigInt.asUintN(64, v + BigInt(displacement)));
@@ -464,7 +497,13 @@ export function x86_64Step(
 				const end = operand.end + immediateSize;
 				if (operand.register === undefined) {
 					tracker.setFlags(offset);
-					if (operation !== COMPARE) store(tracker, operand, undefined, width);
+					const address = operation === COMPARE ? undefined : addressOf(tracker, operand);
+					if (address !== undefined) {
+						const old = operation === ADD ? tracker.load(address, operand.displacement, width) : undefined;
+						const imm = immediateSize === 1 ? view.getInt8(operand.end) : view.getInt32(operand.end, true);
+						const sum = old && mapConstant(old.constant, (v) => BigInt.asUintN(64, v + BigInt(imm)));
+						store(tracker, operand, known(sum, offset), width);
+					}
 				} else {
 					tracker.setFlags(view.getUint32(end - 4, true) * 256 + op, operand.register);
 					const value =
@@ -485,6 +524,13 @@ export function x86_64Step(
 				tracker.setFlags(offset);
 				if (register === undefined) {
 					store(tracker, operand, undefined, size);
+				} else if (operation === 4 && is64 && !tracker.get(register) && bytes[operand.end]! >= 56) {
+					// A condition moved into the tag
+					const { constant, mask } = tracker.getPartial(register) ?? lowBit(tracker, register);
+					const shift = BigInt(bytes[operand.end]! & 63);
+					const shiftedMask = BigInt.asUintN(64, (mask << shift) | ((1n << shift) - 1n));
+					const shifted = mapConstant(constant, (v) => BigInt.asUintN(64, v << shift));
+					setKnownBits(tracker, register, shifted, shiftedMask, offset);
 				} else {
 					const shift = BigInt(bytes[operand.end]! & (is64 ? 63 : 31));
 					const old = operation === 4 || operation === 5 ? tracker.get(register) : undefined;
@@ -552,8 +598,11 @@ export function x86_64Step(
 				if (operation === 2) tracker.flow = "call";
 				else if (operation === 4) tracker.flow = "table";
 				else if (operation < 2) {
+					// INC and DEC
 					tracker.setFlags(offset);
-					write(tracker, operand, undefined, size);
+					const value = operation === 0 ? 1n : -1n;
+					if (operand.register === undefined) store(tracker, operand, undefined, size);
+					else applyOperation(tracker, ADD, operand.register, value, size, offset);
 				}
 				return operand.end;
 			}

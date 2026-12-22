@@ -410,6 +410,27 @@ describe("scanSwiftSmallStrings pairing", () => {
 		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
 	});
 
+	it("reuses a tag that was already stored, but not one with text in it", () => {
+		const [shortLow, shortHigh] = wordsFor("short");
+		const [nextLow] = wordsFor("again");
+		const reuse = (low: bigint, high: bigint, next: bigint): number[] => [
+			...[...materialize(8, low), ...materialize(1, high), stp(8, 1, 19, 16)],
+			...[...materialize(0, next), BL]
+		];
+		expect(values(reuse(shortLow, shortHigh, nextLow))).toEqual(["short", "again"]);
+		expect(values(reuse(firstLow, firstHigh, otherLow))).toEqual(["firstvalue"]);
+	});
+
+	it("follows a jump to code that adds the tag", () => {
+		const [low, high] = wordsFor("ok");
+		const [otherShort] = wordsFor("no");
+		const insns = [
+			...[...materialize(0, low), 0x14000000 | (1 + materialize(0, otherShort).length)],
+			...[...materialize(0, otherShort), ...materialize(1, high), BL, RET]
+		];
+		expect(values(insns).sort()).toEqual(["no", "ok"]);
+	});
+
 	it("stays fast when many unrelated selections are combined", () => {
 		const selectAndMerge = Array.from({ length: 48 }, (_, i) => [
 			...[movz(8, i + 1, 0, 1), movz(9, i + 2, 0, 1)],
@@ -498,6 +519,36 @@ describe("scanSwiftSmallStrings x86_64", () => {
 		});
 
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true)).toHaveLength(0);
+	});
+
+	/** Strings found in the instructions `bytes`, which may contain 8-byte values. */
+	function valuesOf(...code: (number[] | bigint)[]): string[] {
+		const { buf, segments } = buildX86Fixture((view, bytes, offset) => {
+			for (const part of code) {
+				if (typeof part === "bigint") view.setBigUint64(offset, part, true);
+				else bytes.set(part, offset);
+				offset += typeof part === "bigint" ? 8 : part.length;
+			}
+			return offset;
+		});
+		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true).map((h) => h.value);
+	}
+
+	it("follows a condition moved into the tag", () => {
+		// Only one bit tells the tag of a two-byte ASCII string from that of a non-ASCII one
+		const [asciiLow] = wordsFor("no");
+		const [otherLow] = wordsFor("é");
+		const found = valuesOf(
+			...[[0x48, 0xb9], asciiLow, [0x48, 0xb8], otherLow], // movabs rcx, rax
+			...[
+				[0x40, 0xf6, 0xc7, 1],
+				[0x48, 0x0f, 0x45, 0xc1]
+			], // test dil, 1; cmovne rax, rcx
+			[0x48, 0xc1, 0xe7, 0x3e], // shl rdi, 62
+			...[[0x48, 0xba], 0xa2n << 56n, [0x48, 0x09, 0xfa]], // movabs rdx; or rdx, rdi
+			[RETQ]
+		);
+		expect(found.sort()).toEqual(["no", "é"]);
 	});
 
 	it("tells apart small functions less than four bytes apart", () => {
@@ -620,6 +671,19 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 			RET
 		];
 		expect(values(insns)).toEqual(["true", "false"]);
+	});
+
+	it("knows a register equal to the number it was compared with", () => {
+		const [a, b, c] = words32("equalzero");
+		const [x, y, z] = words32("not0");
+		expect(y).toBe(0);
+		const insns = [
+			...[...mov(8, x), ...mov(9, a), ...mov(10, b), ...mov(11, z), ...mov(12, c)],
+			0x7100001f, // CMP W0, #0
+			...[csel(1, 0, 10), csel(2, 11, 12), csel(0, 8, 9)],
+			RET
+		];
+		expect(values(insns).sort()).toEqual(["equalzero", "not0"]);
 	});
 
 	it("completes literal-pool loads with a separately stored tag", () => {

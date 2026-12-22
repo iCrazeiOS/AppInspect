@@ -17,7 +17,7 @@ import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } fr
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
 
 /** Bump when inline Swift string scanning changes so old cached hits are not reused. */
-const SCAN_CACHE_VERSION = 3;
+const SCAN_CACHE_VERSION = 4;
 const SCAN_CACHE_PREFIX = "scan-";
 const SCAN_CACHE_SUFFIX = ".deflate";
 /** Cache only scans expensive enough that writing the entry is worthwhile. */
