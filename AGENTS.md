@@ -38,7 +38,7 @@ The slower steps yield to the event loop (`setImmediate`) and report progress vi
 
 ### Parsers (`src/main/parser/`)
 
-One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts`, `objc.ts`, `swift.ts`, `codesign.ts`, `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
+One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts` (with `constant-tracker.ts` and its per-architecture decoders `arm64-constants.ts` and `x86-64-constants.ts`), `objc.ts`, `swift.ts`, `codesign.ts`, `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
 
 ### Caching
 

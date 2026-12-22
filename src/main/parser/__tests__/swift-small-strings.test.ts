@@ -277,9 +277,11 @@ describe("scanSwiftSmallStrings constant sections", () => {
 
 // ── ARM64 code ───────────────────────────────────────────────────────
 
+const RET = 0xd65f03c0;
+
 describe("scanSwiftSmallStrings ARM64", () => {
 	it("decodes a 4-byte value assembled from w-register moves", () => {
-		const insns = [movz(0, 0x6261, 0, 0), movk(0, 0x6463, 16, 0), movz(1, 0xe400, 48, 1)];
+		const insns = [movz(0, 0x6261, 0, 0), movk(0, 0x6463, 16, 0), movz(1, 0xe400, 48, 1), RET];
 		const { buf, segments, textOffset } = buildArm64Fixture(insns);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
@@ -291,7 +293,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("decodes a 13-byte value assembled from MOVZ/MOVK chains", () => {
 		const [low, high] = wordsFor("syntheticName");
-		const insns = [...materialize(0, low), ...materialize(1, high)];
+		const insns = [...materialize(0, low), ...materialize(1, high), RET];
 		const { buf, segments } = buildArm64Fixture(insns);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
@@ -301,7 +303,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("does not pair across a BL", () => {
 		const [low, high] = wordsFor("syntheticName");
-		const insns = [...materialize(0, low), 0x94000000, ...materialize(1, high)];
+		const insns = [...materialize(0, low), 0x94000000, ...materialize(1, high), RET];
 		const { buf, segments } = buildArm64Fixture(insns);
 
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
@@ -313,7 +315,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const badLow = wordFromBytes(padded.subarray(0, 8));
 		const badHigh = wordFromBytes(padded.subarray(8, 16));
 
-		const paddedFixture = buildArm64Fixture([...materialize(0, badLow), ...materialize(1, badHigh)]);
+		const paddedFixture = buildArm64Fixture([...materialize(0, badLow), ...materialize(1, badHigh), RET]);
 		expect(scanSwiftSmallStrings(paddedFixture.buf, paddedFixture.segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
 
 		const invalid = new Uint8Array(16);
@@ -321,7 +323,8 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		invalid[15] = 0xe1;
 		const badUtf8Fixture = buildArm64Fixture([
 			...materialize(0, wordFromBytes(invalid.subarray(0, 8))),
-			...materialize(1, wordFromBytes(invalid.subarray(8, 16)))
+			...materialize(1, wordFromBytes(invalid.subarray(8, 16))),
+			RET
 		]);
 		expect(scanSwiftSmallStrings(badUtf8Fixture.buf, badUtf8Fixture.segments, CPU_TYPE_ARM64, true)).toHaveLength(
 			0
@@ -330,14 +333,14 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("does not emit a lone tag half", () => {
 		const [, high] = wordsFor("abcd");
-		const { buf, segments } = buildArm64Fixture(materialize(0, high));
+		const { buf, segments } = buildArm64Fixture([...materialize(1, high), RET]);
 
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
 	});
 
 	it("decodes a non-ASCII sequence", () => {
 		const [low, high] = wordsFor("éàü");
-		const { buf, segments } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high)]);
+		const { buf, segments } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high), RET]);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
 		expect(hits).toHaveLength(1);
@@ -346,7 +349,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("accepts a tag half materialised first", () => {
 		const [low, high] = wordsFor("abcd");
-		const { buf, segments } = buildArm64Fixture([...materialize(0, high), ...materialize(1, low)]);
+		const { buf, segments } = buildArm64Fixture([...materialize(1, high), ...materialize(0, low), RET]);
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
 		expect(hits).toHaveLength(1);
@@ -355,19 +358,90 @@ describe("scanSwiftSmallStrings ARM64", () => {
 
 	it("understand MOVN (sanity check for opcode decoding)", () => {
 		// A MOVN with all-zero immediate yields all ones; it must not decode as text.
-		const { buf, segments } = buildArm64Fixture([movn(0, 0), movn(1, 0)]);
+		const { buf, segments } = buildArm64Fixture([movn(0, 0), movn(1, 0), RET]);
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
+	});
+});
+
+describe("scanSwiftSmallStrings pairing", () => {
+	const csel = (rd: number, rn: number, rm: number): number => 0x9a800000 | (rm << 16) | (rn << 5) | rd;
+	const stp = (rt: number, rt2: number, base: number, offset: number): number =>
+		0xa9000000 | ((offset / 8) << 15) | (rt2 << 10) | (base << 5) | rt;
+	const mov = (rd: number, rm: number): number => 0xaa0003e0 | (rm << 16) | rd;
+	const BL = 0x94000400;
+
+	function values(insns: number[]): string[] {
+		const { buf, segments } = buildArm64Fixture(insns);
+		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true).map((h) => h.value);
+	}
+
+	const [firstLow, firstHigh] = wordsFor("firstvalue");
+	const [otherLow, otherHigh] = wordsFor("othertext12");
+
+	it("ignores adjacent words the code does not use together", () => {
+		expect(values([...materialize(8, firstLow), ...materialize(9, otherHigh), RET])).toEqual([]);
+	});
+
+	it("keeps the words of two selected values apart", () => {
+		const insns = [
+			...[...materialize(8, firstLow), ...materialize(9, otherLow), csel(0, 8, 9)],
+			...[...materialize(8, firstHigh), ...materialize(9, otherHigh), csel(1, 8, 9)],
+			RET
+		];
+		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
+	});
+
+	it("does not take a comparison for the same one after a call changed its register", () => {
+		const cmp = 0xf100001f; // CMP X0, #0
+		const insns = [
+			...[...materialize(8, firstLow), ...materialize(9, otherLow), cmp, csel(20, 8, 9), BL],
+			...[...materialize(8, firstHigh), ...materialize(9, otherHigh), cmp, csel(1, 8, 9)],
+			...[mov(0, 20), BL]
+		];
+		expect(values(insns)).toEqual([]);
+		expect(values(insns.filter((insn) => insn !== BL).concat(BL))).toEqual(["firstvalue", "othertext12"]);
+	});
+
+	it("pairs words stored side by side", () => {
+		const insns = [
+			...[firstLow, otherLow, otherHigh, firstHigh].flatMap((word, i) => materialize(8 + i, word)),
+			...[stp(8, 11, 19, 16), stp(9, 10, 19, 32), RET]
+		];
+		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
+	});
+
+	it("follows words kept across a call and moved into arguments", () => {
+		const insns = [
+			...[...materialize(20, firstLow), ...materialize(21, firstHigh), BL],
+			...[mov(0, 20), mov(1, 21), BL]
+		];
+		expect(values(insns)).toEqual(["firstvalue"]);
+	});
+
+	it("pairs words with the code after a branch, not the code after the jump", () => {
+		const jump = 0x14000000 | (1 + 8);
+		const insns = [
+			...[...materialize(0, firstLow), ...materialize(1, firstHigh), jump],
+			...[...materialize(0, otherLow), ...materialize(1, otherHigh)],
+			RET
+		];
+		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
 	});
 });
 
 // ── x86_64 code ──────────────────────────────────────────────────────
 
 describe("scanSwiftSmallStrings x86_64", () => {
+	const RDX = 2;
+	const RETQ = 0xc3;
+
 	it("pairs two movabs instructions", () => {
 		const [low, high] = wordsFor("abcd");
 		const { buf, segments, textOffset } = buildX86Fixture((view, bytes, offset) => {
 			offset = pushMovabs(view, bytes, offset, 0, low);
-			return pushMovabs(view, bytes, offset, 1, high);
+			offset = pushMovabs(view, bytes, offset, RDX, high);
+			bytes[offset] = RETQ;
+			return offset + 1;
 		});
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
@@ -381,7 +455,9 @@ describe("scanSwiftSmallStrings x86_64", () => {
 		const [low, high] = wordsFor("abcd");
 		const { buf, segments } = buildX86Fixture((view, bytes, offset) => {
 			offset = pushMov32(view, bytes, offset, 0, Number(low & 0xffffffffn));
-			return pushMovabs(view, bytes, offset, 1, high);
+			offset = pushMovabs(view, bytes, offset, RDX, high);
+			bytes[offset] = RETQ;
+			return offset + 1;
 		});
 
 		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
@@ -393,21 +469,36 @@ describe("scanSwiftSmallStrings x86_64", () => {
 		const [low, high] = wordsFor("abcd");
 		const { buf, segments } = buildX86Fixture((view, bytes, offset) => {
 			offset = pushMovabs(view, bytes, offset, 0, low);
-			bytes[offset++] = 0xc3;
-			return pushMovabs(view, bytes, offset, 1, high);
+			bytes[offset++] = RETQ;
+			offset = pushMovabs(view, bytes, offset, RDX, high);
+			bytes[offset] = RETQ;
+			return offset + 1;
 		});
 
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true)).toHaveLength(0);
 	});
-});
 
-// ── Integration with extractStrings ──────────────────────────────────
+	it("keeps the words of two selected values apart", () => {
+		const { buf, segments } = buildX86Fixture((view, bytes, offset) => {
+			const [low, high] = wordsFor("firstvalue");
+			const [otherLow, otherHigh] = wordsFor("othertext12");
+			for (const [register, word, other] of [[0, low, otherLow] as const, [RDX, high, otherHigh] as const]) {
+				offset = pushMovabs(view, bytes, offset, 1, word);
+				offset = pushMovabs(view, bytes, offset, register, other);
+				bytes.set([0x48, 0x0f, 0x45, 0xc1 | (register << 3)], offset); // cmovne register, rcx
+				offset += 4;
+			}
+			bytes[offset] = RETQ;
+			return offset + 1;
+		});
+		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		expect(hits.map((h) => h.value).sort()).toEqual(["firstvalue", "othertext12"]);
+	});
+});
 
 // ── arm64_32 ─────────────────────────────────────────────────────────
 
 describe("scanSwiftSmallStrings arm64_32", () => {
-	const RET = 0xd65f03c0;
-
 	/** The 12-byte value: eight code units, a zero byte, the tag, then two more code units. */
 	function encode32(value: string): Uint8Array {
 		const encoded = new TextEncoder().encode(value);
@@ -464,14 +555,10 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 		]);
 	});
 
-	it("decodes immediates in any order, unless the order is ambiguous", () => {
-		const [first, second, tag] = words32("middle");
-		expect(values([...mov(8, first), ...mov(9, second), ...mov(10, tag)])).toEqual(["middle"]);
-		expect(values([...mov(9, second), ...mov(10, tag), ...mov(8, first)])).toEqual(["middle"]);
-
-		const [a, b, c] = words32("fullwords");
-		expect(values([...mov(10, c), ...mov(9, b), ...mov(8, a)])).toEqual(["fullwords"]);
-		expect(values([...mov(24, c), ...mov(8, a), ...mov(9, b)])).toEqual([]);
+	it("decodes words built in any order", () => {
+		const [first, second, tag] = words32("fullwords");
+		expect(values([...mov(2, tag), ...mov(0, first), ...mov(1, second), RET])).toEqual(["fullwords"]);
+		expect(values([...mov(1, second), ...mov(2, tag), ...mov(0, first), RET])).toEqual(["fullwords"]);
 	});
 
 	it("reads both values a CSEL picks from, without mixing their words", () => {
@@ -486,21 +573,35 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 		expect(values(insns)).toEqual(["true", "false"]);
 	});
 
-	it("completes literal-pool loads with a tag built after them or stored from a register", () => {
-		const adrp = 0x90000008; // ADRP X8, this page
-		const ldr = (imm: number): number => 0xfd400000 | ((imm / 8) << 10) | (8 << 5); // LDR D0, [X8, #imm]
-		const str = 0xb9000000 | 19; // STR W19, [X0]
+	it("completes literal-pool loads with a separately stored tag", () => {
 		const [, , tag] = words32("eightchrs");
-		const insns = [...mov(19, tag), adrp, 0, str];
-		insns[3] = ldr(64 + insns.length * 4 + 4);
-		insns.push(RET);
-		expect(values(insns, encode32("eightchrs").subarray(0, 8))).toEqual(["eightchrs"]);
+		const strD0 = 0xfd000260; // STR D0, [X19]
+		const strTag = 0xb9000a69; // STR W9, [X19, #8]
+		for (const order of ["before", "after"]) {
+			const load = [0x90000008, 0, strD0]; // ADRP X8, this page; LDR D0, [X8, #literal]
+			const insns = order === "before" ? [...mov(9, tag), ...load] : [...load, ...mov(9, tag)];
+			insns.push(strTag, RET);
+			if (insns.length % 2 === 1) insns.push(RET);
+			insns[insns.indexOf(0)] = 0xfd400000 | (((64 + insns.length * 4) / 8) << 10) | (8 << 5);
+			expect(values(insns, encode32("eightchrs").subarray(0, 8)), order).toEqual(["eightchrs"]);
+		}
+	});
 
-		const built = [adrp, 0, ...mov(9, tag), RET, RET];
-		built[1] = ldr(64 + built.length * 4);
-		expect(values(built, encode32("eightchrs").subarray(0, 8))).toEqual(["eightchrs"]);
+	it("reads a tag stored in pieces", () => {
+		const [first, second] = words32("tencharstr");
+		const insns = [
+			...[...mov(8, first), ...mov(9, second), ...mov(10, 0xea), ...mov(11, 0x7274)],
+			0x29002668, // STP W8, W9, [X19]
+			0x3900227f, // STRB WZR, [X19, #8]
+			0x3900266a, // STRB W10, [X19, #9]
+			0x7900166b, // STRH W11, [X19, #10]
+			RET
+		];
+		expect(values(insns)).toEqual(["tencharstr"]);
 	});
 });
+
+// ── Integration with extractStrings ──────────────────────────────────
 
 describe("extractStrings with Swift small strings", () => {
 	it("adds small strings without disturbing C strings", () => {
