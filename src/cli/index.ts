@@ -48,7 +48,7 @@ Options:
   --json                Emit the full analysis as JSON (default)
   --sarif               Emit a SARIF 2.1.0 report of the security findings
   --section <name>      Analyse and emit only a section (repeatable), running
-                        just the parsers it needs:
+                        just the parsers it needs. JSON output only:
                         overview|strings|headers|libraries|symbols|objc|swift|
                         entitlements|infoPlist|electron|hooks|security|files|size
   --binary <index>      Analyse a specific binary index instead of the main one
@@ -151,7 +151,12 @@ export function parseArgs(argv: string[]): CliOptions {
 		}
 	}
 
-	if (sections.length > 0) options.sections = sections;
+	if (sections.length > 0) {
+		if (options.format === "sarif") {
+			throw new UsageError("--section only applies to JSON output; --sarif always reports the security findings");
+		}
+		options.sections = sections;
+	}
 	return options;
 }
 
@@ -197,8 +202,8 @@ async function main(argv: string[]): Promise<number> {
 	// With --binary, only that binary has to contain the --arch slice, not the main one.
 	if (options.arch && options.binary === undefined) session.setPreferredArch(options.arch);
 	// JSON section filtering is applied after analysis, so only run the parsers
-	// those sections need. SARIF always needs the full security scan.
-	if (options.format === "json" && options.sections) {
+	// those sections need.
+	if (options.sections) {
 		// The export wrapper takes the app version from Info.plist, and --fail-on
 		// judges the full security scan, whatever is being printed.
 		const needed: SectionName[] = options.failOn === "none" ? ["infoPlist"] : ["infoPlist", "security"];

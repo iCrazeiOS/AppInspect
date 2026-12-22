@@ -78,6 +78,11 @@ describe("parseArgs", () => {
 		expect(() => parseArgs(["--section", "bogus", "/tmp/App.ipa"])).toThrow(UsageError);
 	});
 
+	it("rejects --section with --sarif, in either order", () => {
+		expect(() => parseArgs(["--sarif", "--section", "security", "/tmp/App.ipa"])).toThrow(UsageError);
+		expect(() => parseArgs(["--section", "strings", "--sarif", "/tmp/App.ipa"])).toThrow(UsageError);
+	});
+
 	it("rejects a second positional argument", () => {
 		expect(() => parseArgs(["/tmp/App.ipa", "/tmp/Other.ipa"])).toThrow(UsageError);
 	});
