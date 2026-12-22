@@ -22,7 +22,7 @@ import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
 import { fingerprint } from "../main/util/fingerprint";
-import { isInside } from "../main/util/safe-path";
+import { isReallyInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { DIFF_CHANGES, type VersionDiff } from "../shared/diff";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
@@ -57,7 +57,8 @@ const allowRoot = process.env.APPINSPECT_ALLOW_ROOT;
 
 function assertAllowed(filePath: string): void {
 	if (!allowRoot) return;
-	if (!isInside(allowRoot, filePath)) {
+	// The same answer whether the file exists or not, which is not for the client to know
+	if (!isReallyInside(allowRoot, filePath)) {
 		throw new Error(`Path outside APPINSPECT_ALLOW_ROOT: ${filePath}`);
 	}
 }

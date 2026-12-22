@@ -68,6 +68,18 @@ describe("diff_files", () => {
 		]) {
 			expect((await call("diff_files", args)).error).toContain("outside APPINSPECT_ALLOW_ROOT");
 		}
+		// Windows needs a privilege for links
+		if (process.platform === "win32") return;
+		for (const target of [outside, missing]) {
+			const link = path.join(root, `to-${path.basename(target)}`);
+			fs.symlinkSync(target, link);
+			for (const result of [
+				await call("diff_files", { oldPath, newPath: link }),
+				await call("analyse_file", { path: link })
+			]) {
+				expect(result.error).toBe(`Path outside APPINSPECT_ALLOW_ROOT: ${link}`);
+			}
+		}
 	});
 
 	it("leaves the default file alone and notices when an analysed or compared file changes", async () => {

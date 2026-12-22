@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isInside, removeEscapingSymlinks, safeJoin } from "../safe-path";
+import { isInside, isReallyInside, removeEscapingSymlinks, safeJoin } from "../safe-path";
 
 /**
  * Create a temp dir under the *resolved* OS temp dir. On macOS `os.tmpdir()` is
@@ -142,5 +142,46 @@ describe("removeEscapingSymlinks", () => {
 		tempDirs.push(root);
 
 		expect(removeEscapingSymlinks(root)).toBe(0);
+	});
+});
+
+describe.skipIf(process.platform === "win32")("isReallyInside", () => {
+	const base = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-real-"));
+	afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+	const root = path.join(base, "root");
+	const at = (name: string) => path.join(root, name);
+	fs.mkdirSync(path.join(root, "folder"), { recursive: true });
+	fs.writeFileSync(at("file"), "");
+	fs.writeFileSync(path.join(base, "secret"), "");
+	fs.mkdirSync(path.join(base, "other", "folder"), { recursive: true });
+	const links = {
+		in: "file",
+		out: "../secret",
+		missing: "../nothing",
+		up: "..",
+		loop: "loop",
+		hop: "folder/../missing",
+		back: "elsewhere/../nothing",
+		elsewhere: "../other/folder"
+	};
+	for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, at(name));
+	fs.symlinkSync(root, path.join(base, "alias"));
+
+	it("follows links on the way to a file, whether or not it exists", () => {
+		for (const name of ["", "file", "in", "folder/new/file", "nothing"]) {
+			expect([name, isReallyInside(root, at(name))]).toEqual([name, true]);
+		}
+		for (const name of ["out", "missing", "hop", "loop", "back", "up/secret", "up/nothing", "up/nothing/file"]) {
+			expect([name, isReallyInside(root, at(name))]).toEqual([name, false]);
+		}
+		expect(isReallyInside(root, `${root}-2`)).toBe(false);
+	});
+
+	it("accepts a root that is itself a link", () => {
+		const alias = path.join(base, "alias");
+		expect(isReallyInside(alias, path.join(alias, "file"))).toBe(true);
+		expect(isReallyInside(alias, at("nothing"))).toBe(true);
+		expect(isReallyInside(root, path.join(alias, "file"))).toBe(true);
+		expect(isReallyInside(alias, path.join(alias, "out"))).toBe(false);
 	});
 });

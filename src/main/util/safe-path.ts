@@ -100,3 +100,50 @@ export function removeEscapingSymlinks(root: string): number {
 
 	return removed;
 }
+
+/** Links followed for one path, as many as macOS does itself. */
+const MAX_LINKS = 32;
+
+/**
+ * Where a path leads once every link is followed, whether or not anything is there. `fs.realpath`
+ * only answers for what exists. Null for links that go round in circles.
+ */
+function realTarget(filePath: string): string | null {
+	const resolved = path.resolve(filePath);
+	let current = path.parse(resolved).root;
+	const pending = resolved.slice(current.length).split(path.sep).reverse();
+	let links = 0;
+	while (pending.length > 0) {
+		const name = pending.pop()!;
+		const next = path.join(current, name);
+		let link: string | null = null;
+		try {
+			link = fs.readlinkSync(next);
+		} catch {
+			// Not a link, or not there
+		}
+		if (link === null) {
+			current = next;
+			continue;
+		}
+		if (++links > MAX_LINKS) return null;
+		const { root } = path.parse(link);
+		if (root !== "") current = path.resolve(current, root);
+		pending.push(...link.slice(root.length).replaceAll("/", path.sep).split(path.sep).reverse());
+	}
+	try {
+		// Also settles upper and lower case where the file system ignores them
+		return fs.realpathSync.native(current);
+	} catch {
+		return current;
+	}
+}
+
+/**
+ * Like `isInside`, but by where both paths really lead, so that a link inside `root` is no way out
+ * and `root` can itself be a link. Neither has to exist.
+ */
+export function isReallyInside(root: string, target: string): boolean {
+	const [realRoot, real] = [realTarget(root), realTarget(target)];
+	return realRoot !== null && real !== null && isInside(realRoot, real);
+}
