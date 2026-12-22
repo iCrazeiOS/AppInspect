@@ -207,6 +207,7 @@ function scanCode(
 		minimumConstant: isArm64_32 ? 0n : 0x100n,
 		minimumTag: isArm64_32 ? 0xa0n : 0xa000000000000000n,
 		isCalleeSaved: isX86 ? isX86CalleeSaved : isArm64CalleeSaved,
+		isAligned: !isX86,
 		wordSize,
 		wordCount: isArm64_32 ? 3 : 2,
 		isTag,

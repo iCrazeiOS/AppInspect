@@ -59,6 +59,8 @@ export interface TrackerOptions {
 	argumentRegisters: readonly number[];
 	resultRegisters: readonly number[];
 	isCalleeSaved: (register: number) => boolean;
+	/** Whether every instruction takes four bytes, so that no two share an aligned word. */
+	isAligned: boolean;
 	/** Bytes per word of the values looked for, and how many words they have. */
 	wordSize: 4 | 8;
 	wordCount: number;
@@ -125,9 +127,9 @@ class InlineCache {
 	readonly map: Map<number, number | null> | null;
 	probe: ConstantTracker | null = null;
 
-	constructor(start: number, end: number) {
+	constructor(start: number, end: number, isAligned: boolean) {
 		const count = Math.max(0, Math.ceil((end - start) / 4));
-		if (count > 0 && count <= MAX_INLINE_TABLE_INSTRUCTIONS) {
+		if (isAligned && count > 0 && count <= MAX_INLINE_TABLE_INSTRUCTIONS) {
 			this.ends = new Int32Array(count);
 			this.map = null;
 		} else {
@@ -198,7 +200,7 @@ export class ConstantTracker {
 			this.inlineEnds = inlineEnds ?? source.inlineEnds;
 			this.adopt(source);
 		} else {
-			this.inlineEnds = inlineEnds ?? new InlineCache(start, end);
+			this.inlineEnds = inlineEnds ?? new InlineCache(start, end, options.isAligned);
 			const registerSets = REGISTER_SETS.get(options) ?? buildRegisterSets(options);
 			REGISTER_SETS.set(options, registerSets);
 			this.callerSaved = registerSets.callerSaved;
@@ -222,18 +224,19 @@ export class ConstantTracker {
 		this.displacements[register] = 0;
 		if (this.partials !== undefined) this.partials.delete(register);
 		this.isDirty = true;
-		const constant = known.constant;
-		if (!this.hasConstants) {
-			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
-			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
-		}
-		if (!this.active) {
-			if (typeof constant === "bigint") {
-				const minimumTag = this.options.minimumTag;
-				if (minimumTag === undefined || constant >= minimumTag) {
-					this.active = this.options.mayBuildTag(constant);
-				}
-			} else this.active = this.holdsTagPart(constant);
+		this.notice(known.constant);
+	}
+
+	/** Record what holding `constant` makes possible. */
+	private notice(constant: Constant): void {
+		if (this.hasConstants && this.active) return;
+		const { minimumConstant, minimumTag, mayBuildTag } = this.options;
+		if (typeof constant === "bigint") {
+			this.hasConstants ||= constant >= minimumConstant;
+			this.active ||= (minimumTag === undefined || constant >= minimumTag) && mayBuildTag(constant);
+		} else {
+			this.hasConstants ||= anyValue(constant, (v) => v >= minimumConstant);
+			this.active ||= anyValue(constant, mayBuildTag);
 		}
 	}
 
@@ -246,57 +249,14 @@ export class ConstantTracker {
 
 	/** Equivalent to clearing `register` and then setting it, as a load does. */
 	replace(register: number, known: Known | undefined): void {
-		if (known === undefined) {
-			this.writes++;
-			this.clear(register);
-			return;
-		}
-		this.writes += 2;
-		this.registers[register] = known;
-		this.origins[register] = this.writes;
-		this.displacements[register] = 0;
-		if (this.partials !== undefined) this.partials.delete(register);
-		this.isDirty = true;
-		const constant = known.constant;
-		if (!this.hasConstants) {
-			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
-			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
-		}
-		if (!this.active) {
-			if (typeof constant === "bigint") {
-				const minimumTag = this.options.minimumTag;
-				if (minimumTag === undefined || constant >= minimumTag) {
-					this.active = this.options.mayBuildTag(constant);
-				}
-			} else this.active = this.holdsTagPart(constant);
-		}
+		this.writes++;
+		this.set(register, known);
 	}
 
 	/** Set `register` to `known`, which is the value of `source` plus `delta`. */
 	copy(register: number, source: number, delta: number, known: Known | undefined): void {
-		const origin = this.origins[source]!;
-		const displacement = this.displacements[source]! + delta;
-		const copied = known && { ...known, isUsed: false };
-		this.writes++;
-		this.registers[register] = copied;
-		this.origins[register] = origin;
-		this.displacements[register] = displacement;
-		if (this.partials !== undefined) this.partials.delete(register);
-		this.isDirty = true;
-		if (!copied) return;
-		const constant = copied.constant;
-		if (!this.hasConstants) {
-			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
-			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
-		}
-		if (!this.active) {
-			if (typeof constant === "bigint") {
-				const minimumTag = this.options.minimumTag;
-				if (minimumTag === undefined || constant >= minimumTag) {
-					this.active = this.options.mayBuildTag(constant);
-				}
-			} else this.active = this.holdsTagPart(constant);
-		}
+		if (known) this.copyConstant(register, source, delta, known.constant, known.offset, known.source);
+		else this.copyUnknown(register, source, delta);
 	}
 
 	/** Set `register` to a derived constant (or unknown), with the origin of `source`. */
@@ -305,30 +265,13 @@ export class ConstantTracker {
 		source: number,
 		delta: number,
 		constant: Constant | undefined,
-		offset: number
+		offset: number,
+		storedFrom?: Known
 	): void {
-		const origin = this.origins[source]!;
-		const displacement = this.displacements[source]! + delta;
-		const known = constant === undefined ? undefined : { constant, offset, isUsed: false };
-		this.writes++;
-		this.registers[register] = known;
-		this.origins[register] = origin;
-		this.displacements[register] = displacement;
-		if (this.partials !== undefined) this.partials.delete(register);
-		this.isDirty = true;
-		if (!known) return;
-		if (!this.hasConstants) {
-			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
-			else this.hasConstants = anyValue(constant!, (v) => v >= this.options.minimumConstant);
-		}
-		if (!this.active) {
-			if (typeof constant === "bigint") {
-				const minimumTag = this.options.minimumTag;
-				if (minimumTag === undefined || constant >= minimumTag) {
-					this.active = this.options.mayBuildTag(constant);
-				}
-			} else this.active = this.holdsTagPart(constant);
-		}
+		this.copyUnknown(register, source, delta);
+		if (constant === undefined) return;
+		this.registers[register] = { constant, offset, source: storedFrom, isUsed: false };
+		this.notice(constant);
 	}
 
 	/** Set `register` to an unknown value with the origin of `source`. */
@@ -805,20 +748,7 @@ export class ConstantTracker {
 			this.sumsShared = true;
 			other.sumsShared = true;
 		}
-		this.compared = other.compared;
-		const flags = this.flags;
-		const otherFlags = other.flags;
-		flags.id = otherFlags.id;
-		flags.first = otherFlags.first;
-		flags.firstOffset = otherFlags.firstOffset;
-		flags.second = otherFlags.second;
-		flags.secondOffset = otherFlags.secondOffset;
-		flags.prefix = otherFlags.prefix;
-		this.writes = other.writes;
-		this.active = other.active;
-		this.isDirty = other.isDirty;
-		this.hasConstants = other.hasConstants;
-		this.epoch = other.epoch;
+		this.copyScalars(other);
 	}
 
 	/** Continue at `offset`, which nothing falls through to, with the state of a branch or jump table that leads there. */
@@ -853,15 +783,12 @@ export class ConstantTracker {
 			this.sums = other.sums;
 			this.sumsShared = other.sumsShared;
 		}
+		this.copyScalars(other);
+	}
+
+	private copyScalars(other: ConstantTracker): void {
 		this.compared = other.compared;
-		const flags = this.flags;
-		const otherFlags = other.flags;
-		flags.id = otherFlags.id;
-		flags.first = otherFlags.first;
-		flags.firstOffset = otherFlags.firstOffset;
-		flags.second = otherFlags.second;
-		flags.secondOffset = otherFlags.secondOffset;
-		flags.prefix = otherFlags.prefix;
+		Object.assign(this.flags, other.flags);
 		this.writes = other.writes;
 		this.active = other.active;
 		this.isDirty = other.isDirty;
@@ -1014,39 +941,9 @@ export class ConstantTracker {
 		return readSlots(slots, this.displacements[base]! + offset, size, undefined);
 	}
 
-	/** Load into `register` as a previous value would be cleared and replaced. */
+	/** Set `register` to the constant last stored at an address. */
 	loadInto(register: number, base: number, offset: number, size: number): void {
-		let known: Known | undefined;
-		if (this.slots !== EMPTY_SLOTS && size >= this.options.wordSize) {
-			const slots = this.slots.get(this.origins[base]!);
-			if (slots) known = readSlots(slots, this.displacements[base]! + offset, size, undefined);
-		}
-		if (known === undefined) {
-			this.writes += 2;
-			this.registers[register] = undefined;
-			this.origins[register] = this.writes;
-			this.displacements[register] = 0;
-			if (this.partials !== undefined) this.partials.delete(register);
-			return;
-		}
-		this.writes += 2;
-		this.registers[register] = known;
-		this.origins[register] = this.writes;
-		this.displacements[register] = 0;
-		if (this.partials !== undefined) this.partials.delete(register);
-		this.isDirty = true;
-		const constant = known.constant;
-		if (!this.hasConstants) {
-			if (typeof constant === "bigint") this.hasConstants = constant >= this.options.minimumConstant;
-			else this.hasConstants = anyValue(constant, (v) => v >= this.options.minimumConstant);
-		}
-		if (!this.active) {
-			if (typeof constant === "bigint") {
-				const minimumTag = this.options.minimumTag;
-				if (minimumTag === undefined || constant >= minimumTag)
-					this.active = this.options.mayBuildTag(constant);
-			} else this.active = this.holdsTagPart(constant);
-		}
+		this.replace(register, this.load(base, offset, size));
 	}
 
 	private reset(): void {
@@ -1132,14 +1029,24 @@ function readSlots(
 	return word;
 }
 
-/** Apply `fn` to the values two constants have on each path. */
-export function combineConstants(a: Constant, b: Constant, fn: (a: bigint, b: bigint) => bigint): Constant | undefined {
-	if (typeof a === "bigint") return mapConstant(b, (value) => fn(a, value));
+/**
+ * Apply `fn` to the values two constants have on each path. Every unrelated condition
+ * doubles the paths, so those that take more than `maxDepth` are left unknown.
+ */
+export function combineConstants(
+	a: Constant,
+	b: Constant,
+	fn: (a: bigint, b: bigint) => bigint,
+	maxDepth = MAX_SELECT_DEPTH
+): Constant | undefined {
+	if (typeof a === "bigint" && typeof b === "bigint") return fn(a, b);
+	if (maxDepth === 0) return undefined;
+	const { condition } = (typeof a === "bigint" ? b : a) as Select;
 	const side = (outcome: boolean): Constant | undefined => {
-		const [left, right] = [resolve(a, a.condition, outcome), resolve(b, a.condition, outcome)];
-		return left === undefined || right === undefined ? undefined : combineConstants(left, right, fn);
+		const [left, right] = [resolve(a, condition, outcome), resolve(b, condition, outcome)];
+		return left === undefined || right === undefined ? undefined : combineConstants(left, right, fn, maxDepth - 1);
 	};
-	return { condition: a.condition, whenTrue: side(true), whenFalse: side(false) };
+	return { condition, whenTrue: side(true), whenFalse: side(false) };
 }
 
 /** Apply `fn` to every value a constant can take. */

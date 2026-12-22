@@ -410,6 +410,18 @@ describe("scanSwiftSmallStrings pairing", () => {
 		expect(values(insns)).toEqual(["firstvalue", "othertext12"]);
 	});
 
+	it("stays fast when many unrelated selections are combined", () => {
+		const selectAndMerge = Array.from({ length: 48 }, (_, i) => [
+			...[movz(8, i + 1, 0, 1), movz(9, i + 2, 0, 1)],
+			0xf100029f | (i << 10), // CMP X20, #i
+			csel(8, 8, 9),
+			0xaa080000 // ORR X0, X0, X8
+		]);
+		const insns = [movz(0, 1, 0, 1), ...selectAndMerge.flat(), RET];
+		insns.push(...materialize(0, firstLow), ...materialize(1, firstHigh), RET);
+		expect(values(insns)).toEqual(["firstvalue"]);
+	});
+
 	it("pairs words stored through copies of a pointer", () => {
 		const str = (rt: number, base: number, offset: number): number =>
 			0xf9000000 | ((offset / 8) << 10) | (base << 5) | rt;
@@ -486,6 +498,33 @@ describe("scanSwiftSmallStrings x86_64", () => {
 		});
 
 		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true)).toHaveLength(0);
+	});
+
+	it("tells apart small functions less than four bytes apart", () => {
+		const [low, high] = wordsFor("firstvalue");
+		const { buf, segments } = buildX86Fixture((view, bytes, offset) => {
+			// 1-byte INT3, then TEST AL, AL; RET as a function a call can be followed into
+			const jumpOver = offset;
+			offset += 2;
+			while (offset % 4 !== 0) bytes[offset++] = 0x90;
+			const trap = offset;
+			bytes.set([0xcc, 0x84, 0xc0, RETQ], trap);
+			offset += 4;
+			bytes.set([0xeb, offset - (jumpOver + 2)], jumpOver);
+			const call = (target: number): void => {
+				bytes[offset] = 0xe8;
+				view.setInt32(offset + 1, target - (offset + 5), true);
+				offset += 5;
+			};
+			call(trap);
+			offset = pushMovabs(view, bytes, offset, 0, low);
+			call(trap + 1);
+			offset = pushMovabs(view, bytes, offset, RDX, high);
+			bytes[offset] = RETQ;
+			return offset + 1;
+		});
+		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		expect(hits.map((h) => h.value)).toEqual(["firstvalue"]);
 	});
 
 	it("keeps the words of two selected values apart", () => {
