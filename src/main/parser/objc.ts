@@ -38,6 +38,8 @@ export interface ObjCMethod {
 	 * another (e.g. class → protocol). Stripped before results leave the pipeline.
 	 */
 	_nameOffset?: number;
+	/** @internal Plain type encoding of a protocol method decoded from its extended types; stripped like `_imp`. */
+	_plainTypes?: string;
 }
 
 export interface ObjCIvar {
@@ -153,7 +155,8 @@ const CATEGORY_INSTANCE_PROPERTIES_OFFSET_32 = 20;
 
 // protocol_t layout:
 // 64-bit: isa(8) + mangledName(8) + protocols(8) + instanceMethods(8) + classMethods(8) +
-//         optionalInstanceMethods(8) + optionalClassMethods(8) + instanceProperties(8) + size(4) + flags(4)
+//         optionalInstanceMethods(8) + optionalClassMethods(8) + instanceProperties(8) + size(4) + flags(4) +
+//         extendedMethodTypes(8)
 // 32-bit: same fields with 4-byte pointers
 const PROTOCOL_NAME_OFFSET_64 = 8;
 const PROTOCOL_NAME_OFFSET_32 = 4;
@@ -169,6 +172,11 @@ const PROTOCOL_OPT_CLASS_METHODS_OFFSET_64 = 48;
 const PROTOCOL_OPT_CLASS_METHODS_OFFSET_32 = 24;
 const PROTOCOL_INSTANCE_PROPERTIES_OFFSET_64 = 56;
 const PROTOCOL_INSTANCE_PROPERTIES_OFFSET_32 = 28;
+// Fields after `flags` exist only when `size` covers them
+const PROTOCOL_SIZE_OFFSET_64 = 64;
+const PROTOCOL_SIZE_OFFSET_32 = 32;
+const PROTOCOL_EXTENDED_TYPES_OFFSET_64 = 72;
+const PROTOCOL_EXTENDED_TYPES_OFFSET_32 = 40;
 
 // Absolute method entry size:
 // 64-bit: name_ptr(8) + types_ptr(8) + imp_ptr(8) = 24 bytes
@@ -1083,6 +1091,22 @@ function findObjCSection(sections: Section64[], sectname: string): Section64 | n
 const METHOD_LIST_FLAG_RELATIVE = 0x80000000;
 
 /**
+ * Build a method entry. `extended` is a protocol's fuller encoding of the same types, naming classes
+ * and block signatures; the plain one is kept so it can be matched against implementations.
+ */
+function createMethod(selector: string, types: string, extended: string | undefined, isInstance: boolean): ObjCMethod {
+	const isExtended = !!extended && countArgsFromEncoding(extended) === countArgsFromEncoding(types);
+	const encoding = isExtended ? extended : types;
+	return {
+		selector,
+		// An unnamed method keeps its encoding until a selector is recovered for it
+		signature: selector ? buildMethodSignature(selector, encoding, isInstance) : encoding,
+		...(!isInstance && { _isClassMethod: true }),
+		...(isExtended && { _plainTypes: types })
+	};
+}
+
+/**
  * Parse a method_list_t and return an array of ObjCMethod with selector and signature.
  */
 function parseMethodList(
@@ -1093,7 +1117,8 @@ function parseMethodList(
 	le: boolean,
 	methodListVmaddr: bigint | null = null,
 	isInstance = true,
-	is64Bit = true
+	is64Bit = true,
+	extendedTypes: string[] = []
 ): ObjCMethod[] {
 	if (methodListFileOffset < 0 || methodListFileOffset + 8 > view.byteLength) {
 		return [];
@@ -1177,9 +1202,7 @@ function parseMethodList(
 			// from symbol table data for shared cache binaries. Record the raw name
 			// offset so identical selectors in other method lists can be back-filled.
 			methods.push({
-				selector: name,
-				signature: name.length > 0 ? buildMethodSignature(name, typeEncoding, isInstance) : typeEncoding,
-				...(!isInstance && { _isClassMethod: true }),
+				...createMethod(name, typeEncoding, extendedTypes[i], isInstance),
 				...(imp !== 0n && { _imp: imp }),
 				...(name.length === 0 && { _nameOffset: nameRelOffset })
 			});
@@ -1219,9 +1242,7 @@ function parseMethodList(
 					: 0n;
 
 			methods.push({
-				selector: name,
-				signature: buildMethodSignature(name, typeEncoding, isInstance),
-				...(!isInstance && { _isClassMethod: true }),
+				...createMethod(name, typeEncoding, extendedTypes[i], isInstance),
 				...(imp !== 0n && { _imp: imp })
 			});
 		}
@@ -1787,8 +1808,29 @@ function parseProtocolDetail(
 	const name = readString(view, nameFileOffset);
 	if (name.length === 0) return null;
 
-	const parseMethodsAt = (offset: number, isInstance: boolean): ObjCMethod[] =>
-		parseMethodListField(view, protoFileOffset + offset, segments, rebaseMap, le, is64Bit, isInstance);
+	// One array of extended types covers the four method lists, in the order they are read below
+	const sizeOffset = protoFileOffset + (is64Bit ? PROTOCOL_SIZE_OFFSET_64 : PROTOCOL_SIZE_OFFSET_32);
+	const size = sizeOffset + 4 <= view.byteLength ? view.getUint32(sizeOffset, le) : 0;
+	const extendedTypesOffset = is64Bit ? PROTOCOL_EXTENDED_TYPES_OFFSET_64 : PROTOCOL_EXTENDED_TYPES_OFFSET_32;
+	const extendedTypes =
+		size >= extendedTypesOffset + ptrSize
+			? resolveListField(view, protoFileOffset + extendedTypesOffset, segments, rebaseMap, le, is64Bit)
+			: null;
+	let extendedIndex = 0;
+
+	const parseMethodsAt = (offset: number, isInstance: boolean): ObjCMethod[] => {
+		const list = resolveListField(view, protoFileOffset + offset, segments, rebaseMap, le, is64Bit);
+		if (!list || list.fileOffset + 8 > view.byteLength) return [];
+		const count = view.getUint32(list.fileOffset + 4, le);
+		if (count > 100_000) return [];
+		const types: string[] = [];
+		for (let i = 0; extendedTypes && i < count; i++) {
+			const entry = extendedTypes.fileOffset + extendedIndex++ * ptrSize;
+			const string = resolveListField(view, entry, segments, rebaseMap, le, is64Bit);
+			types.push(string ? readString(view, string.fileOffset) : "");
+		}
+		return parseMethodList(view, list.fileOffset, segments, rebaseMap, le, list.vmaddr, isInstance, is64Bit, types);
+	};
 
 	return {
 		name,

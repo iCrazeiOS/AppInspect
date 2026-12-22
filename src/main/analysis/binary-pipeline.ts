@@ -555,6 +555,7 @@ export async function analyseBinaryFile(
 		if (m.selector === "") m.signature = describeUnnamedMethod(m.signature, isInstance);
 		delete m._imp;
 		delete m._nameOffset;
+		delete m._plainTypes;
 	};
 	for (const cls of classes) {
 		for (const m of cls.methods) {

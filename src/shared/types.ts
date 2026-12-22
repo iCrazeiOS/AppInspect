@@ -259,6 +259,8 @@ export interface ObjCMethod {
 	_imp?: bigint;
 	/** @internal Raw shared-cache selector-pool offset; keys selector recovery, then stripped before results leave the pipeline. */
 	_nameOffset?: number;
+	/** @internal Plain encoding of an extended protocol method; matches implementations, then stripped before results leave the pipeline. */
+	_plainTypes?: string;
 }
 
 export interface ObjCIvar {

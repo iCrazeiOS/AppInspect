@@ -525,7 +525,7 @@ describe("objc", () => {
 			//   0x3100 - 0x3120: class method_list_t (1 method)
 			//   0x4000 - 0x400F: selector "doSomething:\0"
 			//   0x4100 - 0x410F: selector "sharedInstance\0"
-			//   0x5000 - 0x500F: type encoding "v@:\0"
+			//   0x5000 - 0x500F: type encoding "v@:@?\0"
 			//   0x5100 - 0x510F: type encoding "@:\0"
 
 			const buf = new ArrayBuffer(0x8000);
@@ -553,6 +553,14 @@ describe("objc", () => {
 			view.setBigUint64(0x1000 + 40, 0n, le); // optionalInstanceMethods
 			view.setBigUint64(0x1000 + 48, 0n, le); // optionalClassMethods
 			view.setBigUint64(0x1000 + 56, propertiesVmaddr, le); // instanceProperties
+			view.setUint32(0x1000 + 64, 80, le); // size
+			view.setBigUint64(0x1000 + 72, baseVmaddr + 0x7400n, le); // extendedMethodTypes
+
+			// Extended types: one pointer per method, instance methods first
+			view.setBigUint64(0x7400, baseVmaddr + 0x7500n, le);
+			view.setBigUint64(0x7408, baseVmaddr + 0x7600n, le);
+			writeCString(view, 0x7500, 'v24@0:8@?<v@?@"NSError">16');
+			writeCString(view, 0x7600, '@"NSCache"16@0:8');
 
 			// Protocol name
 			writeCString(view, 0x2000, "MyProtocol");
@@ -598,7 +606,7 @@ describe("objc", () => {
 			writeCString(view, 0x4100, "sharedInstance");
 
 			// Type encodings
-			writeCString(view, 0x5000, "v@:");
+			writeCString(view, 0x5000, "v@:@?");
 			writeCString(view, 0x5100, "@:");
 
 			const protolistSection = makeSection("__DATA", "__objc_protolist", baseVmaddr, 8n, 0);
@@ -615,8 +623,10 @@ describe("objc", () => {
 			expect(proto.name).toBe("MyProtocol");
 			expect(proto.instanceMethods.length).toBe(1);
 			expect(proto.instanceMethods[0]!.selector).toBe("doSomething:");
+			expect(proto.instanceMethods[0]!.signature).toBe("-(void)doSomething:(void (^)(NSError *))arg0");
 			expect(proto.classMethods.length).toBe(1);
 			expect(proto.classMethods[0]!.selector).toBe("sharedInstance");
+			expect(proto.classMethods[0]!.signature).toBe("+(NSCache *)sharedInstance");
 			expect(proto.protocols).toEqual(["ParentProtocol"]);
 			expect(proto.properties).toHaveLength(1);
 			expect(proto.properties?.[0]?.name).toBe("value");
