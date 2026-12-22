@@ -94,6 +94,8 @@ export interface DiffSide {
 	appName: string;
 	sourceType: SourceType;
 	version?: string;
+	/** Set when the file was open and changed since, so that this describes it as it is now and its tab does not. */
+	hasChangedSinceOpened?: boolean;
 }
 
 export interface VersionDiff {

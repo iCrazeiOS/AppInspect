@@ -1,11 +1,13 @@
 /**
  * Comparisons run for the GUI, at most one per open file.
  *
- * The other file is an open one where possible. Any other is analysed in a session of its own, kept
- * so that swapping the sides is quick, until its comparison is closed or moves to another file.
+ * Files are compared as they are now. What an open file's tab has read is used where possible. A file
+ * that is not open, or changed since it was, is analysed in a session of its own, kept so that swapping
+ * the sides is quick, until it changes or its comparison is closed or moves to another file.
  */
 
 import type { VersionDiff } from "../../shared/diff";
+import { fingerprint } from "../util/fingerprint";
 import { diffSessions } from "./diff-session";
 import { AnalysisSession } from "./session";
 
@@ -20,7 +22,8 @@ export interface ComparisonRequest {
 }
 
 interface BackgroundFile {
-	path: string;
+	/** Of the file as it was before it was read. */
+	fingerprint: string | null;
 	session: AnalysisSession;
 	analysis: Promise<unknown>;
 	/** Follows the latest request waiting for the analysis. */
@@ -30,7 +33,10 @@ interface BackgroundFile {
 class SupersededError extends Error {}
 
 export class Comparisons {
-	private readonly background = new Map<string, BackgroundFile>();
+	/** By open file they are compared with or stand in for, then by path. */
+	private readonly background = new Map<string, Map<string, BackgroundFile>>();
+	/** Fingerprints of open files, from before they were read. */
+	private readonly opened = new WeakMap<AnalysisSession, Promise<string | null>>();
 	private readonly latest = new Map<string, ComparisonRequest>();
 	/** Sessions being read, by request. */
 	private readonly reading = new Map<ComparisonRequest, AnalysisSession[]>();
@@ -38,6 +44,11 @@ export class Comparisons {
 	private readonly closing = new Set<AnalysisSession>();
 
 	constructor(private readonly findOpen: (path: string) => AnalysisSession | undefined) {}
+
+	/** Remember the state of a file about to be opened, to notice when it changes. */
+	noteOpening(session: AnalysisSession, path: string): void {
+		this.opened.set(session, fingerprint(path));
+	}
 
 	/** Compare two files. Null when a later request for the same open file, or `close`, made this one moot. */
 	async compare(request: ComparisonRequest, progress: Progress): Promise<VersionDiff | null> {
@@ -50,31 +61,57 @@ export class Comparisons {
 		const used: AnalysisSession[] = [];
 		this.reading.set(request, used);
 		try {
-			const own = this.findOpen(sessionId);
-			if (!own?.getResult()) throw new Error("This file has to be analysed before it can be compared");
-			used.push(own);
-
-			let other = this.findOpen(otherPath);
-			if (other?.getResult()) {
-				this.closeBackground(sessionId);
-				used.push(other);
-			} else {
-				const file = this.openBackground(sessionId, otherPath, (phase, percent) => {
-					if (isCurrent()) progress(phase, percent);
-				});
-				other = file.session;
-				used.push(other);
-				await file.analysis;
+			// Held from the start: a tab may be closed while its file is looked at
+			const open = new Map<string, AnalysisSession>();
+			for (const path of [sessionId, otherPath]) {
+				const session = this.findOpen(path);
+				if (!session?.getResult()) continue;
+				open.set(path, session);
+				used.push(session);
 			}
+			if (!open.has(sessionId)) throw new Error("This file has to be analysed before it can be compared");
+
+			const files = await Promise.all(
+				[...new Set([sessionId, otherPath])].map(async (path) => {
+					const session = open.get(path);
+					const current = await fingerprint(path);
+					// One that is gone has nothing newer to read
+					const isUnchanged = session && (current === null || current === (await this.opened.get(session)));
+					return { path, current, session: isUnchanged ? session : undefined };
+				})
+			);
 			checkCurrent();
 
-			const [old, next] = isOtherNewer ? [own, other] : [other, own];
+			const inBackground = files.filter((file) => !file.session).map((file) => file.path);
+			for (const path of [...(this.background.get(sessionId)?.keys() ?? [])]) {
+				if (!inBackground.includes(path)) this.closeBackground(sessionId, path);
+			}
+			const sessions = new Map<string, AnalysisSession>();
+			for (const { path, current, session } of files) {
+				if (session) {
+					sessions.set(path, session);
+					continue;
+				}
+				const file = this.openBackground(sessionId, path, current, (phase, percent) => {
+					if (isCurrent()) progress(phase, percent);
+				});
+				sessions.set(path, file.session);
+				used.push(file.session);
+				await file.analysis;
+				checkCurrent();
+			}
+
+			const [oldPath, newPath] = isOtherNewer ? [sessionId, otherPath] : [otherPath, sessionId];
+			const [old, next] = [sessions.get(oldPath)!, sessions.get(newPath)!];
 			const diff = await diffSessions(old, next, {}, (phase, percent) => {
 				// Throwing is what stops the comparison
 				checkCurrent();
 				progress(phase, percent);
 			});
 			checkCurrent();
+			const isStale = (path: string) => open.has(path) && open.get(path) !== sessions.get(path);
+			if (isStale(oldPath)) diff.old.hasChangedSinceOpened = true;
+			if (isStale(newPath)) diff.new.hasChangedSinceOpened = true;
 			return diff;
 		} catch (err) {
 			if (!isCurrent()) return null;
@@ -103,31 +140,38 @@ export class Comparisons {
 
 	/** Every session comparisons keep or read, some of which may be those of open files. */
 	getSessions(): AnalysisSession[] {
-		return [...[...this.background.values()].map((file) => file.session), ...[...this.reading.values()].flat()];
+		const background = [...this.background.values()].flatMap((files) => [...files.values()]);
+		return [...background.map((file) => file.session), ...[...this.reading.values()].flat()];
 	}
 
-	private openBackground(sessionId: string, path: string, report: Progress): BackgroundFile {
-		const existing = this.background.get(sessionId);
-		if (existing?.path === path) {
+	private openBackground(sessionId: string, path: string, current: string | null, report: Progress): BackgroundFile {
+		const existing = this.background.get(sessionId)?.get(path);
+		if (existing && (current === null || existing.fingerprint === current)) {
 			existing.report = report;
 			return existing;
 		}
-		this.closeBackground(sessionId);
+		this.closeBackground(sessionId, path);
 		const session = new AnalysisSession();
-		const file: BackgroundFile = { path, session, report, analysis: Promise.resolve() };
+		const file: BackgroundFile = { fingerprint: current, session, report, analysis: Promise.resolve() };
 		file.analysis = session.analyseFile(path, (phase, percent) => file.report(phase, percent));
-		this.background.set(sessionId, file);
+		const files = this.background.get(sessionId) ?? new Map<string, BackgroundFile>();
+		this.background.set(sessionId, files.set(path, file));
 		// A failure is reported by whoever awaits the analysis; the next request tries again
 		file.analysis.catch(() => {
-			if (this.background.get(sessionId) === file) this.closeBackground(sessionId);
+			if (this.background.get(sessionId)?.get(path) === file) this.closeBackground(sessionId, path);
 		});
 		return file;
 	}
 
-	private closeBackground(sessionId: string): void {
-		const file = this.background.get(sessionId);
-		if (!file) return;
-		this.background.delete(sessionId);
-		this.disposeWhenIdle(file.session);
+	/** Let go of one file read for a comparison, or of all of them. */
+	private closeBackground(sessionId: string, path?: string): void {
+		const files = this.background.get(sessionId);
+		if (!files) return;
+		for (const [key, file] of [...files]) {
+			if (path !== undefined && key !== path) continue;
+			files.delete(key);
+			this.disposeWhenIdle(file.session);
+		}
+		if (files.size === 0) this.background.delete(sessionId);
 	}
 }

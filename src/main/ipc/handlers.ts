@@ -83,6 +83,7 @@ export function registerIPCHandlers(): void {
 			// get-section-data/export/binary-switch consumers.
 			session.setDeferredInlineStrings(true);
 			sessions.set(sessionId, session);
+			comparisons.noteOpening(session, args.path);
 			const result = await session.analyseFile(args.path, (phase, percent) => {
 				event.sender.send("update-progress", {
 					sessionId,

@@ -28,13 +28,14 @@ const c = machO("c", "text of c");
 async function setUp(...paths: string[]) {
 	const open = new Map<string, AnalysisSession>();
 	const disposed: string[] = [];
+	const comparisons = new Comparisons((file) => open.get(file));
 	for (const file of paths) {
 		const session = new AnalysisSession();
+		comparisons.noteOpening(session, file);
 		await session.analyseFile(file, () => {});
 		session.dispose = () => disposed.push(file);
 		open.set(file, session);
 	}
-	const comparisons = new Comparisons((file) => open.get(file));
 	const compare = async (otherPath: string, isOtherNewer = false, onProgress = () => {}) => {
 		const diff = await comparisons.compare({ sessionId: a, otherPath, isOtherNewer }, onProgress);
 		return diff && [diff.old.filePath, diff.new.filePath];
@@ -99,5 +100,35 @@ describe("Comparisons", () => {
 		expect(comparisons.getSessions()).toEqual([]);
 		fs.copyFileSync(b, late);
 		expect(await compare(late)).toEqual([late, a]);
+	});
+
+	it("reads a file again once it has changed, open or not", async () => {
+		const own = machO("own", "first");
+		const other = machO("other", "first");
+		const { open, comparisons } = await setUp(own);
+		const compare = async (isOtherNewer: boolean) => {
+			const diff = await comparisons.compare({ sessionId: own, otherPath: other, isOtherNewer }, () => {});
+			const strings = diff!.binaries[0]!.sections.find((section) => section.section === "strings");
+			return {
+				items: strings?.items.map((item) => `${item.change} ${item.name}`) ?? [],
+				stale: [diff!.old, diff!.new].filter((side) => side.hasChangedSinceOpened).map((side) => side.filePath)
+			};
+		};
+		expect(await compare(true)).toEqual({ items: [], stale: [] });
+
+		machO("other", "second one");
+		expect(await compare(true)).toEqual({ items: ["added second one", "removed first"], stale: [] });
+
+		machO("own", "third of them");
+		const third = { items: ["added third of them", "removed second one"], stale: [own] };
+		expect(await compare(false)).toEqual(third);
+		const kept = comparisons.getSessions();
+		expect(kept).toHaveLength(2);
+		expect(kept).not.toContain(open.get(own)!);
+		expect(await compare(false)).toEqual(third);
+		expect(comparisons.getSessions()).toEqual(kept);
+
+		comparisons.close(own);
+		expect(comparisons.getSessions()).toEqual([]);
 	});
 });

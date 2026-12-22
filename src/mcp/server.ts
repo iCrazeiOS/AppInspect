@@ -15,15 +15,13 @@
  *   set the APPINSPECT_ALLOW_ROOT environment variable (see below).
  */
 
-import * as crypto from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
+import { fingerprint } from "../main/util/fingerprint";
 import { isInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
 import { DIFF_CHANGES, type VersionDiff } from "../shared/diff";
@@ -91,33 +89,6 @@ async function resolveResult(filePath?: string, binary?: number): Promise<Analys
 
 /** What each session was created from, to tell whether it still describes the file. */
 const origins = new WeakMap<AnalysisSession, { fingerprint: string | null; arch: string }>();
-
-/**
- * Changes when the file does: its size and modification time, or those of everything
- * inside for a folder or bundle. Null when it can't be read.
- */
-async function fingerprint(filePath: string): Promise<string | null> {
-	const describe = ({ size, mtimeMs }: fs.Stats) => `${size} ${mtimeMs}`;
-	try {
-		const stat = await fs.promises.stat(filePath);
-		if (!stat.isDirectory()) return describe(stat);
-	} catch {
-		return null;
-	}
-	const hash = crypto.createHash("sha256");
-	const pending = [filePath];
-	while (pending.length > 0) {
-		const dir = pending.pop()!;
-		const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-			const full = path.join(dir, entry.name);
-			if (entry.isDirectory()) pending.push(full);
-			const stat = entry.isDirectory() ? null : await fs.promises.lstat(full).catch(() => null);
-			hash.update(`${full}\0${stat ? describe(stat) : ""}\0`);
-		}
-	}
-	return hash.digest("hex");
-}
 
 const archKey = (preference: ArchPreference | null) => JSON.stringify(preference);
 
