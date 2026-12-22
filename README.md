@@ -52,7 +52,7 @@ File type is detected automatically by magic bytes.
 - **Security scan** — 20+ credential/secret patterns (AWS, GitHub, Stripe, SendGrid, Twilio, Slack, Discord webhooks, Azure Storage, Supabase `service_role`, Google/Firebase, OpenAI, Anthropic, JWTs, bearer tokens, private keys including PKCS#8, OpenSSH, encrypted and PGP, database URIs, hardcoded passwords), also checks base64-encoded text (including secrets embedded in larger blobs and double encoding), dedupes findings and caps each category with an "N omitted" note so a bundled SDK cannot flood the report, and scans bundle files (JS bundles, JSON configs, `.pem`/`.key`/`.p8` key files). Evidence is capped per pattern to bound how much of a secret reaches reports. Flags leaked build artifacts: DWARF debug info and retained debug symbols, developer source paths embedded in strings, and shipped source maps / Swift module interfaces / bitcode symbol maps. For Electron bundles it also flags runtime API misuse, dangerous command-line switches and debug flags, and remote content loaded over cleartext HTTP
 - **Function attribution** — security findings show which function references the flagged string (xref analysis for ARM64, ARM32/THUMB, x86_64, and x86, runs lazily only when needed)
 - **Cross-tab security references** — click a finding's function name, source path, string offset, or Electron fuse to jump to the matching item in Symbols, Files, Strings (falling back to Hex), Electron, or the Overview hardening card; ⌥-click copies the reference instead
-- **Version diff** — compare two versions of an app or binary from the [CLI](#comparing-two-versions): libraries, strings, symbols, Objective-C and Swift types down to their members, entitlements, Info.plist, hardening, hooks, security findings, files and size, for every binary in the package. Types an obfuscator renamed are matched by structure, so they show as likely renamed rather than as removed and added
+- **Version diff** — compare two versions of an app or binary from the [CLI](#comparing-two-versions) or [MCP server](#available-tools): libraries, strings, symbols, Objective-C and Swift types down to their members, entitlements, Info.plist, hardening, hooks, security findings, files and size, for every binary in the package. Types an obfuscator renamed are matched by structure, so they show as likely renamed rather than as removed and added
 - **JSON export** — export all analysis data or just the sections you tick, filename derived from the analysed app
 - **ObjC header export** — write a `.h` file for every class, category (`Class+Category.h`), and protocol in the active binary to a folder of your choice, with properties, instance variables, and methods reconstructed, system framework imports, and forward declarations
 - **Drag-and-drop** — drop files or folders onto the window to start analysis
@@ -161,7 +161,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 
 | Tool | Description |
 |------|-------------|
-| `analyse_file` | Analyse a file (IPA, Mach-O, DEB, .app, .xcframework, static library) or folder. Must be called first. Optional `arch` picks a fat-binary slice (`arm64`, `arm64e`, `x86_64`, `x86_64h`, `armv7`, ...). |
+| `analyse_file` | Analyse a file (IPA, Mach-O, DEB, .app, .xcframework, static library) or folder. Must be called before any other tool except `diff_files`. Optional `arch` picks a fat-binary slice (`arm64`, `arm64e`, `x86_64`, `x86_64h`, `armv7`, ...). |
 | `get_overview` | Analysis summary — header, hardening, build version, hooks, frameworks |
 | `get_section` | Detailed data for a section (see below). Supports `filter`, `offset`, `limit` for large datasets, plus `namesOnly` and `names` for `objc` and `swift`. |
 | `get_size_tree` | Bundle files as a size tree (what the Blocks treemap shows), with the active binary split into modules and an Electron `app.asar` split into its packed contents. Optional `maxDepth` (default 3). |
@@ -169,6 +169,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 | `read_asar_file` | Read a file from `app.asar` by archive-relative path (text up to `maxBytes`, 512 KB default and 32 MB max; images and other binary content return metadata only). Optional `maxBytes` |
 | `extract_asar` | Extract every file from `app.asar` into an `outputDir`, preserving archive paths (packed, unpacked and linked entries). Returns written/skipped counts |
 | `search` | Cross-binary search across all binaries in the loaded container. `section`: `objc`, `strings`, `symbols`, `libraries`, `swift` (Swift type full names). Optional `isRegex`, `caseSensitive`, `offset`, `limit` |
+| `diff_files` | Compare two versions of an app or binary (`oldPath`, `newPath`). Returns the number of changes per section and binary, or the changes themselves with `section`. Optional `filter`, `change` (`added`, `removed`, `changed`, `renamed`, `unpaired`), `binary`, `offset`, `limit`, `arch` |
 | `get_library_graph` | Dependency graph across all binaries (nodes + edges). Optional `category` (`system`, `framework`, `swift`, `embedded`) |
 | `search_hex` | Find a byte pattern (hex, or `text:` prefix for a string) in a binary; returns file offsets. Optional `regionOffset`, `regionSize`, `caseInsensitive`, `binary` |
 | `read_hex` | Read raw hex bytes from the binary. Supports offset, length, and hexdump or raw output format. |
@@ -176,7 +177,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 
 **`get_section` sections:** `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `security`, `files`, `hooks`, `size`
 
-Every tool except `analyse_file` accepts an optional `path` parameter to target a specific analysis session. When omitted, it defaults to the last analysed file.
+Every tool except `analyse_file` and `diff_files` accepts an optional `path` parameter to target a specific analysis session. When omitted, it defaults to the last analysed file.
 
 `get_overview`, `get_section`, `read_hex`, and `search_hex` also accept an optional `binary` index (from `overview.ipa.binaries`) to query any binary in the container directly, without `switch_binary` changing the active one.
 
@@ -204,7 +205,7 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 
 - All analysis runs locally, offline, with no network requests
 - The app does not need to be open — the MCP server is fully standalone
-- The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
+- The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file` and `diff_files` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
 - Large sections (strings, symbols, objc, swift, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`. Both apply to every list in the section, with the number of matches per list in `totals`
 - `objc` and `swift` entries carry every member, so list them with `namesOnly: true` first, then fetch the ones you need with `names: ["ClassName"]` (exact match)
 - Symbol entries include a `demangled` field with the readable name for Swift symbols; the original `name` is preserved as-is

@@ -15,24 +15,32 @@
  *   set the APPINSPECT_ALLOW_ROOT environment variable (see below).
  */
 
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
-import { AnalysisSession, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
+import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
 import { isInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
+import { DIFF_CHANGES, type VersionDiff } from "../shared/diff";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES } from "../shared/file-preview";
-import { SEARCHABLE_SECTIONS } from "../shared/ipc-types";
+import { SEARCHABLE_SECTIONS, SECTION_NAMES } from "../shared/ipc-types";
 import { compileSafeRegex } from "../shared/safe-regex";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
 import {
+	buildDiffOverview,
+	buildDiffSection,
 	buildHexSearchResult,
 	buildLibraryGraphResult,
 	buildPaginatedResult,
+	DEFAULT_DIFF_BINARIES,
 	DEFAULT_LIMIT,
 	DETAIL_SECTION_NAMES,
+	DIFF_PACKAGE,
 	getSectionData,
 	isPaginatedSection,
 	nonNegativeInt,
@@ -79,6 +87,79 @@ async function resolveResult(filePath?: string, binary?: number): Promise<Analys
 	const cached = session.getResult();
 	if (!cached) throw new Error("No analysis result available.");
 	return cached;
+}
+
+/** What each session was created from, to tell whether it still describes the file. */
+const origins = new WeakMap<AnalysisSession, { fingerprint: string | null; arch: string }>();
+
+/**
+ * Changes when the file does: its size and modification time, or those of everything
+ * inside for a folder or bundle. Null when it can't be read.
+ */
+async function fingerprint(filePath: string): Promise<string | null> {
+	const describe = ({ size, mtimeMs }: fs.Stats) => `${size} ${mtimeMs}`;
+	try {
+		const stat = await fs.promises.stat(filePath);
+		if (!stat.isDirectory()) return describe(stat);
+	} catch {
+		return null;
+	}
+	const hash = crypto.createHash("sha256");
+	const pending = [filePath];
+	while (pending.length > 0) {
+		const dir = pending.pop()!;
+		const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) pending.push(full);
+			const stat = entry.isDirectory() ? null : await fs.promises.lstat(full).catch(() => null);
+			hash.update(`${full}\0${stat ? describe(stat) : ""}\0`);
+		}
+	}
+	return hash.digest("hex");
+}
+
+const archKey = (preference: ArchPreference | null) => JSON.stringify(preference);
+
+/** The most recent diff, so that paging through it does not repeat it. Only one is kept: they can be large. */
+let lastDiff: { key: string; diff: Promise<VersionDiff> } | null = null;
+
+async function getDiff(oldPath: string, newPath: string, arch: ArchPreference | null): Promise<VersionDiff> {
+	const describe = async (filePath: string) => {
+		const current = await fingerprint(filePath);
+		if (current === null) throw new Error(`File not found or not readable: ${filePath}`);
+		return { filePath, fingerprint: current };
+	};
+	const old = await describe(oldPath);
+	const next = oldPath === newPath ? old : await describe(newPath);
+	const key = JSON.stringify([old, next, arch]);
+	if (lastDiff?.key === key) return lastDiff.diff;
+
+	// Sessions made here are not registered, so later calls see only what analyse_file loaded
+	const open = async (side: typeof old): Promise<AnalysisSession> => {
+		const existing = sessions.get(side.filePath);
+		const origin = existing && origins.get(existing);
+		const isSameArch = origin?.arch === archKey(null) || origin?.arch === archKey(arch);
+		if (existing && isSameArch && origin?.fingerprint === side.fingerprint && existing.isExtractionPresent()) {
+			return existing;
+		}
+		const session = new AnalysisSession();
+		await session.analyseFile(side.filePath, noop);
+		return session;
+	};
+	const run = async () => {
+		const oldSession = await open(old);
+		const newSession = next === old ? oldSession : await open(next);
+		return diffSessions(oldSession, newSession, { arch: arch ?? undefined });
+	};
+	const entry = { key, diff: run() };
+	lastDiff = entry;
+	try {
+		return await entry.diff;
+	} catch (err) {
+		if (lastDiff === entry) lastDiff = null;
+		throw err;
+	}
 }
 
 const pathParam = z
@@ -145,7 +226,7 @@ server.registerTool(
 			"or a folder (scanned for Mach-O binaries, static libraries and .deb packages). " +
 			"A macOS Electron .app is analysed down to its app.asar archive too " +
 			"(use list_asar and read_asar_file for its files). " +
-			"Must be called before any other tool. Returns an overview summary " +
+			"Must be called before any other tool except diff_files. Returns an overview summary " +
 			"including source type, Mach-O header, build version, hardening flags, " +
 			"and available binaries. The result is cached for the session — call " +
 			"this once, then use the other tools to query the data. Multiple files " +
@@ -165,6 +246,7 @@ server.registerTool(
 		const session = new AnalysisSession();
 		const preference = resolveArch(arch);
 		if (preference) session.setPreferredArch(preference);
+		origins.set(session, { fingerprint: await fingerprint(path), arch: archKey(preference) });
 		const result = await session.analyseFile(path, noop);
 		sessions.set(path, session);
 		lastPath = path;
@@ -546,6 +628,77 @@ server.registerTool(
 				result.matches,
 				MAX_HEX_MATCHES
 			)
+		);
+	}
+);
+
+server.registerTool(
+	"diff_files",
+	{
+		description:
+			"Compare two versions of an app or binary (any input analyse_file takes). Neither has to be " +
+			"analysed first, and the file other tools default to stays the same. " +
+			"Call it without section for an overview: both versions, the number of changes in each section " +
+			"of the package and of each binary, what limits the comparison, and binaries added or removed. " +
+			"Then pass a section to list its changes, grouped by binary. overview, strings " +
+			`and security can describe both the package (shown as "${DIFF_PACKAGE}"; its strings are the localised ones) ` +
+			"and each binary; infoPlist, electron and files describe the package only. " +
+			"Each item has a change: added, removed, changed (before and after hold the values), " +
+			"renamed (likely the same entry under another name, given in oldName) or unpaired (renamed, but which " +
+			"of oldNames became which of newNames is unknown). members holds the differences inside a type. " +
+			"An item with a count stands for that many entries: counts add those up, total is the number of items. " +
+			"Items with isExpected differ in every build. Addresses, offsets and order are not compared.",
+		inputSchema: {
+			oldPath: z.string().describe("Absolute path to the older version"),
+			newPath: z.string().describe("Absolute path to the newer version"),
+			section: z
+				.enum(SECTION_NAMES)
+				.optional()
+				.describe("Section to list the changes of (omit for the overview)"),
+			filter: z
+				.string()
+				.optional()
+				.describe(
+					"Case-insensitive substring filter on the names of items and their members, old and new, " +
+						"and on mangled symbol names. Needs section."
+				),
+			change: z.enum(DIFF_CHANGES).optional().describe("Only items with this kind of change. Needs section."),
+			binary: z
+				.string()
+				.optional()
+				.describe(
+					"Only this binary, by its path as the overview gives it (binary) or by a name only it has. " +
+						`"${DIFF_PACKAGE}" for the package itself.`
+				),
+			offset: nonNegativeInt
+				.optional()
+				.describe("Items to skip, or binaries in the overview (default: 0). Continue from nextOffset."),
+			limit: nonNegativeInt
+				.optional()
+				.describe(
+					`Max items to return (default: ${DEFAULT_LIMIT}), or binaries in the overview (default: ` +
+						`${DEFAULT_DIFF_BINARIES}). A page of large items ends sooner.`
+				),
+			arch: z
+				.string()
+				.optional()
+				.describe(
+					`Architecture slice to compare. One of: ${ARCH_NAMES.join(", ")}. ` +
+						"Defaults to arm64 when both have it, otherwise one they share."
+				)
+		}
+	},
+	async ({ oldPath, newPath, section, filter, change, binary, offset, limit, arch }) => {
+		assertAllowed(oldPath);
+		assertAllowed(newPath);
+		if (!section && (filter !== undefined || change)) {
+			throw new Error("filter and change apply to the items of a section. Pass section too.");
+		}
+		const diff = await getDiff(oldPath, newPath, resolveArch(arch));
+		return ok(
+			section
+				? buildDiffSection(diff, section, { filter, change, binary, offset, limit })
+				: buildDiffOverview(diff, { binary, offset, limit })
 		);
 	}
 );

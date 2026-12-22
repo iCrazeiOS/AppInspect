@@ -6,6 +6,17 @@
  */
 
 import { z } from "zod";
+import {
+	type BinaryDiff,
+	countItems,
+	DIFF_CHANGES,
+	type DiffChange,
+	type DiffCounts,
+	type DiffItem,
+	type DiffSection,
+	totalCount,
+	type VersionDiff
+} from "../shared/diff";
 import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
@@ -282,6 +293,206 @@ export function buildHexSearchResult(
 		matches,
 		matchCount: matches.length,
 		truncated: matches.length >= maxMatches
+	};
+}
+
+// ── Version diff ─────────────────────────────────────────────────────
+
+/** Binaries described per page of a diff overview. */
+export const DEFAULT_DIFF_BINARIES = 50;
+
+/** Characters of JSON after which a page of diff items ends early: a single renamed class can take thousands. */
+const MAX_DIFF_PAGE_LENGTH = 40_000;
+
+/** Binaries named for each reason why they have nothing to list. */
+const MAX_NOT_COMPARED = 20;
+
+/** Stands in for a binary's path to mean the package around the binaries. */
+export const DIFF_PACKAGE = "(package)";
+
+export interface DiffQuery {
+	filter?: string;
+	change?: DiffChange;
+	/** Path or name of a binary, or `DIFF_PACKAGE`. */
+	binary?: string;
+	offset?: number;
+	limit?: number;
+}
+
+const diffBinaryPath = (binary: BinaryDiff): string => (binary.new ?? binary.old)!.path;
+
+function selectDiffBinaries(diff: VersionDiff, selector: string): BinaryDiff[] {
+	const byPath = diff.binaries.filter((b) => b.new?.path === selector || b.old?.path === selector);
+	if (byPath.length > 0) return byPath;
+	const byName = diff.binaries.filter((b) => b.new?.name === selector || b.old?.name === selector);
+	if (byName.length === 0) {
+		throw new Error(`No binary "${selector}" in either version. The overview (no section) lists their paths.`);
+	}
+	if (byName.length > 1) {
+		const paths = byName.slice(0, MAX_NOT_COMPARED).map(diffBinaryPath).join(", ");
+		throw new Error(`"${selector}" is the name of ${byName.length} binaries. Pass the path of one: ${paths}`);
+	}
+	return byName;
+}
+
+function nonZeroCounts(counts: DiffCounts): Partial<DiffCounts> {
+	return Object.fromEntries(DIFF_CHANGES.filter((c) => counts[c] > 0).map((c) => [c, counts[c]]));
+}
+
+/** Counts of the sections with changes, and why any were not compared. */
+function summariseDiffSections(sections: readonly DiffSection[]) {
+	const changed = sections.filter((s) => totalCount(s.counts) > 0);
+	const skipped = sections.filter((s) => s.skipped);
+	return {
+		sections: Object.fromEntries(changed.map((s) => [s.section, nonZeroCounts(s.counts)])),
+		...(skipped.length > 0 && { skipped: Object.fromEntries(skipped.map((s) => [s.section, s.skipped])) })
+	};
+}
+
+function summariseDiffBinary(binary: BinaryDiff) {
+	const { old, new: next, arch, status, isIdentical, notes } = binary;
+	const side = (info: BinaryDiff["old"]) =>
+		info && { size: info.size, uuid: info.uuid, architectures: info.architectures.join(", ") };
+	return {
+		binary: diffBinaryPath(binary),
+		...(old && next && old.path !== next.path && { oldPath: old.path }),
+		type: (next ?? old)!.type,
+		status,
+		...(isIdentical && { isIdentical }),
+		...(arch && { arch: arch.old === arch.new ? arch.new : `${arch.old} → ${arch.new}` }),
+		...(old && { old: side(old) }),
+		...(next && { new: side(next) }),
+		...(notes.length > 0 && { notes }),
+		...(status === "compared" && summariseDiffSections(binary.sections))
+	};
+}
+
+/** Both sides and how much changed where, without the changes themselves. */
+export function buildDiffOverview(
+	diff: VersionDiff,
+	{ binary, offset = 0, limit = DEFAULT_DIFF_BINARIES }: Pick<DiffQuery, "binary" | "offset" | "limit"> = {}
+) {
+	const isPackage = binary === DIFF_PACKAGE;
+	const selected = isPackage ? [] : binary === undefined ? diff.binaries : selectDiffBinaries(diff, binary);
+	const isWorthListing = (b: BinaryDiff) =>
+		binary !== undefined ||
+		b.status !== "compared" ||
+		b.notes.length > 0 ||
+		b.sections.some((s) => s.skipped || totalCount(s.counts) > 0);
+	const listed = selected.filter(isWorthListing);
+	const page = listed.slice(offset, offset + limit);
+	return {
+		old: diff.old,
+		new: diff.new,
+		hasDifferences: diff.hasDifferences,
+		counts: nonZeroCounts(diff.counts),
+		...((binary === undefined || isPackage) && { package: summariseDiffSections(diff.container) }),
+		...(!isPackage && {
+			binaries: {
+				total: listed.length,
+				offset,
+				limit,
+				returned: page.length,
+				unchanged: selected.length - listed.length,
+				data: page.map(summariseDiffBinary)
+			}
+		})
+	};
+}
+
+function diffItemMatches(item: DiffItem, lower: string): boolean {
+	const names = [item.name, item.oldName, item.symbol, ...(item.oldNames ?? []), ...(item.newNames ?? [])];
+	return (
+		names.some((name) => name?.toLowerCase().includes(lower)) ||
+		(item.members ?? []).some((member) => diffItemMatches(member, lower))
+	);
+}
+
+/** Why a binary has no items to list in any section. */
+function whyNotCompared(binary: BinaryDiff): string | undefined {
+	if (binary.status === "added") return "Only in the new version";
+	if (binary.status === "removed") return "Only in the old version";
+	if (binary.status === "incomparable") return binary.notes.join(" ");
+	return undefined;
+}
+
+/**
+ * One page of a section's changes. The section is taken from the package and from every binary
+ * that has it; offset and limit run over all of those as one list, package first.
+ */
+export function buildDiffSection(
+	diff: VersionDiff,
+	section: SectionName,
+	{ filter, change, binary, offset = 0, limit = DEFAULT_LIMIT }: DiffQuery = {}
+) {
+	const lower = filter?.toLowerCase();
+	const parts: { binary: string; items: DiffItem[] }[] = [];
+	const notCompared = new Map<string, string[]>();
+	const markNotCompared = (reason: string, name: string) => {
+		const names = notCompared.get(reason);
+		if (names) names.push(name);
+		else notCompared.set(reason, [name]);
+	};
+	let isDescribed = false;
+	const add = (name: string, sections: readonly DiffSection[]) => {
+		const found = sections.find((s) => s.section === section);
+		if (!found) return;
+		isDescribed = true;
+		if (found.skipped) markNotCompared(found.skipped, name);
+		const items = found.items.filter(
+			(item) => (!change || item.change === change) && (!lower || diffItemMatches(item, lower))
+		);
+		parts.push({ binary: name, items });
+	};
+
+	if (binary === undefined || binary === DIFF_PACKAGE) add(DIFF_PACKAGE, diff.container);
+	if (binary !== DIFF_PACKAGE) {
+		for (const b of binary === undefined ? diff.binaries : selectDiffBinaries(diff, binary)) {
+			const name = diffBinaryPath(b);
+			const reason = whyNotCompared(b);
+			if (reason) markNotCompared(reason, name);
+			// Nothing was listed for these because there is nothing to list
+			if (reason || b.sections.length === 0) isDescribed = true;
+			add(name, b.sections);
+		}
+	}
+	if (!isDescribed && binary !== undefined) {
+		throw new Error(
+			binary === DIFF_PACKAGE
+				? `The ${section} section describes binaries, not the package. Leave binary out, or name one.`
+				: `The ${section} section describes the package, not a binary. Leave binary out.`
+		);
+	}
+
+	const all = parts.flatMap((part) => part.items.map((item) => ({ part, item })));
+	const groups: { binary: string; total: number; items: DiffItem[] }[] = [];
+	let current: (typeof parts)[number] | undefined;
+	let end = offset;
+	let length = 0;
+	for (const { part, item } of all.slice(offset, offset + limit)) {
+		length += JSON.stringify(item, null, 2).length;
+		if (end > offset && length > MAX_DIFF_PAGE_LENGTH) break;
+		if (part !== current) groups.push({ binary: part.binary, total: part.items.length, items: [] });
+		current = part;
+		groups.at(-1)!.items.push(item);
+		end++;
+	}
+	return {
+		section,
+		counts: nonZeroCounts(countItems(all.map(({ item }) => item))),
+		total: all.length,
+		offset,
+		limit,
+		returned: end - offset,
+		...(end > offset && end < all.length && { nextOffset: end }),
+		groups,
+		...(notCompared.size > 0 && {
+			notCompared: [...notCompared].map(([reason, names]) => ({
+				reason,
+				count: names.length,
+				binaries: names.slice(0, MAX_NOT_COMPARED)
+			}))
+		})
 	};
 }
 

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "bun:test";
+import { type BinaryDiff, countItems, type DiffItem, sumCounts, type VersionDiff } from "../../shared/diff";
+import type { SectionName } from "../../shared/ipc-types";
 import type { AnalysisResult, LibraryGraphData } from "../../shared/types";
 import {
+	buildDiffOverview,
+	buildDiffSection,
 	buildHexSearchResult,
 	buildLibraryGraphResult,
 	buildPaginatedResult,
+	DIFF_PACKAGE,
 	getSectionData,
 	nonNegativeInt,
 	ok,
@@ -318,5 +323,121 @@ describe("buildPaginatedResult names", () => {
 			types: [{ fullName: "M.Foo" }],
 			protocols: []
 		});
+	});
+});
+
+describe("version diff", () => {
+	const section = (name: SectionName, items: DiffItem[], skipped?: string) => ({
+		section: name,
+		counts: countItems(items),
+		items,
+		...(skipped && { skipped })
+	});
+	const binary = (path: string, status: BinaryDiff["status"], sections: BinaryDiff["sections"] = []): BinaryDiff => {
+		const info = { index: 0, name: path.split("/").pop()!, path, type: "framework" as const, size: 1 };
+		const side = { ...info, architectures: ["arm64"] };
+		return {
+			name: info.name,
+			status,
+			old: status === "added" ? null : side,
+			new: status === "removed" ? null : side,
+			isIdentical: status === "compared" && sections.length === 0,
+			notes: [],
+			counts: sumCounts(sections.map((s) => s.counts)),
+			sections
+		};
+	};
+	const strings = (...names: string[]): DiffItem[] =>
+		names.map((name) => ({ change: "added", kind: "string", name }));
+	const container = [section("strings", strings("title")), section("files", strings("a.png", "b.png"))];
+	const binaries = [
+		binary("App", "compared", [
+			section("strings", strings("one", "two")),
+			section("swift", [
+				{
+					change: "renamed",
+					kind: "class",
+					name: "App.xYz",
+					oldName: "App.aBc",
+					members: [{ change: "removed", kind: "field", name: "sessionToken" }]
+				},
+				{ change: "unpaired", kind: "struct", name: "2 fields", count: 3, oldNames: ["Q1"], newNames: ["Q2"] }
+			])
+		]),
+		binary("Frameworks/Locked", "compared", [section("strings", [], "Both versions are encrypted")]),
+		binary("Frameworks/Same", "compared"),
+		binary("Frameworks/New", "added"),
+		binary("A/Twin", "compared"),
+		binary("B/Twin", "compared")
+	];
+	const side = { filePath: "/a", appName: "App", sourceType: "ipa" as const };
+	const diff: VersionDiff = {
+		old: side,
+		new: side,
+		sections: [],
+		hasDifferences: true,
+		counts: sumCounts([...container, ...binaries].map((part) => part.counts)),
+		container,
+		binaries
+	};
+	const names = (result: ReturnType<typeof buildDiffSection>) =>
+		result.groups.map((group) => [group.binary, ...group.items.map((item) => item.name)]);
+
+	it("keeps package and binary counts apart in the overview, and only counts what is unchanged", () => {
+		const overview = buildDiffOverview(diff);
+		expect(overview.package?.sections).toEqual({ strings: { added: 1 }, files: { added: 2 } });
+		expect(overview.binaries?.data.map((b) => b.binary)).toEqual(["App", "Frameworks/Locked", "Frameworks/New"]);
+		expect(overview.binaries?.data[0]?.sections).toEqual({
+			strings: { added: 2 },
+			swift: { renamed: 1, unpaired: 3 }
+		});
+		expect(overview.binaries?.unchanged).toBe(3);
+	});
+
+	it("pages through the package and the binaries as one list", () => {
+		const first = buildDiffSection(diff, "strings", { limit: 2 });
+		expect(names(first)).toEqual([
+			[DIFF_PACKAGE, "title"],
+			["App", "one"]
+		]);
+		expect([first.total, first.nextOffset]).toEqual([3, 2]);
+		const second = buildDiffSection(diff, "strings", { limit: 2, offset: 2 });
+		expect(names(second)).toEqual([["App", "two"]]);
+		expect(second.nextOffset).toBeUndefined();
+		expect(second.notCompared?.map((n) => [n.reason, ...n.binaries])).toEqual([
+			["Both versions are encrypted", "Frameworks/Locked"],
+			["Only in the new version", "Frameworks/New"]
+		]);
+	});
+
+	it("filters by old, candidate and member names", () => {
+		for (const [filter, expected] of [
+			["ABC", "App.xYz"],
+			["sessiontoken", "App.xYz"],
+			["q1", "2 fields"]
+		] as const) {
+			expect(names(buildDiffSection(diff, "swift", { filter }))).toEqual([["App", expected]]);
+		}
+		expect(buildDiffSection(diff, "swift", { change: "unpaired" }).counts).toEqual({ unpaired: 3 });
+	});
+
+	it("ends a page early rather than return more than fits, but always moves on", () => {
+		const items = strings("x".repeat(30_000), "y".repeat(30_000), "z".repeat(90_000));
+		const large = { ...diff, container: [], binaries: [binary("App", "compared", [section("strings", items)])] };
+		const seen: number[] = [];
+		for (let offset: number | undefined = 0; offset !== undefined; ) {
+			const page = buildDiffSection(large, "strings", { offset });
+			seen.push(page.returned);
+			offset = page.nextOffset;
+		}
+		expect(seen).toEqual([1, 1, 1]);
+	});
+
+	it("selects by path or unambiguous name, and rejects what the section can't describe", () => {
+		expect(names(buildDiffSection(diff, "strings", { binary: DIFF_PACKAGE }))).toEqual([[DIFF_PACKAGE, "title"]]);
+		expect(buildDiffSection(diff, "strings", { binary: "Same" }).total).toBe(0);
+		expect(() => buildDiffSection(diff, "strings", { binary: "Twin" })).toThrow("A/Twin, B/Twin");
+		expect(() => buildDiffSection(diff, "files", { binary: "App" })).toThrow("describes the package");
+		expect(() => buildDiffSection(diff, "swift", { binary: DIFF_PACKAGE })).toThrow("describes binaries");
 	});
 });
