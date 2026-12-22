@@ -4,9 +4,10 @@
 
 import { describe, expect, it } from "bun:test";
 import type { Section64, Segment64 } from "../load-commands";
-import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../macho";
+import { CPU_TYPE_ARM64, CPU_TYPE_ARM64_32, CPU_TYPE_X86_64 } from "../macho";
 import { extractStrings } from "../strings";
 import {
+	decodeSmallString32,
 	decodeSmallString64,
 	SMALL_STRING_CODE_SOURCE,
 	SMALL_STRING_SOURCE,
@@ -401,6 +402,105 @@ describe("scanSwiftSmallStrings x86_64", () => {
 });
 
 // ── Integration with extractStrings ──────────────────────────────────
+
+// ── arm64_32 ─────────────────────────────────────────────────────────
+
+describe("scanSwiftSmallStrings arm64_32", () => {
+	const RET = 0xd65f03c0;
+
+	/** The 12-byte value: eight code units, a zero byte, the tag, then two more code units. */
+	function encode32(value: string): Uint8Array {
+		const encoded = new TextEncoder().encode(value);
+		const bytes = new Uint8Array(12);
+		bytes.set(encoded.subarray(0, 8));
+		bytes[9] = (encoded.every((b) => b < 0x80) ? 0xe0 : 0xa0) | encoded.length;
+		bytes.set(encoded.subarray(8), 10);
+		return bytes;
+	}
+
+	function words32(value: string): [number, number, number] {
+		const view = new DataView(encode32(value).buffer);
+		return [view.getUint32(0, true), view.getUint32(4, true), view.getUint32(8, true)];
+	}
+
+	const mov = (rd: number, value: number): number[] => [
+		movz(rd, value & 0xffff, 0, 0),
+		movk(rd, value >>> 16, 16, 0)
+	];
+	const csel = (rd: number, rn: number, rm: number): number => 0x1a800000 | (rm << 16) | (rn << 5) | rd;
+
+	function values(insns: number[], literal?: Uint8Array): string[] {
+		const { buf, segments, textOffset } = buildArm64Fixture(insns, 64);
+		if (literal) new Uint8Array(buf).set(literal, textOffset + insns.length * 4);
+		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false).map((h) => h.value);
+	}
+
+	it("decodes 1 to 10 code units and rejects invalid values", () => {
+		for (const value of ["a", "four", "eightchr", "tencharstr", "é€"]) {
+			expect(decodeSmallString32(encode32(value), 0)).toBe(value);
+		}
+		const invalid: [number, number][] = [
+			[8, 1], // not an immortal string
+			[9, 0xeb], // count above 10
+			[9, 0xe3], // count shorter than the text
+			[9, 0x04] // not a small string
+		];
+		for (const [index, byte] of invalid) {
+			const bytes = encode32("four");
+			bytes[index] = byte;
+			expect(decodeSmallString32(bytes, 0), String(byte)).toBeNull();
+		}
+	});
+
+	it("scans constant data at 4-byte steps", () => {
+		const buf = new ArrayBuffer(256);
+		new Uint8Array(buf).set(encode32("first"), 68);
+		new Uint8Array(buf).set(encode32("tencharstr"), 80);
+		const segments = [textSegment(256, [makeSection("__DATA", "__const", 64, 64)])];
+		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false);
+		expect(hits.map((h) => [h.value, h.offset])).toEqual([
+			["first", 68],
+			["tencharstr", 80]
+		]);
+	});
+
+	it("decodes immediates in any order, unless the order is ambiguous", () => {
+		const [first, second, tag] = words32("middle");
+		expect(values([...mov(8, first), ...mov(9, second), ...mov(10, tag)])).toEqual(["middle"]);
+		expect(values([...mov(9, second), ...mov(10, tag), ...mov(8, first)])).toEqual(["middle"]);
+
+		const [a, b, c] = words32("fullwords");
+		expect(values([...mov(10, c), ...mov(9, b), ...mov(8, a)])).toEqual(["fullwords"]);
+		expect(values([...mov(24, c), ...mov(8, a), ...mov(9, b)])).toEqual([]);
+	});
+
+	it("reads both values a CSEL picks from, without mixing their words", () => {
+		const [a, b, c] = words32("false");
+		const [x, y, z] = words32("true");
+		const insns = [
+			...[...mov(8, a), ...mov(9, x), csel(0, 9, 8)],
+			...[...mov(8, b), ...mov(9, y), csel(1, 9, 8)],
+			...[...mov(8, c), ...mov(9, z), csel(2, 9, 8)],
+			RET
+		];
+		expect(values(insns)).toEqual(["true", "false"]);
+	});
+
+	it("completes literal-pool loads with a tag built after them or stored from a register", () => {
+		const adrp = 0x90000008; // ADRP X8, this page
+		const ldr = (imm: number): number => 0xfd400000 | ((imm / 8) << 10) | (8 << 5); // LDR D0, [X8, #imm]
+		const str = 0xb9000000 | 19; // STR W19, [X0]
+		const [, , tag] = words32("eightchrs");
+		const insns = [...mov(19, tag), adrp, 0, str];
+		insns[3] = ldr(64 + insns.length * 4 + 4);
+		insns.push(RET);
+		expect(values(insns, encode32("eightchrs").subarray(0, 8))).toEqual(["eightchrs"]);
+
+		const built = [adrp, 0, ...mov(9, tag), RET, RET];
+		built[1] = ldr(64 + built.length * 4);
+		expect(values(built, encode32("eightchrs").subarray(0, 8))).toEqual(["eightchrs"]);
+	});
+});
 
 describe("extractStrings with Swift small strings", () => {
 	it("adds small strings without disturbing C strings", () => {

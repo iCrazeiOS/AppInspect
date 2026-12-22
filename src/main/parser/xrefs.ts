@@ -140,7 +140,7 @@ function findContainingFunction(vmaddr: bigint, ranges: FunctionRange[]): string
  *   immediate = SignExtend(immhi:immlo, 21) << 12
  *   result = (PC & ~0xFFF) + immediate
  */
-function decodeADRP(insn: number, pc: bigint): { rd: number; target: bigint } | null {
+export function decodeADRP(insn: number, pc: bigint): { rd: number; target: bigint } | null {
 	// Check opcode: bit31=1, bits[28:24]=10000
 	// Use >>> 0 to force unsigned comparison (JS bitwise ops return signed Int32)
 	if ((insn & 0x9f000000) >>> 0 !== 0x90000000) return null;
@@ -216,6 +216,15 @@ function decodeLDR64(insn: number): { rt: number; rn: number; offset: number } |
 	const rn = (insn >>> 5) & 0x1f;
 	const imm12 = (insn >>> 10) & 0xfff;
 	return { rt, rn, offset: imm12 << 3 };
+}
+
+/** Decode an LDR (unsigned offset, 32-bit), which loads a pointer on arm64_32: LDR Wt, [Xn, #imm]. */
+function decodeLDR32(insn: number): { rt: number; rn: number; offset: number } | null {
+	if ((insn & 0xffc00000) >>> 0 !== 0xb9400000) return null;
+	const rt = insn & 0x1f;
+	const rn = (insn >>> 5) & 0x1f;
+	const imm12 = (insn >>> 10) & 0xfff;
+	return { rt, rn, offset: imm12 << 2 };
 }
 
 // ── THUMB / THUMB-2 instruction decoding ─────────────────────────────
@@ -650,8 +659,8 @@ function scanARM64(ctx: XrefContext): void {
 			continue;
 		}
 
-		// ── Try LDR 64-bit unsigned offset (ADRP+LDR or ADRP+ADD+LDR) ──
-		const ldr = decodeLDR64(insn);
+		// ── Try LDR of a pointer, unsigned offset (ADRP+LDR or ADRP+ADD+LDR) ──
+		const ldr = ctx.is64Bit ? decodeLDR64(insn) : decodeLDR32(insn);
 		if (ldr) {
 			const cached = regCache.get(ldr.rn);
 			if (cached && i - cached.instrIdx <= MAX_GAP) {
