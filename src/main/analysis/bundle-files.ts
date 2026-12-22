@@ -124,20 +124,25 @@ function readFiles(appBundlePath: string, plists: PlistCache): BundleFileEntry[]
 
 // ── Localisation string extraction ──────────────────────────────────
 
+function stringValues(plist: Record<string, unknown>): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [k, v] of Object.entries(plist)) {
+		if (typeof v === "string") result[k] = v;
+	}
+	return result;
+}
+
 /**
  * Parse a .strings file content (binary plist, XML plist, or old-style format)
  * into key-value pairs.
  */
-function parseStringsFile(fullPath: string, buf: Buffer, plists: PlistCache): Record<string, string> {
-	const result: Record<string, string> = {};
+function parseStringsFile(fullPath: string, plists: PlistCache): Record<string, string> {
+	const cached = plists.get(fullPath);
+	if (cached) return stringValues(cached);
 
+	const buf = fs.readFileSync(fullPath);
 	const parsed = parsePlist(fullPath, buf, plists);
-	if (parsed !== null) {
-		for (const [k, v] of Object.entries(parsed)) {
-			if (typeof v === "string") result[k] = v;
-		}
-		return result;
-	}
+	if (parsed !== null) return stringValues(parsed);
 
 	function unescapeStringsText(s: string): string {
 		// Apple .strings sometimes uses \UXXXX sequences.
@@ -156,6 +161,7 @@ function parseStringsFile(fullPath: string, buf: Buffer, plists: PlistCache): Re
 	const text = !hasBom && hasBinaryContent(buf) ? buf.toString("utf16le") : decodeBomText(buf);
 
 	// Old-style .strings format: "key" = "value";
+	const result: Record<string, string> = {};
 	const regex = /"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;/g;
 	for (const match of text.matchAll(regex)) {
 		const key = unescapeStringsText(match[1]!);
@@ -180,10 +186,8 @@ export function extractLocalisationStrings(rootPath: string, plists: PlistCache 
 			const stat = fs.statSync(fullPath);
 			if (stat.size === 0 || stat.size > maxSingle) return;
 
-			const buf = fs.readFileSync(fullPath);
+			const pairs = parseStringsFile(fullPath, plists);
 			totalSize += stat.size;
-
-			const pairs = parseStringsFile(fullPath, buf, plists);
 			const relativePath = path.relative(rootPath, fullPath).replace(/\\/g, "/");
 
 			for (const [key, value] of Object.entries(pairs)) {
