@@ -5,7 +5,6 @@
  * builder displayed in the Libraries tab graph view.
  */
 
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { type ArchPreference, archMatches, CPU_TYPE_ARM64 } from "../../shared/arch";
 import type {
@@ -17,7 +16,8 @@ import type {
 } from "../../shared/types";
 import type { BinaryInfo } from "../ipa/extractor";
 import { parseLoadCommands } from "../parser/load-commands";
-import { parseFatHeader, parseMachOHeader } from "../parser/macho";
+import { parseFatHeader, parseMachOHeader, readForFatHeader } from "../parser/macho";
+import { readFileRange } from "../util/read-range";
 
 function classifyLib(name: string): "system" | "framework" | "swift" | "embedded" {
 	if (name.startsWith("/usr/lib/swift") || name.includes("libswift")) return "swift";
@@ -50,8 +50,7 @@ function isTweakDep(libName: string): boolean {
  */
 function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPreference): LinkedLibrary[] {
 	try {
-		const fileBuf = fs.readFileSync(binaryPath);
-		let buffer = fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
+		let { buffer, isHeaderOnly } = readForFatHeader(binaryPath);
 
 		// Handle fat binary — use the requested slice, else arm64, else first arch
 		const fatResult = parseFatHeader(buffer);
@@ -60,7 +59,9 @@ function parseLibrariesOnly(binaryPath: string, preferredArch?: ArchPreference):
 			const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
 			const arch = requested ?? arm64 ?? fatResult.data[0];
 			if (arch && arch.offset > 0) {
-				buffer = buffer.slice(arch.offset, arch.offset + arch.size);
+				buffer = readFileRange(binaryPath, arch.offset, arch.size);
+			} else if (isHeaderOnly) {
+				buffer = readFileRange(binaryPath);
 			}
 		}
 

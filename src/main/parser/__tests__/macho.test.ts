@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
 	CPU_TYPE_ARM,
 	CPU_TYPE_ARM64,
@@ -10,7 +13,8 @@ import {
 	MH_MAGIC_64,
 	MH_PIE,
 	parseFatHeader,
-	parseMachOHeader
+	parseMachOHeader,
+	readForFatHeader
 } from "../macho";
 import {
 	ARM64_EXEC_HEADER,
@@ -213,5 +217,40 @@ describe("parseMachOHeader", () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.error).toContain("too small");
+	});
+});
+
+describe("readForFatHeader", () => {
+	it("reads the whole file unless its fat header fits in the first bytes", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "appinspect-macho-"));
+		const file = path.join(dir, "binary");
+		const read = (header: ArrayBuffer, size: number) => {
+			const bytes = new Uint8Array(size);
+			bytes.set(new Uint8Array(header));
+			writeFileSync(file, bytes);
+			const { buffer, isHeaderOnly } = readForFatHeader(file);
+			expect(new Uint8Array(buffer)).toEqual(bytes.subarray(0, buffer.byteLength));
+			return { isHeaderOnly, length: buffer.byteLength, slices: parseFatHeader(buffer) };
+		};
+		try {
+			const fat = read(FAT_DUAL_ARCH, 20_000);
+			expect(fat.isHeaderOnly).toBe(true);
+			expect(fat.length).toBeLessThan(20_000);
+			expect(fat.slices).toEqual(parseFatHeader(FAT_DUAL_ARCH));
+
+			expect(read(ARM64_EXEC_HEADER, 20_000)).toMatchObject({ isHeaderOnly: false, length: 20_000 });
+
+			// 300 slices take more than the first read
+			const many = new ArrayBuffer(8);
+			new DataView(many).setUint32(0, FAT_MAGIC);
+			new DataView(many).setUint32(4, 300);
+			const long = read(many, 20_000);
+			expect(long).toMatchObject({ isHeaderOnly: false, length: 20_000 });
+			expect(long.slices.ok && long.slices.data.length).toBe(300);
+
+			expect(read(new ArrayBuffer(0), 0)).toMatchObject({ isHeaderOnly: false, length: 0 });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

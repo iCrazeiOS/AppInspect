@@ -6,8 +6,6 @@
  * continues when individual parsers fail.
  */
 
-import * as fs from "node:fs";
-
 import { type ArchPreference, archMatches, CPU_TYPE_ARM64, describeArchs, formatArch } from "../../shared/arch";
 import type {
 	AnalysisResult,
@@ -40,7 +38,7 @@ import { parseCodeSignature } from "../parser/codesign";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
-import { MH_OBJECT, parseFatHeader, parseMachOHeader } from "../parser/macho";
+import { MH_OBJECT, parseFatHeader, parseMachOHeader, readForFatHeader } from "../parser/macho";
 import {
 	buildMsgSendSelectorMap,
 	describeUnnamedMethod,
@@ -56,6 +54,7 @@ import { scanSwiftSmallStrings } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
 import { buildStringXrefMap, formatFunctionName, parseFunctionStarts } from "../parser/xrefs";
+import { readFileRange } from "../util/read-range";
 import { cachedSwiftSmallStrings } from "./cache";
 import {
 	convertEntitlements,
@@ -260,9 +259,9 @@ async function runBinaryAnalysis(
 	progressCallback("Reading binary...", basePercent);
 	await yieldToEventLoop();
 	let buffer: ArrayBuffer;
+	let isHeaderOnly: boolean;
 	try {
-		const fileBuf = fs.readFileSync(binaryPath);
-		buffer = fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
+		({ buffer, isHeaderOnly } = readForFatHeader(binaryPath));
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		errors.push(`Failed to read binary: ${msg}`);
@@ -303,13 +302,15 @@ async function runBinaryAnalysis(
 				: (arm64Arch ?? thinSlice ?? parsedSlices[0]);
 
 			if (selectedArch) {
-				// Slice the buffer to the selected architecture so all internal
-				// offsets (symoff, stroff, section offsets, etc.) are correct.
-				// For thin binaries (offset=0, size=full), this is a no-op.
+				// Read only the selected architecture, so all internal offsets
+				// (symoff, stroff, section offsets, etc.) are correct.
+				// Thin binaries (offset=0, size=full) are already in the buffer.
 				fatSliceOffset = selectedArch.offset;
 				fatSliceSize = selectedArch.size;
 				if (selectedArch.offset > 0) {
-					buffer = buffer.slice(selectedArch.offset, selectedArch.offset + selectedArch.size);
+					buffer = readFileRange(binaryPath, selectedArch.offset, selectedArch.size);
+				} else if (isHeaderOnly) {
+					buffer = readFileRange(binaryPath);
 				}
 
 				const headerResult = parseMachOHeader(buffer, 0);

@@ -9,6 +9,7 @@
  */
 
 import * as fs from "node:fs";
+import { readFileRange } from "../util/read-range";
 import type { Result } from "./result";
 
 // ── Constants ──────────────────────────────────────────────────────────
@@ -144,6 +145,22 @@ export function parseFatHeader(buffer: ArrayBuffer): Result<FatArch[]> {
 			}
 		]
 	};
+}
+
+/** Bytes to read for a fat header: room for 200 slices, far more than any real file has. */
+const FAT_HEADER_READ_SIZE = 4096;
+
+/**
+ * Read a file for `parseFatHeader`: only the header of a fat binary, whose slices can
+ * then be read on their own, or the whole of any other file.
+ */
+export function readForFatHeader(filePath: string): { buffer: ArrayBuffer; isHeaderOnly: boolean } {
+	const head = readFileRange(filePath, 0, FAT_HEADER_READ_SIZE);
+	const magic = head.byteLength >= 4 ? new DataView(head).getUint32(0, false) : 0;
+	if ((magic === FAT_MAGIC || magic === FAT_CIGAM) && parseFatHeader(head).ok) {
+		return { buffer: head, isHeaderOnly: true };
+	}
+	return { buffer: readFileRange(filePath), isHeaderOnly: false };
 }
 
 // ── Mach-O Header Parsing ──────────────────────────────────────────────
