@@ -140,7 +140,7 @@ function findContainingFunction(vmaddr: bigint, ranges: FunctionRange[]): string
  *   immediate = SignExtend(immhi:immlo, 21) << 12
  *   result = (PC & ~0xFFF) + immediate
  */
-export function decodeADRP(insn: number, pc: bigint): { rd: number; target: bigint } | null {
+function decodeADRP(insn: number, pc: bigint): { rd: number; target: bigint } | null {
 	// Check opcode: bit31=1, bits[28:24]=10000
 	// Use >>> 0 to force unsigned comparison (JS bitwise ops return signed Int32)
 	if ((insn & 0x9f000000) >>> 0 !== 0x90000000) return null;

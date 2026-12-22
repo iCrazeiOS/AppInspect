@@ -827,8 +827,7 @@ async function runBinaryAnalysis(
 		};
 	}
 
-	if (deferred) return { result: out, deferred };
-	return { result: out, deferred: null };
+	return { result: out, deferred };
 }
 
 // ── Result builder ────────────────────────────────────────────────
