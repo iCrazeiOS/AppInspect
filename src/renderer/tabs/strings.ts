@@ -100,9 +100,9 @@ export function renderStrings(
 	}
 	const languages = [...langSet].sort();
 	// Default to English if available, otherwise show all
-	const englishLang = languages.find((l) => /^(en|en[-_]|english|base)$/i.test(l));
+	const englishLangs = languages.filter((l) => /^(en([-_].+)?|english|base)$/i.test(l));
 	const savedLanguages = getTabState<string[]>(sessionId, "strings", "languages");
-	const activeLanguages = new Set<string>(savedLanguages ?? (englishLang ? [englishLang] : languages));
+	const activeLanguages = new Set<string>(savedLanguages ?? (englishLangs.length > 0 ? englishLangs : languages));
 
 	// ── Wrapper ──
 	const wrapper = document.createElement("div");
