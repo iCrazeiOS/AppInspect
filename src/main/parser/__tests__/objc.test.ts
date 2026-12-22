@@ -735,12 +735,23 @@ describe("objc", () => {
 
 			const classlistSection = makeSection("__DATA", "__objc_classlist", base, 8n, 0);
 			const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
-			const bindMap = new Map([[0x1000 + 8, { symbolName: "_OBJC_CLASS_$_UIView" }]]);
+			const bindMap = new Map([[0x1000 + 8, { symbolName: "_OBJC_CLASS_$_UIView", ordinal: 2 }]]);
+			const libraries = ["/usr/lib/libobjc.A.dylib", "/System/Library/Frameworks/UIKit.framework/UIKit"];
 
-			const result = extractObjCMetadata(buf, [classlistSection], segments, new Map(), le, true, bindMap);
+			const result = extractObjCMetadata(
+				buf,
+				[classlistSection],
+				segments,
+				new Map(),
+				le,
+				true,
+				bindMap,
+				libraries
+			);
 
 			expect(result.classes[0]!.name).toBe("MyView");
 			expect(result.classes[0]!.superclass).toBe("UIView");
+			expect(result.classes[0]!.superclassFramework).toBe("UIKit");
 		});
 
 		it("extracts categories from __objc_catlist with an in-file target class", () => {

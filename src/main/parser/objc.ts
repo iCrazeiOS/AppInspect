@@ -59,6 +59,8 @@ export interface ObjCProperty {
 export interface ObjCClass {
 	name: string;
 	superclass?: string;
+	/** System framework an external superclass comes from, e.g. `UIKit`. */
+	superclassFramework?: string;
 	methods: ObjCMethod[];
 	protocols?: string[];
 	properties?: ObjCProperty[];
@@ -68,6 +70,8 @@ export interface ObjCClass {
 export interface ObjCCategory {
 	name: string;
 	className: string;
+	/** System framework an external class comes from, e.g. `UIKit`. */
+	classFramework?: string;
 	methods: ObjCMethod[];
 	properties: ObjCProperty[];
 	protocols: string[];
@@ -1612,6 +1616,13 @@ function readClassNameAt(
 	return readString(view, nameFileOffset);
 }
 
+/** What names the classes a binary takes from other libraries. */
+interface ClassImports {
+	bindMap?: Map<number, { symbolName: string; ordinal?: number }>;
+	/** Install names of the linked libraries in load-command order. */
+	libraries: string[];
+}
+
 /**
  * Resolve the name of a class referenced by a pointer field (a superclass or a
  * category's target class). In-file classes are followed to class_ro_t.name;
@@ -1624,18 +1635,20 @@ function resolveClassReference(
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit: boolean,
-	bindMap?: Map<number, { symbolName: string }>
-): string {
+	{ bindMap, libraries }: ClassImports
+): { name: string; framework?: string } {
 	const bind = bindMap?.get(fieldFileOffset);
 	if (bind) {
 		const name = classNameFromBindSymbol(bind.symbolName);
-		if (name) return name;
+		const library = libraries[(bind.ordinal ?? 0) - 1] ?? "";
+		const framework = /^\/System\/(?:iOSSupport\/)?Library\/Frameworks\/(\w+)\.framework\//.exec(library)?.[1];
+		if (name) return { name, framework };
 	}
 
 	let classVmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
 	if (is64Bit) classVmaddr = classVmaddr & POINTER_MASK;
-	if (classVmaddr === 0n) return "";
-	return readClassNameAt(view, classVmaddr, segments, rebaseMap, le, is64Bit);
+	if (classVmaddr === 0n) return { name: "" };
+	return { name: readClassNameAt(view, classVmaddr, segments, rebaseMap, le, is64Bit) };
 }
 
 // ── Class Parsing ────────────────────────────────────────────────────
@@ -1659,7 +1672,7 @@ function parseClass(
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit = true,
-	bindMap?: Map<number, { symbolName: string }>
+	imports: ClassImports
 ): ObjCClass | null {
 	const classSize = is64Bit ? CLASS_T_SIZE_64 : CLASS_T_SIZE_32;
 	const dataOffset = is64Bit ? CLASS_T_DATA_OFFSET_64 : CLASS_T_DATA_OFFSET_32;
@@ -1709,7 +1722,7 @@ function parseClass(
 		rebaseMap,
 		le,
 		is64Bit,
-		bindMap
+		imports
 	);
 
 	const methods = parseMethodListField(view, roFileOffset + roMethodsOffset, segments, rebaseMap, le, is64Bit, true);
@@ -1780,7 +1793,8 @@ function parseClass(
 
 	return {
 		name: className,
-		...(superclass.length > 0 && { superclass }),
+		...(superclass.name && { superclass: superclass.name }),
+		...(superclass.framework && { superclassFramework: superclass.framework }),
 		methods,
 		...(protocols.length > 0 && { protocols }),
 		...(properties.length > 0 && { properties }),
@@ -1803,7 +1817,7 @@ function parseCategories(
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit: boolean,
-	bindMap?: Map<number, { symbolName: string }>
+	imports: ClassImports
 ): ObjCCategory[] {
 	const catlistSection = findObjCSection(sections, "__objc_catlist");
 	if (!catlistSection) return [];
@@ -1850,15 +1864,7 @@ function parseCategories(
 		const name = nameFileOffset !== null ? readString(view, nameFileOffset) : "";
 		if (name.length === 0) continue;
 
-		const className = resolveClassReference(
-			view,
-			catFileOffset + clsOffset,
-			segments,
-			rebaseMap,
-			le,
-			is64Bit,
-			bindMap
-		);
+		const cls = resolveClassReference(view, catFileOffset + clsOffset, segments, rebaseMap, le, is64Bit, imports);
 
 		const methods = [
 			...parseMethodListField(view, catFileOffset + instMethodsOffset, segments, rebaseMap, le, is64Bit, true),
@@ -1895,7 +1901,14 @@ function parseCategories(
 			is64Bit
 		);
 
-		categories.push({ name, className: className || "?", methods, properties, protocols });
+		categories.push({
+			name,
+			className: cls.name || "?",
+			...(cls.framework && { classFramework: cls.framework }),
+			methods,
+			properties,
+			protocols
+		});
 	}
 
 	return categories;
@@ -2106,8 +2119,10 @@ export function extractObjCMetadata(
 	rebaseMap: Map<number, bigint>,
 	littleEndian: boolean,
 	is64Bit: boolean = true,
-	bindMap?: Map<number, { symbolName: string }>
+	bindMap?: ClassImports["bindMap"],
+	libraries: string[] = []
 ): ObjCMetadata {
+	const imports: ClassImports = { bindMap, libraries };
 	const view = new DataView(buffer);
 	const le = littleEndian;
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
@@ -2151,7 +2166,7 @@ export function extractObjCMetadata(
 			if (classFileOffset === null) continue;
 
 			// Steps 3-5: Parse the class
-			const cls = parseClass(view, classFileOffset, segments, rebaseMap, le, is64Bit, bindMap);
+			const cls = parseClass(view, classFileOffset, segments, rebaseMap, le, is64Bit, imports);
 			if (cls) {
 				result.classes.push(cls);
 			}
@@ -2159,7 +2174,7 @@ export function extractObjCMetadata(
 	}
 
 	// Step 6: Parse categories from __objc_catlist
-	result.categories = parseCategories(view, sections, segments, rebaseMap, le, is64Bit, bindMap);
+	result.categories = parseCategories(view, sections, segments, rebaseMap, le, is64Bit, imports);
 
 	// Step 7: Parse protocols with details
 	const protoResult = parseProtocolsWithDetails(view, sections, segments, rebaseMap, le, is64Bit);

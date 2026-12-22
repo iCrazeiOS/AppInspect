@@ -286,6 +286,8 @@ export interface ObjCProperty {
 export interface ObjCClass {
 	name: string;
 	superclass?: string;
+	/** System framework an external superclass comes from, e.g. `UIKit`. */
+	superclassFramework?: string;
 	methods: ObjCMethod[];
 	protocols?: string[];
 	properties?: ObjCProperty[];
@@ -296,6 +298,8 @@ export interface ObjCCategory {
 	name: string;
 	/** Name of the class this category extends. */
 	className: string;
+	/** System framework an external class comes from, e.g. `UIKit`. */
+	classFramework?: string;
 	methods: ObjCMethod[];
 	properties: ObjCProperty[];
 	protocols: string[];

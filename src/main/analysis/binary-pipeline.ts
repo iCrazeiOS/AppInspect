@@ -463,7 +463,8 @@ export async function analyseBinaryFile(
 				rebaseMap,
 				machoFile.littleEndian,
 				machoFile.is64Bit,
-				bindMap
+				bindMap,
+				lcResult.libraries.map((library) => library.name)
 			);
 			classes = objcMeta.classes;
 			categories = objcMeta.categories;

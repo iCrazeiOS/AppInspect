@@ -22,20 +22,26 @@ export interface HeaderFile {
 	content: string;
 }
 
+/** Encodings name the tag of NSRange, which source code has to spell `struct _NSRange`. */
+function sourceSpelling(declaration: string): string {
+	return declaration.replace(/(?:\bstruct )?\b_NSRange\b/g, "NSRange");
+}
+
 /** Method signatures can be decorated with a trailing semicolon after enrichment. */
 function methodDeclaration(method: ObjCMethod): string | null {
 	// A method whose selector was never recovered (shared-cache selector pool absent)
 	// can't be written as a valid declaration — its signature is only a decoded prototype.
 	const selector = method.selector?.trim();
-	if (!selector) return null;
+	// Neither can `.cxx_destruct` and `.cxx_construct`, which the compiler generates.
+	if (!selector || selector.startsWith(".")) return null;
 	const signature = (method.signature || selector).trim();
 	const declaration = /^[-+]/.test(signature) ? signature : `-(id)${selector}`;
-	return `${declaration.replace(/;\s*$/, "").trim()};`;
+	return `${sourceSpelling(declaration.replace(/;\s*$/, "").trim())};`;
 }
 
 /** Declare `name` with its decoded type, which is empty when the encoding was not recovered. */
 function typedName(type: string, name: string): string {
-	return declareVariable(type.trim() || "id", name);
+	return declareVariable(sourceSpelling(type.trim()) || "id", name);
 }
 
 /**
@@ -50,7 +56,9 @@ function withAlignedComments(entries: { decl: string; comment?: string }[]): str
 
 /** `@property (attrs) Type name;` */
 function propertyDeclaration(property: ObjCProperty): string {
-	const attrs = property.attributeList.length > 0 ? ` (${property.attributeList.join(", ")})` : "";
+	// `@dynamic` belongs to the implementation
+	const attributes = property.attributeList.filter((attribute) => attribute !== "dynamic");
+	const attrs = attributes.length > 0 ? ` (${attributes.join(", ")})` : "";
 	return `@property${attrs} ${typedName(property.type, property.name)};`;
 }
 
@@ -122,35 +130,62 @@ function banner(fileName: string, binaryName?: string): string[] {
 	return lines;
 }
 
-/** Import exported headers for a class and protocols, forward-declaring the rest. */
+/** C types a pointer can name; any other `X *` is an object, as struct pointers say `struct`. */
+const C_TYPES = new Set(
+	"BOOL Class IMP NSRange SEL __int128 char double float id int long short signed unsigned unknown void".split(" ")
+);
+
+/** Classes and protocols that declarations mention, e.g. `UIView` and `Foo` in `UIView<Foo> *`. */
+function mentionedNames(declarations: string[]): { classes: string[]; protocols: string[] } {
+	const classes: string[] = [];
+	const protocols: string[] = [];
+	for (const line of declarations) {
+		const code = line.replace(/\/\/.*|\/\*.*?\*\//g, "");
+		// C++ templates look like protocol lists, and no forward declaration makes them compile
+		if (code.includes("::")) continue;
+		for (const [, name] of code.matchAll(/(?<![\w$]|struct |union )([A-Za-z_$][\w$]*)(?:<[\w$, ]+>)? \*/g)) {
+			if (!C_TYPES.has(name!)) classes.push(name!);
+		}
+		for (const [, names] of code.matchAll(/[\w$]<([\w$, ]+)>/g)) protocols.push(...names!.split(", "));
+	}
+	return { classes, protocols };
+}
+
+/**
+ * Import what the interface needs in full, its class and protocols, from exported headers or the
+ * class's system framework. Forward-declare the rest and every other type in `declarations`.
+ */
 function importSection(
-	className: string | undefined,
+	external: { name?: string; framework?: string },
 	protocols: string[],
+	declarations: string[],
 	classFiles: Map<string, string>,
 	protocolFiles: Map<string, string>
 ): string[] {
-	const imports: string[] = [];
-	const classForwards: string[] = [];
-	const protocolForwards: string[] = [];
-	if (className) {
-		const classFile = classFiles.get(className);
-		if (classFile) imports.push(classFile);
-		else classForwards.push(className);
+	const mentioned = mentionedNames(declarations);
+	const classForwards = new Set(mentioned.classes);
+	const protocolForwards = new Set(mentioned.protocols);
+	const frameworks = new Set(["Foundation"]);
+	const files: string[] = [];
+	if (external.name) {
+		const classFile = classFiles.get(external.name);
+		if (classFile) files.push(classFile);
+		// Swift classes have no Objective-C header
+		else if (external.framework && !external.name.startsWith("_Tt")) frameworks.add(external.framework);
+		else classForwards.add(external.name);
 	}
 	for (const protocol of protocols) {
 		const protocolFile = protocolFiles.get(protocol);
-		if (protocolFile) imports.push(protocolFile);
-		else protocolForwards.push(protocol);
+		if (protocolFile) files.push(protocolFile);
+		else protocolForwards.add(protocol);
 	}
 
-	const lines: string[] = ["#import <Foundation/Foundation.h>"];
-	for (const file of imports.sort()) lines.push(`#import "${file}"`);
-	if (imports.length > 0) lines.push("");
-
-	for (const name of classForwards.sort()) lines.push(`@class ${name};`);
-	for (const name of protocolForwards.sort()) lines.push(`@protocol ${name};`);
-	if (classForwards.length > 0 || protocolForwards.length > 0) lines.push("");
-
+	const lines = [...frameworks].map((framework) => `#import <${framework}/${framework}.h>`);
+	for (const file of files.sort()) lines.push(`#import "${file}"`);
+	lines.push("");
+	if (classForwards.size > 0) lines.push(`@class ${[...classForwards].sort().join(", ")};`);
+	if (protocolForwards.size > 0) lines.push(`@protocol ${[...protocolForwards].sort().join(", ")};`);
+	if (classForwards.size + protocolForwards.size > 0) lines.push("");
 	return lines;
 }
 
@@ -192,20 +227,22 @@ function classHeader(
 	const superclass = cls.superclass?.trim();
 
 	const lines = banner(fileName, binaryName);
-	lines.push(...importSection(superclass, protocols, classFiles, protocolFiles));
+	const { classMethods, instanceMethods } = splitMethodDeclarations(cls.methods);
+	const sections = {
+		ivars: ivarBlock(cls.ivars),
+		properties: propertyDeclarations(cls.properties),
+		classMethods,
+		instanceMethods
+	};
+	const external = { name: superclass, framework: cls.superclassFramework };
+	lines.push(...importSection(external, protocols, Object.values(sections).flat(), classFiles, protocolFiles));
 
 	let declaration = `@interface ${cls.name}`;
 	if (superclass) declaration += ` : ${superclass}`;
 	if (protocols.length > 0) declaration += ` <${protocols.join(", ")}>`;
 	lines.push(declaration);
 
-	const { classMethods, instanceMethods } = splitMethodDeclarations(cls.methods);
-	appendInterfaceBody(lines, {
-		ivars: ivarBlock(cls.ivars),
-		properties: propertyDeclarations(cls.properties),
-		classMethods,
-		instanceMethods
-	});
+	appendInterfaceBody(lines, sections);
 	lines.push("@end", "");
 	return lines.join("\n");
 }
@@ -224,19 +261,21 @@ function categoryHeader(
 	const protocols = [...new Set(category.protocols.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 	const lines = banner(fileName, binaryName);
-	lines.push(...importSection(category.className, protocols, classFiles, protocolFiles));
+	const { classMethods, instanceMethods } = splitMethodDeclarations(category.methods);
+	const sections = {
+		ivars: [],
+		properties: propertyDeclarations(category.properties),
+		classMethods,
+		instanceMethods
+	};
+	const external = { name: category.className, framework: category.classFramework };
+	lines.push(...importSection(external, protocols, Object.values(sections).flat(), classFiles, protocolFiles));
 
 	let declaration = `@interface ${category.className} (${category.name})`;
 	if (protocols.length > 0) declaration += ` <${protocols.join(", ")}>`;
 	lines.push(declaration);
 
-	const { classMethods, instanceMethods } = splitMethodDeclarations(category.methods);
-	appendInterfaceBody(lines, {
-		ivars: [],
-		properties: propertyDeclarations(category.properties),
-		classMethods,
-		instanceMethods
-	});
+	appendInterfaceBody(lines, sections);
 	lines.push("@end", "");
 	return lines.join("\n");
 }
@@ -252,34 +291,31 @@ function protocolHeader(
 		.filter((parent) => parent !== name)
 		.sort((a, b) => a.localeCompare(b));
 
+	const properties = propertyDeclarations(protocol?.properties);
+	const groups = [
+		{
+			label: "@required",
+			methods: [...methodDeclarations(protocol?.instanceMethods), ...methodDeclarations(protocol?.classMethods)]
+		},
+		{
+			label: "@optional",
+			methods: [
+				...methodDeclarations(protocol?.optionalInstanceMethods),
+				...methodDeclarations(protocol?.optionalClassMethods)
+			]
+		}
+	];
+	const declarations = [...properties, ...groups.flatMap((group) => group.methods)];
+
 	const lines = banner(fileName, binaryName);
-	lines.push(...importSection(undefined, inherited, new Map(), protocolFiles));
+	lines.push(...importSection({}, inherited, declarations, new Map(), protocolFiles));
 
 	let declaration = `@protocol ${name}`;
 	if (inherited.length > 0) declaration += ` <${inherited.join(", ")}>`;
 	lines.push(declaration, "");
-
-	const properties = propertyDeclarations(protocol?.properties);
 	if (properties.length > 0) lines.push(...properties, "");
-
-	const groups: { label: string; methods: ObjCMethod[] | undefined }[] = protocol
-		? [
-				{ label: "@required", methods: protocol.instanceMethods },
-				{ label: "@required", methods: protocol.classMethods },
-				{ label: "@optional", methods: protocol.optionalInstanceMethods },
-				{ label: "@optional", methods: protocol.optionalClassMethods }
-			]
-		: [];
-
-	let lastLabel = "";
-	for (const group of groups) {
-		const methods = methodDeclarations(group.methods);
-		if (methods.length === 0) continue;
-		if (group.label !== lastLabel) {
-			lines.push(group.label);
-			lastLabel = group.label;
-		}
-		for (const method of methods) lines.push(method);
+	for (const { label, methods } of groups) {
+		if (methods.length > 0) lines.push(label, ...methods);
 	}
 
 	lines.push("@end", "");

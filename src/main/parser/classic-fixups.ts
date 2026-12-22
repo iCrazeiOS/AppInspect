@@ -17,6 +17,7 @@
 import { type ClassicBindInfo, readCString, type Segment64 } from "./load-commands";
 
 export interface BindEntry {
+	/** 1-based index of the library in load-command order; zero and below are special lookups. */
 	ordinal: number;
 	symbolName: string;
 	addend: bigint;

@@ -111,9 +111,89 @@ describe("buildHeaders", () => {
 
 		const header = find(files, "Controller.h");
 		expect(header).toContain("@class UIViewController;");
-		expect(header).toContain("@protocol UITableViewDataSource;");
+		expect(header).toContain("@protocol Exported, UITableViewDataSource;");
 		expect(header).toContain("@interface Controller : UIViewController <Exported, UITableViewDataSource>");
 		expect(header).toContain("#import <Foundation/Foundation.h>");
+	});
+
+	it("imports the system framework an external class comes from", () => {
+		const files = buildHeaders({
+			classes: [
+				{ ...cls("Controller", "UIViewController"), superclassFramework: "UIKit" },
+				// Swift classes have no Objective-C header to import
+				{ ...cls("Host", "_TtC7SwiftUI4Host"), superclassFramework: "SwiftUI" }
+			],
+			categories: [
+				{
+					name: "Extra",
+					className: "WKWebView",
+					classFramework: "WebKit",
+					methods: [],
+					properties: [],
+					protocols: []
+				}
+			],
+			protocols: [],
+			protocolDetails: []
+		});
+		expect(find(files, "Controller.h")).toContain("#import <UIKit/UIKit.h>");
+		expect(find(files, "Controller.h")).not.toContain("@class");
+		expect(find(files, "Host.h")).toContain("@class _TtC7SwiftUI4Host;");
+		expect(find(files, "WKWebView+Extra.h")).toContain("#import <WebKit/WebKit.h>");
+	});
+
+	it("forward-declares the classes and protocols its declarations mention", () => {
+		const types = [
+			"void (^)(int, Item *)",
+			"UIView<Themed> *",
+			"id<Loader, Saver>",
+			"struct CGPath *",
+			"struct _NSRange *",
+			"unsigned int *",
+			"id /* block */",
+			"struct std::vector<Widget *> *"
+		];
+		const files = buildHeaders({
+			classes: [],
+			protocols: [],
+			protocolDetails: [
+				protocol("Source", {
+					instanceMethods: types.map((type, i) => ({
+						selector: `set${i}:`,
+						signature: `-(void)set${i}:(${type})arg0`
+					}))
+				})
+			]
+		});
+		const header = find(files, "Source.h");
+		expect(header).toContain("@class Item, UIView;\n@protocol Loader, Saver, Themed;\n");
+		expect(header).toContain("-(void)set4:(NSRange *)arg0;");
+	});
+
+	it("forward-declares a protocol that shares its name with a class", () => {
+		const files = buildHeaders({
+			classes: [cls("Bar", "NSObject", [{ selector: "peer", signature: "-(id<Bar>)peer" }])],
+			protocols: ["Bar"],
+			protocolDetails: []
+		});
+		expect(find(files, "Bar-2.h")).toContain("@protocol Bar;");
+	});
+
+	it("leaves out what source code cannot declare", () => {
+		const files = buildHeaders({
+			classes: [
+				{
+					...cls("Model", "NSObject", [{ selector: ".cxx_destruct", signature: "-(void).cxx_destruct" }]),
+					properties: [
+						{ name: "title", type: "id", attributes: "T@,D,N", attributeList: ["dynamic", "nonatomic"] }
+					]
+				}
+			],
+			protocols: [],
+			protocolDetails: []
+		});
+		expect(find(files, "Model.h")).not.toContain("cxx_destruct");
+		expect(find(files, "Model.h")).toContain("@property (nonatomic) id title;");
 	});
 
 	it("declares array and bitfield ivars", () => {

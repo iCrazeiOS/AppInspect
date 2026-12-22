@@ -379,7 +379,7 @@ describe("chained-fixups", () => {
 			expect(result.bindMap.size).toBe(1);
 			const bind = result.bindMap.get(segOffset)!;
 			expect(bind).toBeDefined();
-			expect(bind.ordinal).toBe(0);
+			expect(bind.ordinal).toBe(1);
 			expect(bind.symbolName).toBe("_objc_msgSend");
 			expect(bind.addend).toBe(0n);
 		});
@@ -410,7 +410,7 @@ describe("chained-fixups", () => {
 			const result = buildFixupMap(buf, 256, 512, segments, true);
 
 			const bind = result.bindMap.get(segOffset)!;
-			expect(bind.ordinal).toBe(1);
+			expect(bind.ordinal).toBe(2);
 			expect(bind.symbolName).toBe("_bar");
 			expect(bind.addend).toBe(11n);
 		});
@@ -442,7 +442,7 @@ describe("chained-fixups", () => {
 			const result = buildFixupMap(buf, 256, 512, segments, true);
 
 			const bind = result.bindMap.get(segOffset)!;
-			expect(bind.ordinal).toBe(1);
+			expect(bind.ordinal).toBe(2);
 			expect(bind.symbolName).toBe("_bar");
 		});
 
@@ -473,7 +473,7 @@ describe("chained-fixups", () => {
 			const result = buildFixupMap(buf, 256, 512, segments, true);
 
 			const bind = result.bindMap.get(segOffset)!;
-			expect(bind.ordinal).toBe(1);
+			expect(bind.ordinal).toBe(2);
 			expect(bind.symbolName).toBe("_bar");
 		});
 
@@ -527,20 +527,20 @@ describe("chained-fixups", () => {
 				]);
 				expect(result.rebaseMap.get(segOffset)).toBe((textBase + 0x1234n) | (0x80n << 56n));
 				expect(result.rebaseMap.get(segOffset + 8)).toBe(textBase + 0x2000n);
-				expect(result.bindMap.get(segOffset + 16)!.ordinal).toBe(0x10001);
+				expect(result.bindMap.get(segOffset + 16)!.symbolName).toBe("<unknown_ordinal_65537>");
 			});
 
 			it("keeps format 1 plain rebases as vmaddrs and 16-bit bind ordinals", () => {
 				const result = fixupsFor(1, [(textBase + 0x1234n) | next(1), BIND | 0x10001n]);
 				expect(result.rebaseMap.get(segOffset)).toBe(textBase + 0x1234n);
-				expect(result.bindMap.get(segOffset + 8)!.ordinal).toBe(1);
+				expect(result.bindMap.get(segOffset + 8)!.symbolName).toBe("<unknown_ordinal_1>");
 			});
 
 			it("reads plain bind addends from bits 32-50 and adds the import's addend", () => {
 				const imports = [{ lib_ordinal: 1, weak: false, symbolName: "_vtable", addend: 16 }];
 				const minus8 = 0x80000n - 8n; // -8 as a 19-bit two's complement value
 				const result = fixupsFor(12, [BIND | (minus8 << 32n) | next(1), AUTH | BIND], imports);
-				expect(result.bindMap.get(segOffset)).toEqual({ ordinal: 0, symbolName: "_vtable", addend: 8n });
+				expect(result.bindMap.get(segOffset)).toEqual({ ordinal: 1, symbolName: "_vtable", addend: 8n });
 				// Auth binds have no addend field of their own
 				expect(result.bindMap.get(segOffset + 8)!.addend).toBe(16n);
 			});

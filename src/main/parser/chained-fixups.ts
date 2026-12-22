@@ -62,6 +62,7 @@ export interface ChainedStartsInSegment {
 }
 
 export interface ChainedImport {
+	libraryOrdinal: number;
 	symbolName: string;
 	/** Added to every bind of this import (DYLD_CHAINED_IMPORT_ADDEND / ADDEND64), else 0 */
 	addend: bigint;
@@ -139,15 +140,18 @@ function parseImports(
 		const entryOffset = absImportsOffset + i * entrySize;
 		if (entryOffset + entrySize > view.byteLength) break;
 
+		let libraryOrdinal: number;
 		let nameOffset: number;
 		let addend = 0n;
 
 		if (importsFormat === 3) {
 			const raw = view.getBigUint64(entryOffset, le);
+			libraryOrdinal = Number(BigInt.asIntN(16, raw)); // bits 0-15
 			nameOffset = Number((raw >> 32n) & 0xffffffffn); // bits 32-63
 			addend = view.getBigInt64(entryOffset + 8, le);
 		} else {
 			const raw = view.getUint32(entryOffset, le);
+			libraryOrdinal = (raw << 24) >> 24; // bits 0-7, negative for special lookups
 			nameOffset = (raw >>> 9) & 0x7fffff; // bits 9-31
 			if (importsFormat === 2) addend = BigInt(view.getInt32(entryOffset + 4, le));
 		}
@@ -157,7 +161,7 @@ function parseImports(
 		const maxLen = view.byteLength - nameStart;
 		const symbolName = maxLen > 0 ? readCString(view, nameStart, Math.min(maxLen, 4096)) : "";
 
-		imports.push({ symbolName, addend });
+		imports.push({ libraryOrdinal, symbolName, addend });
 	}
 
 	return imports;
@@ -167,7 +171,7 @@ function parseImports(
 function bindEntry(imports: ChainedImport[], ordinal: number, pointerAddend: bigint): BindEntry {
 	const target = imports[ordinal];
 	return {
-		ordinal,
+		ordinal: target?.libraryOrdinal ?? 0,
 		symbolName: target?.symbolName ?? `<unknown_ordinal_${ordinal}>`,
 		addend: (target?.addend ?? 0n) + pointerAddend
 	};
