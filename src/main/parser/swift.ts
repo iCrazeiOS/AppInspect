@@ -210,6 +210,7 @@ class SwiftMetadataReader {
 	private readonly protocolByFullName = new Map<string, SwiftProtocol>();
 	private readonly protocolRequirementsByDescriptor = new Map<number, SwiftProtocolRequirement[]>();
 	private readonly demangleCache = new Map<string, string | null>();
+	private readonly boundProtocolNames = new Map<string, string | null>();
 	private readonly typeBodyCache = new Map<number, string | null>();
 	private readonly contextFragmentCache = new Map<number, string>();
 	private readonly contextResolving = new Set<number>();
@@ -1388,6 +1389,16 @@ class SwiftMetadataReader {
 		return demangled;
 	}
 
+	/** Name of an external protocol; many types conform to the same few. */
+	private boundProtocolName(symbolName: string): string | null {
+		let name = this.boundProtocolNames.get(symbolName);
+		if (name === undefined) {
+			name = protocolNameFromSymbol(symbolName);
+			this.boundProtocolNames.set(symbolName, name);
+		}
+		return name;
+	}
+
 	private parseFields(descriptorOffset: number): ParsedFields {
 		const fieldDescriptor = this.relativeTarget(descriptorOffset + 16);
 		if (fieldDescriptor === null || fieldDescriptor + 16 > this.view.byteLength || this.fieldBudget <= 0) {
@@ -1575,7 +1586,7 @@ class SwiftMetadataReader {
 			// fixup import table carries the protocol descriptor symbol name.
 			const bind = this.bindMap.get(pointerOffset);
 			if (bind) {
-				const name = protocolNameFromSymbol(bind.symbolName);
+				const name = this.boundProtocolName(bind.symbolName);
 				return name === null ? null : { name, descriptorOffset: null };
 			}
 
