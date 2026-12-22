@@ -54,6 +54,8 @@ export interface DiffSection {
 	items: DiffItem[];
 	/** Why the section was not compared; `items` is then empty. */
 	skipped?: string;
+	/** What could not be compared, such as files that can't be read, in full sentences. */
+	notes?: string[];
 }
 
 /** One version of a binary. */
@@ -99,7 +101,11 @@ export interface VersionDiff {
 	new: DiffSide;
 	/** Sections compared. */
 	sections: SectionName[];
-	/** False when nothing below was added, removed, changed or renamed. */
+	/**
+	 * False only when nothing is listed and every binary is in both versions, byte for byte. So it is
+	 * true for a build that differs in nothing but its UUID or signature, or in code that none of the
+	 * sections describe, though all counts are then 0: `BinaryDiff.isIdentical` tells which binaries.
+	 */
 	hasDifferences: boolean;
 	/** Total over `container` and `binaries`; binaries added or removed as a whole are not included. */
 	counts: DiffCounts;

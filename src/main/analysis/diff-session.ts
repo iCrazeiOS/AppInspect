@@ -18,8 +18,16 @@ import {
 	totalCount,
 	type VersionDiff
 } from "../../shared/diff";
+import { formatCount, plural } from "../../shared/format";
 import { SECTION_NAMES, type SectionName } from "../../shared/ipc-types";
-import type { AnalysisResult, BinaryInfo, ElectronInfo, PlistValue, SourceType } from "../../shared/types";
+import type {
+	AnalysisResult,
+	BinaryInfo,
+	ElectronInfo,
+	PlistValue,
+	SourceType,
+	XCFrameworkLibrary
+} from "../../shared/types";
 import { parseFatHeader, parseMachOHeader } from "../parser/macho";
 import { readFileRange } from "../util/read-range";
 import { yieldToEventLoop } from "./binary-pipeline";
@@ -38,7 +46,7 @@ import {
 	snapshotBinary,
 	sortItems
 } from "./diff";
-import { diffAsar, diffFiles, isSameFile, placeOf } from "./diff-files";
+import { compareBytes, diffAsar, diffFiles, type FileDiff, type FileListing, isSameFile, placeOf } from "./diff-files";
 import type { AnalysisSession } from "./session";
 
 export interface DiffOptions {
@@ -61,8 +69,8 @@ export function sectionsForDiff(sections: readonly SectionName[]): SectionName[]
 
 interface PairingSide {
 	sourceType: SourceType;
-	/** `path` as in `DiffBinary`. */
-	binaries: readonly { path: string; type: BinaryInfo["type"] }[];
+	/** `path` as in `DiffBinary`. `place` is what identifies one whose path says too much or too little. */
+	binaries: readonly { path: string; type: BinaryInfo["type"]; place?: string }[];
 }
 
 /** Packages whose first binary is the main executable, whatever it is called. */
@@ -70,7 +78,8 @@ const HAS_MAIN_EXECUTABLE = new Set<SourceType>(["ipa", "app", "macho"]);
 
 /**
  * Match up binaries by index: the main executables with each other, then by type and path. A binary
- * that moved is found by its path without version numbers, or else by a file name that only it has.
+ * that moved is found by its path without version numbers, or else by a file name that no other
+ * binary in its version has. A slice of an XCFramework only ever pairs with one for the same platform.
  */
 export function pairBinaries(old: PairingSide, next: PairingSide): [number | null, number | null][] {
 	const pairs: [number, number][] = [];
@@ -81,23 +90,34 @@ export function pairBinaries(old: PairingSide, next: PairingSide): [number | nul
 		openOld.delete(a);
 		openNew.delete(b);
 	};
-	const uniqueBy = (side: PairingSide, open: ReadonlySet<number>, keyOf: (path: string) => string) => {
+	type Binary = PairingSide["binaries"][number];
+	const uniqueBy = (side: PairingSide, indices: Iterable<number>, keyOf: (binary: Binary) => string) => {
 		const found = new Map<string, number | null>();
-		for (const index of open) {
-			const { type, path: file } = side.binaries[index]!;
-			const key = `${type} ${keyOf(file)}`;
+		for (const index of indices) {
+			const binary = side.binaries[index]!;
+			const key = `${binary.type} ${keyOf(binary)}`;
 			found.set(key, found.has(key) ? null : index);
 		}
 		return found;
 	};
 
-	const isSingle = openOld.size === 1 && openNew.size === 1;
+	const hasPlaces = [...old.binaries, ...next.binaries].some((binary) => binary.place !== undefined);
+	const isSingle = openOld.size === 1 && openNew.size === 1 && !hasPlaces;
 	if (isSingle || (HAS_MAIN_EXECUTABLE.has(old.sourceType) && HAS_MAIN_EXECUTABLE.has(next.sourceType))) pair(0, 0);
-	for (const keyOf of [(file: string) => file, placeOf, path.posix.basename]) {
+	const exact = ({ path: file, place }: Binary) => place ?? file;
+	for (const keyOf of [exact, (binary: Binary) => placeOf(exact(binary))]) {
 		const candidates = uniqueBy(next, openNew, keyOf);
 		for (const [key, a] of uniqueBy(old, openOld, keyOf)) {
 			const b = candidates.get(key);
 			if (a !== null && b !== null && b !== undefined) pair(a, b);
+		}
+	}
+	if (!hasPlaces) {
+		const fileName = (binary: Binary) => path.posix.basename(binary.path);
+		const candidates = uniqueBy(next, next.binaries.keys(), fileName);
+		for (const [key, a] of uniqueBy(old, old.binaries.keys(), fileName)) {
+			const b = candidates.get(key);
+			if (a !== null && b !== null && b !== undefined && openOld.has(a) && openNew.has(b)) pair(a, b);
 		}
 	}
 
@@ -116,6 +136,9 @@ export function pairBinaries(old: PairingSide, next: PairingSide): [number | nul
 interface Slice {
 	cputype: number;
 	cpusubtype: number;
+	/** Where it is in the file; absent for a thin binary, which is all of it. */
+	offset?: number;
+	size?: number;
 }
 
 function readSlices(file: string): Slice[] {
@@ -169,6 +192,22 @@ export function chooseSlices(
 	return null;
 }
 
+/** Architectures both files have whose code differs, other than the one compared. */
+function otherChangedSlices(old: LoadedBinary, next: LoadedBinary, compared: Slice): string[] {
+	const changed: string[] = [];
+	for (const slice of old.slices) {
+		const match = next.slices.find((candidate) => isSameSlice(slice, candidate));
+		if (!match || isSameSlice(slice, compared)) continue;
+		const at = ({ file }: LoadedBinary, { offset = 0 }: Slice) => ({ path: file, offset });
+		const isSame =
+			slice.size !== undefined &&
+			slice.size === match.size &&
+			compareBytes(at(old, slice), at(next, match), slice.size) === "same";
+		if (!isSame) changed.push(sliceName(slice));
+	}
+	return changed;
+}
+
 const toPreference = (slice: Slice): ArchPreference => ({ cpuType: slice.cputype, cpuSubtype: slice.cpusubtype });
 
 // ── The package around the binaries ───────────────────────────────────
@@ -179,6 +218,11 @@ function appVersion({ infoPlist, overview }: AnalysisResult): string | undefined
 	const build = text(infoPlist.CFBundleVersion);
 	if (short && build && short !== build) return `${short} (${build})`;
 	return short ?? build ?? overview.debControl?.version;
+}
+
+/** What an XCFramework slice is for. Its identifier also lists architectures, which can change. */
+function platformOf({ platform, platformVariant }: XCFrameworkLibrary): string {
+	return platformVariant ? `${platform}-${platformVariant}` : platform;
 }
 
 function packageEntries({ overview }: AnalysisResult): DiffEntry[] {
@@ -192,8 +236,8 @@ function packageEntries({ overview }: AnalysisResult): DiffEntry[] {
 		if (value !== undefined) entries.push({ kind: "control field", name, value });
 	}
 	for (const name of appFrameworks ?? []) entries.push({ kind: "app framework", name });
-	for (const { identifier, ...library } of xcframeworkLibraries ?? []) {
-		entries.push({ kind: "slice", name: identifier, value: jsonValue(library) });
+	for (const library of xcframeworkLibraries ?? []) {
+		entries.push({ kind: "slice", name: platformOf(library), value: jsonValue(library) });
 	}
 	for (const name of staticLibraryArchitectures ?? []) entries.push({ kind: "architecture", name });
 	return entries;
@@ -225,23 +269,28 @@ const CONTAINER_SECTIONS = [
 async function diffContainer(
 	section: (typeof CONTAINER_SECTIONS)[number],
 	old: LoadedSide,
-	next: LoadedSide
-): Promise<DiffItem[]> {
+	next: LoadedSide,
+	isListedAsFile: (binary: LoadedBinary) => boolean
+): Promise<FileDiff> {
+	const only = (items: DiffItem[]): FileDiff => ({ items, unreadable: [] });
 	switch (section) {
 		case "overview":
-			return diffEntries(packageEntries(old.result), packageEntries(next.result));
+			return only(diffEntries(packageEntries(old.result), packageEntries(next.result)));
 		case "infoPlist":
-			return diffInfoPlist(old.result.infoPlist, next.result.infoPlist);
-		case "electron":
-			return sortItems([
+			return only(diffInfoPlist(old.result.infoPlist, next.result.infoPlist));
+		case "electron": {
+			const files = await diffAsar(old.session.getAsarArchive(), next.session.getAsarArchive());
+			const items = sortItems([
 				...diffEntries(electronEntries(old.result.electron), electronEntries(next.result.electron)),
 				...diffPlist(
 					jsonValue(old.result.electron?.packageJson ?? {}),
 					jsonValue(next.result.electron?.packageJson ?? {}),
 					"package.json"
 				),
-				...(await diffAsar(old.session.getAsarArchive(), next.session.getAsarArchive()))
+				...files.items
 			]);
+			return { ...files, items };
+		}
 		case "strings": {
 			const entries = ({ result }: LoadedSide) =>
 				result.localisationStrings.map(({ key, value, file }) => ({
@@ -250,20 +299,29 @@ async function diffContainer(
 					value,
 					source: file
 				}));
-			return diffEntries(entries(old), entries(next));
+			return only(diffEntries(entries(old), entries(next)));
 		}
 		case "security":
-			return diffEntries(
-				findingEntries(old.session.getContainerFindings()),
-				findingEntries(next.session.getContainerFindings())
+			return only(
+				diffEntries(
+					findingEntries(old.session.getContainerFindings()),
+					findingEntries(next.session.getContainerFindings())
+				)
 			);
 		case "files": {
-			const listing = ({ result, binaries }: LoadedSide) => ({
-				files: result.files,
-				root: result.overview.ipa.bundlePath,
-				excluded: new Set(binaries.map((binary) => binary.file))
-			});
-			return sortItems(await diffFiles(listing(old), listing(next)));
+			const listing = ({ result, binaries }: LoadedSide): FileListing => {
+				const libraries = result.overview.xcframeworkLibraries;
+				return {
+					files: result.files,
+					root: result.overview.ipa.bundlePath,
+					excluded: new Set(
+						binaries.filter((binary) => !isListedAsFile(binary)).map((binary) => binary.file)
+					),
+					...(libraries && { place: (file: string) => slicePlace(libraries, file) })
+				};
+			};
+			const files = await diffFiles(listing(old), listing(next));
+			return { ...files, items: sortItems(files.items) };
 		}
 	}
 }
@@ -273,6 +331,8 @@ async function diffContainer(
 interface LoadedBinary {
 	/** Absolute path. */
 	file: string;
+	/** See `PairingSide`. */
+	place?: string;
 	slices: Slice[];
 	info: DiffBinary;
 }
@@ -283,11 +343,27 @@ interface LoadedSide {
 	binaries: LoadedBinary[];
 }
 
+/** A path in an XCFramework with the platform of its slice in place of the slice's folder. */
+function slicePlace(libraries: readonly XCFrameworkLibrary[], file: string): string {
+	const [folder, ...rest] = file.split("/");
+	const library = libraries.find(({ identifier }) => identifier === folder);
+	return library ? [platformOf(library), ...rest].join("/") : file;
+}
+
+/** The place of a slice's binary, or of an object file from its static library. */
+function binaryPlace(libraries: readonly XCFrameworkLibrary[], file: string, name: string): string {
+	const library = libraries.find(({ identifier }) => name.endsWith(` (${identifier})`));
+	// Object files are extracted elsewhere, so all there is to go by is a name like "Foo.o (ios-arm64)"
+	if (library && file === name) return `${platformOf(library)}/${name.slice(0, -library.identifier.length - 3)}`;
+	return slicePlace(libraries, file);
+}
+
 async function loadSide(session: AnalysisSession): Promise<LoadedSide> {
 	await session.ensureComplete();
 	const result = session.getResult();
 	if (!result) throw new Error("Both files have to be analysed before they can be compared");
-	const { bundlePath, binaries } = result.overview.ipa;
+	const { ipa, xcframeworkLibraries } = result.overview;
+	const { bundlePath, binaries } = ipa;
 	return {
 		session,
 		result,
@@ -296,13 +372,15 @@ async function loadSide(session: AnalysisSession): Promise<LoadedSide> {
 			// Binaries from an archive inside the package are in the cache; their names say where they came from
 			const isInside = !relative.startsWith("../") && !path.isAbsolute(relative);
 			const slices = readSlices(file);
+			const shownPath = isInside ? relative : name;
 			return {
 				file,
 				slices,
+				...(xcframeworkLibraries && { place: binaryPlace(xcframeworkLibraries, shownPath, name) }),
 				info: {
 					index,
 					name,
-					path: isInside ? relative : name,
+					path: shownPath,
 					type,
 					size,
 					architectures: slices.map(sliceName)
@@ -367,6 +445,13 @@ async function diffPair(
 		);
 	}
 
+	const others = diff.isIdentical ? [] : otherChangedSlices(oldBinary, newBinary, slices.old);
+	if (others.length > 0) {
+		diff.notes.push(
+			`The ${others.join(" and ")} ${plural(others.length, "slice")}, not compared here, ${plural(others.length, "differs", "differ")} too.`
+		);
+	}
+
 	const needed = sectionsToAnalyse(sections);
 	const load = async (side: LoadedSide, binary: LoadedBinary, info: DiffBinary, slice: Slice) => {
 		const result = await side.session.analyseForDiff(info.index, toPreference(slice), needed);
@@ -393,6 +478,9 @@ async function diffPair(
 	return diff;
 }
 
+/** Files named in a note. */
+const MAX_NAMES = 5;
+
 const archList = ({ info }: LoadedBinary) => info.architectures.join(", ") || "none that can be read";
 
 /**
@@ -413,7 +501,7 @@ export async function diffSessions(
 
 	const side = ({ result, binaries }: LoadedSide): PairingSide => ({
 		sourceType: result.overview.sourceType,
-		binaries: binaries.map((binary) => binary.info)
+		binaries: binaries.map(({ info, place }) => ({ ...info, place }))
 	});
 	const pairs = pairBinaries(side(old), side(next));
 	const binarySections = binaryDiffSections(sections);
@@ -443,12 +531,22 @@ export async function diffSessions(
 		throw new Error(`Nothing to compare. ${paired[0]!.notes[0]}`);
 	}
 
+	// Binaries are only files where nothing else is said about what is in them
+	const undescribed = new Set<LoadedBinary>();
+	for (const { status, old: a, new: b } of binaries) {
+		if (status === "incomparable") undescribed.add(old.binaries[a!.index]!).add(next.binaries[b!.index]!);
+	}
+	const isListedAsFile = (binary: LoadedBinary) => binarySections.length === 0 || undescribed.has(binary);
+
 	const container: DiffSection[] = [];
 	for (const section of CONTAINER_SECTIONS) {
 		if (!sections.includes(section)) continue;
 		progressCallback(section === "files" ? "Comparing files..." : "Comparing package...", 90);
 		await yieldToEventLoop();
-		container.push(sectionOf(section, await diffContainer(section, old, next)));
+		const { items, unreadable } = await diffContainer(section, old, next, isListedAsFile);
+		const names = `${unreadable.slice(0, MAX_NAMES).join(", ")}${unreadable.length > MAX_NAMES ? ", …" : ""}`;
+		const note = `${formatCount(unreadable.length, "file")} could not be read, so may or may not differ: ${names}.`;
+		container.push({ ...sectionOf(section, items), ...(unreadable.length > 0 && { notes: [note] }) });
 	}
 
 	const counts = sumCounts([...container, ...binaries].map((part) => part.counts));
@@ -457,8 +555,7 @@ export async function diffSessions(
 		old: describeSide(old),
 		new: describeSide(next),
 		sections,
-		hasDifferences:
-			totalCount(counts) > 0 || binaries.some(({ status }) => status === "added" || status === "removed"),
+		hasDifferences: totalCount(counts) > 0 || binaries.some((binary) => !binary.isIdentical),
 		counts,
 		container,
 		binaries

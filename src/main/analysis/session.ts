@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type ArchPreference, archMatches } from "../../shared/arch";
+import { printable } from "../../shared/diff-format";
 import {
 	FILE_PREVIEW_BYTES,
 	FILE_PREVIEW_FULL_BYTES,
@@ -1115,7 +1116,7 @@ export class AnalysisSession {
 			return { ...hooks, targetBundles: filter.Bundles.filter((bundle) => typeof bundle === "string") };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			console.error(`[AppInspect] Failed to parse tweak filter: ${message} (at ${filterPath})`);
+			console.error(printable(`[AppInspect] Failed to parse tweak filter: ${message} (at ${filterPath})`));
 			return hooks;
 		}
 	}
@@ -1773,9 +1774,11 @@ export class AnalysisSession {
 
 	/** Analyse any supported input — auto-detects type and dispatches to the right method. */
 	async analyseFile(
-		filePath: string,
+		inputPath: string,
 		progressCallback: (phase: string, percent: number) => void
 	): Promise<AnalysisResult> {
+		// Paths found inside are compared with one another, so all have to start the same way
+		const filePath = path.resolve(inputPath);
 		if (this.deferredWork?.timer != null) clearTimeout(this.deferredWork.timer);
 		this.deferredWork = null;
 		const fileType = detectFileType(filePath);

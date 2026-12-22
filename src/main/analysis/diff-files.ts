@@ -32,37 +32,47 @@ export function placeOf(filePath: string): string {
 	return filePath.replace(ROOTLESS_PREFIX, "").replace(VERSION_NUMBER, "*");
 }
 
-/** Whether `size` bytes at the given offsets are the same. */
-function haveSameBytes(old: { path: string; offset: number }, next: typeof old, size: number): boolean {
-	const files: number[] = [];
-	try {
-		files.push(fs.openSync(old.path, "r"));
-		files.push(fs.openSync(next.path, "r"));
-		const buffers = [
-			Buffer.allocUnsafe(Math.min(size, CHUNK_SIZE)),
-			Buffer.allocUnsafe(Math.min(size, CHUNK_SIZE))
-		];
-		for (let position = 0; position < size; position += CHUNK_SIZE) {
-			const length = Math.min(CHUNK_SIZE, size - position);
-			for (const [side, start] of [old.offset, next.offset].entries()) {
-				if (fs.readSync(files[side]!, buffers[side]!, 0, length, start + position) !== length) return false;
+type Contents = "same" | "different" | "unreadable";
+
+/** Compare `size` bytes at the given offsets of two files. */
+export function compareBytes(
+	old: { path: string; offset: number },
+	next: { path: string; offset: number },
+	size: number
+): Contents {
+	return withoutAsar(() => {
+		const files: number[] = [];
+		try {
+			files.push(fs.openSync(old.path, "r"), fs.openSync(next.path, "r"));
+			const [a, b] = [0, 1].map(() => Buffer.allocUnsafe(Math.min(size, CHUNK_SIZE))) as [Buffer, Buffer];
+			for (let position = 0; position < size; ) {
+				const length = Math.min(CHUNK_SIZE, size - position);
+				const read = fs.readSync(files[0]!, a, 0, length, old.offset + position);
+				if (fs.readSync(files[1]!, b, 0, length, next.offset + position) !== read) return "different";
+				if (!a.subarray(0, read).equals(b.subarray(0, read))) return "different";
+				// Both end early, as a damaged archive does
+				if (read === 0) break;
+				position += read;
 			}
-			if (!buffers[0]!.subarray(0, length).equals(buffers[1]!.subarray(0, length))) return false;
+			return "same";
+		} catch {
+			return "unreadable";
+		} finally {
+			for (const file of files) fs.closeSync(file);
 		}
-		return true;
-	} finally {
-		for (const file of files) fs.closeSync(file);
-	}
+	});
 }
 
 /** Whether two regular files have the same contents. False when either cannot be read. */
 export function isSameFile(oldPath: string, newPath: string): boolean {
 	return withoutAsar(() => {
+		if (oldPath === newPath) return true;
 		try {
 			const old = fs.statSync(oldPath);
 			const next = fs.statSync(newPath);
 			if (!old.isFile() || !next.isFile() || old.size !== next.size) return false;
-			return haveSameBytes({ path: oldPath, offset: 0 }, { path: newPath, offset: 0 }, old.size);
+			const at = (file: string) => ({ path: file, offset: 0 });
+			return compareBytes(at(oldPath), at(newPath), old.size) === "same";
 		} catch {
 			return false;
 		}
@@ -70,7 +80,8 @@ export function isSameFile(oldPath: string, newPath: string): boolean {
 }
 
 interface FileState {
-	kind: "file" | "link";
+	/** "special" is a socket, pipe or device, which must not be opened. */
+	kind: "file" | "link" | "special";
 	/** Size, or where a link points. */
 	value: number | string;
 }
@@ -79,27 +90,50 @@ function readState(file: string): FileState | null {
 	try {
 		const stat = fs.lstatSync(file);
 		if (stat.isSymbolicLink()) return { kind: "link", value: fs.readlinkSync(file).split(path.sep).join("/") };
-		return { kind: "file", value: stat.size };
+		return { kind: stat.isFile() ? "file" : "special", value: stat.size };
 	} catch {
 		return null;
 	}
 }
 
 /** The difference between two files at the same place, or null when there is none. */
-function compareFiles(name: string, oldPath: string, newPath: string): DiffItem | null {
+function compareFiles(name: string, oldPath: string, newPath: string): DiffItem | "unreadable" | null {
 	return withoutAsar(() => {
+		if (oldPath === newPath) return null;
 		const old = readState(oldPath);
 		const next = readState(newPath);
-		if (!old || !next) return null;
-		if (
-			old.kind === next.kind &&
-			old.value === next.value &&
-			(old.kind === "link" || isSameFile(oldPath, newPath))
-		) {
-			return null;
+		if (!old || !next) return "unreadable";
+		if (old.kind === next.kind && old.value === next.value) {
+			if (old.kind !== "file") return null;
+			const contents = compareBytes(
+				{ path: oldPath, offset: 0 },
+				{ path: newPath, offset: 0 },
+				Number(old.value)
+			);
+			if (contents !== "different") return contents === "same" ? null : contents;
 		}
 		return { change: "changed", kind: next.kind, name, before: old.value, after: next.value };
 	});
+}
+
+/** Links to nothing below `root`, which the file tree leaves out. */
+function danglingLinks(entries: readonly FileEntry[], root: string): string[] {
+	const found: string[] = [];
+	const visit = (dir: string, children: readonly FileEntry[]) => {
+		const listed = new Set(children.map((child) => child.name));
+		try {
+			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+				if (entry.isSymbolicLink() && !listed.has(entry.name)) found.push(path.join(dir, entry.name));
+			}
+		} catch {
+			// Its files could not be listed either
+		}
+		for (const child of children) if (child.isDirectory) visit(child.path, child.children ?? []);
+	};
+	// The tree of a macOS app starts inside Contents, so go by where its entries are
+	const top = entries[0] ? path.dirname(entries[0].path) : root;
+	withoutAsar(() => visit(top, entries));
+	return found.filter((link) => !fs.existsSync(link));
 }
 
 /** Files below `root` by relative path. Directories only matter through what is in them. */
@@ -112,14 +146,16 @@ function listFiles(entries: readonly FileEntry[], root: string, excluded: Readon
 		}
 	};
 	walk(entries);
+	if (entries.length > 0)
+		for (const link of danglingLinks(entries, root)) files.set(bundleRelativePath(root, link), link);
 	return files;
 }
 
 /** Paths by place; null where several share one. */
-function byPlace(paths: Iterable<string>): Map<string, string | null> {
+function byPlace(paths: Iterable<string>, place: (filePath: string) => string): Map<string, string | null> {
 	const found = new Map<string, string | null>();
 	for (const file of paths) {
-		const key = placeOf(file);
+		const key = place(file);
 		found.set(key, found.has(key) ? null : file);
 	}
 	return found;
@@ -130,16 +166,28 @@ export interface FileListing {
 	root: string;
 	/** Absolute paths left out: binaries, which are compared in detail elsewhere. */
 	excluded: ReadonlySet<string>;
+	/** Path by which to recognise a file that moved, `placeOf` it unless given. */
+	place?: (filePath: string) => string;
 }
 
-export async function diffFiles(old: FileListing, next: FileListing): Promise<DiffItem[]> {
+export interface FileDiff {
+	items: DiffItem[];
+	/** Files that are in both versions but can't be read, so may or may not differ. */
+	unreadable: string[];
+}
+
+export async function diffFiles(old: FileListing, next: FileListing): Promise<FileDiff> {
 	const oldFiles = listFiles(old.files, old.root, old.excluded);
 	const newFiles = listFiles(next.files, next.root, next.excluded);
 	const items: DiffItem[] = [];
+	const unreadable: string[] = [];
 	let compared = 0;
-	const compare = async (name: string, oldPath: string, newPath: string) => {
+	const compare = async (name: string, oldPath: string, newPath: string): Promise<DiffItem | null> => {
 		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop();
-		return compareFiles(name, oldPath, newPath);
+		const result = compareFiles(name, oldPath, newPath);
+		if (result !== "unreadable") return result;
+		unreadable.push(name);
+		return null;
 	};
 
 	const removed = new Set<string>();
@@ -156,8 +204,8 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Di
 
 	// A folder named after the version takes everything in it along
 	const folders = new Map<string, DiffItem>();
-	const movedTo = byPlace(added);
-	for (const [key, oldName] of byPlace(removed)) {
+	const movedTo = byPlace(added, next.place ?? placeOf);
+	for (const [key, oldName] of byPlace(removed, old.place ?? placeOf)) {
 		const newName = movedTo.get(key);
 		if (!oldName || !newName) continue;
 		const item = await compare(newName, oldFiles.get(oldName)!, newFiles.get(newName)!);
@@ -187,16 +235,17 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Di
 	for (const name of removed) describe(name, oldFiles.get(name)!, "removed");
 	for (const name of added) describe(name, newFiles.get(name)!, "added");
 	for (const item of items) if (EXPECTED_CHANGE.test(item.name)) item.isExpected = true;
-	return items;
+	return { items, unreadable };
 }
 
 /** Compare what two app.asar archives pack. Unpacked files are ordinary files of the bundle. */
-export async function diffAsar(old: AsarArchive | null, next: AsarArchive | null): Promise<DiffItem[]> {
+export async function diffAsar(old: AsarArchive | null, next: AsarArchive | null): Promise<FileDiff> {
 	const packed = (archive: AsarArchive | null) =>
 		new Map([...(archive?.files ?? [])].filter(([, record]) => !record.unpacked));
 	const oldFiles = packed(old);
 	const newFiles = packed(next);
 	const items: DiffItem[] = [];
+	const unreadable: string[] = [];
 	let compared = 0;
 	for (const [name, before] of oldFiles) {
 		const after = newFiles.get(name);
@@ -207,21 +256,24 @@ export async function diffAsar(old: AsarArchive | null, next: AsarArchive | null
 		}
 		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop();
 		const newValue = after.link ?? after.size;
-		const isSame =
-			oldValue === newValue &&
-			(before.link !== undefined ||
-				withoutAsar(() =>
-					haveSameBytes(
-						{ path: old!.path, offset: old!.dataOffset + before.offset },
-						{ path: next!.path, offset: next!.dataOffset + after.offset },
-						before.size
-					)
-				));
-		if (!isSame) items.push({ change: "changed", kind: "archived file", name, before: oldValue, after: newValue });
+		let contents: Contents = "different";
+		if (oldValue === newValue) {
+			const at = (archive: AsarArchive, offset: number) => ({
+				path: archive.path,
+				offset: archive.dataOffset + offset
+			});
+			contents =
+				before.link !== undefined
+					? "same"
+					: compareBytes(at(old!, before.offset), at(next!, after.offset), before.size);
+		}
+		if (contents === "unreadable") unreadable.push(name);
+		if (contents !== "different") continue;
+		items.push({ change: "changed", kind: "archived file", name, before: oldValue, after: newValue });
 	}
 	for (const [name, after] of newFiles) {
 		if (!oldFiles.has(name))
 			items.push({ change: "added", kind: "archived file", name, after: after.link ?? after.size });
 	}
-	return items;
+	return { items, unreadable };
 }

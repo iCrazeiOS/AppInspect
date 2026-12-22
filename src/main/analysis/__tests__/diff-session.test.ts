@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CPU_SUBTYPE_ARM64E, CPU_TYPE_ARM64, CPU_TYPE_X86_64, parseArch } from "../../../shared/arch";
-import type { VersionDiff } from "../../../shared/diff";
+import { emptyCounts, type VersionDiff } from "../../../shared/diff";
 import type { BinaryInfo, SourceType } from "../../../shared/types";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
 import { chooseSlices, type DiffOptions, diffSessions, pairBinaries } from "../diff-session";
@@ -100,6 +100,22 @@ describe("pairBinaries", () => {
 			[1, 3],
 			[2, 2]
 		]);
+	});
+});
+
+describe("pairBinaries for XCFrameworks", () => {
+	const side = (...places: string[]) => ({
+		sourceType: "xcframework" as const,
+		binaries: places.map((place, i) => ({ type: "framework" as const, path: `slice-${i}/L.framework/L`, place }))
+	});
+
+	it("pairs slices for the same platform and never across platforms", () => {
+		expect(pairBinaries(side("ios/L", "ios-simulator/L"), side("ios-simulator/L", "tvos/L"))).toEqual([
+			[0, null],
+			[1, 0],
+			[null, 1]
+		]);
+		expect(pairBinaries(side("ios/L"), side("tvos/L"))).toHaveLength(2);
 	});
 });
 
@@ -208,6 +224,69 @@ describe("diffSessions", () => {
 		await sessions[0].analyseBinary(1, () => {});
 		expect(await diffSessions(...sessions)).toEqual(expected);
 		expect(sessions[0].getActiveBinaryIndex()).toBe(1);
+	});
+
+	it("notices a change in a slice it does not compare", async () => {
+		const build = (name: string, intel: string) =>
+			write(
+				`slices/${name}`,
+				fat(
+					{ cputype: CPU_TYPE_ARM64, data: machO(["same"]) },
+					{ cputype: CPU_TYPE_X86_64, data: machO([intel], CPU_TYPE_X86_64, 3) }
+				)
+			);
+		const result = await diff(build("old", "one"), build("new", "two"));
+		expect(result.counts).toEqual(emptyCounts());
+		expect(result.hasDifferences).toBe(true);
+		expect(result.binaries[0]!.notes[0]).toContain("x86_64");
+	});
+
+	it("lists binaries that differ among the files when it says nothing else of them", async () => {
+		const build = (version: string, b: Uint8Array) => {
+			write(`plain/${version}/a.dylib`, machO(["same"]));
+			write(`plain/${version}/b.dylib`, b);
+			return path.join(root, "plain", version);
+		};
+		const old = build("old", machO(["one"]));
+		const next = build("new", machO(["one"], CPU_TYPE_X86_64, 3));
+		const files = (result: VersionDiff) =>
+			result.container.find((s) => s.section === "files")!.items.map((item) => item.name);
+
+		const incomparable = await diff(old, next);
+		expect(files(incomparable)).toEqual(["b.dylib"]);
+		expect(incomparable.hasDifferences).toBe(true);
+
+		const changed = build("changed", machO(["two"]));
+		expect(files(await diff(old, changed))).toEqual([]);
+		expect(files(await diff(old, changed, { sections: ["files"] }))).toEqual(["b.dylib"]);
+	});
+
+	it("gives the same result for relative paths and ones with a trailing slash", async () => {
+		for (const version of ["old", "new"]) write(`relative/${version}/App.app/App`, machO([version]));
+		const paths = ["old", "new"].map((version) => path.join(root, "relative", version, "App.app"));
+		const expected = await diff(paths[0]!, paths[1]!);
+		const relative = paths.map((file) => `${path.relative(process.cwd(), file)}/`);
+		expect(await diff(relative[0]!, relative[1]!)).toEqual(expected);
+		expect(expected.old.sourceType).toBe("app");
+	});
+
+	it("compares links that lead nowhere, and says which files it could not read", async () => {
+		const build = (version: string) => {
+			write(`odd/${version}/a.dylib`, machO(["same"]));
+			fs.symlinkSync(`/nowhere/${version}`, path.join(root, "odd", version, "link"));
+			fs.chmodSync(write(`odd/${version}/secret`, "1234"), 0o000);
+			return path.join(root, "odd", version);
+		};
+		const old = build("old");
+		const result = await diff(old, build("new"));
+		const files = result.container.find((s) => s.section === "files")!;
+		expect(files.items).toEqual([
+			{ change: "changed", kind: "link", name: "link", before: "/nowhere/old", after: "/nowhere/new" }
+		]);
+		// Permissions do not stop root or Windows
+		const canRead = process.platform === "win32" || process.getuid?.() === 0;
+		if (!canRead) expect(files.notes![0]).toContain("secret");
+		expect((await diff(old, old)).hasDifferences).toBe(false);
 	});
 
 	it("limits the result to the sections asked for", async () => {
