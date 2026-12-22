@@ -134,6 +134,8 @@ export interface CrossBinarySearchResult {
 	match: string;
 	/** Symbol type (exported/imported/local) — only present for symbols section results. */
 	symbolType?: string;
+	/** Descriptor address, which tells apart Swift types that share a name — only present for swift section results. */
+	descriptorAddress?: string;
 }
 
 /** Sections search-all-binaries and the MCP search tool can search */

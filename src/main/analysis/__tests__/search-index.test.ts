@@ -96,7 +96,8 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 			symbols: [],
 			symbolTypes: [],
 			libraries: [],
-			swift
+			swift,
+			swiftAddresses: swift.map((_, i) => `0x${i}`)
 		};
 		(session as unknown as { searchIndex: Promise<Map<number, BinarySearchIndex>> }).searchIndex = Promise.resolve(
 			new Map([[0, entry]])
@@ -109,6 +110,12 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 		const results = await session.searchAllBinaries("foo", "swift", () => {});
 		expect(results).toHaveLength(1);
 		expect(results[0]).toMatchObject({ binaryIndex: 0, match: "Sample.Foo.Bar" });
+	});
+
+	it("tells types with the same name apart by address", async () => {
+		const session = await sessionWithSwift(["App.Other", "App.State", "App.State"]);
+		const results = await session.searchAllBinaries("state", "swift", () => {});
+		expect(results.map((r) => r.descriptorAddress)).toEqual(["0x1", "0x2"]);
 	});
 
 	it("honours case sensitivity and regex", async () => {

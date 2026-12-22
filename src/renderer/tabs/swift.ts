@@ -3,6 +3,7 @@
  * conformances parsed from the binary's Swift metadata sections.
  */
 
+import type { CrossBinarySearchResult } from "../../shared/ipc-types";
 import type {
 	BinaryInfo,
 	SwiftConformance,
@@ -35,8 +36,14 @@ const ROW_HEIGHT = 28;
 const CROSS_ROW_HEIGHT = 44; // taller rows for cross-binary results
 const BUFFER = 20;
 
-/** Type name queued by a cross-binary click on a different binary. */
-let pendingSwiftSelect: string | null = null;
+/** Result queued by a cross-binary click on a different binary. */
+let pendingSwiftSelect: CrossBinarySearchResult | null = null;
+
+/** The type a search result stands for. Its address decides between types that share a name. */
+export function findSwiftType(types: SwiftType[], result: CrossBinarySearchResult): SwiftType | undefined {
+	const named = types.filter((type) => type.fullName === result.match);
+	return named.find((type) => type.descriptorAddress === result.descriptorAddress) ?? named[0];
+}
 
 const KIND_BADGE: Record<SwiftTypeKind, string> = {
 	class: "C",
@@ -770,11 +777,11 @@ export function renderSwift(
 		const sameBinary = !dropdown || dropdown.value === String(result.binaryIndex);
 
 		if (sameBinary) {
-			const type = allTypes.find((t) => t.fullName === result.match);
+			const type = findSwiftType(allTypes, result);
 			if (!type) return;
 			selectAndRevealType(type);
 		} else if (dropdown) {
-			pendingSwiftSelect = result.match;
+			pendingSwiftSelect = result;
 			dropdown.value = String(result.binaryIndex);
 			dropdown.dispatchEvent(new Event("change", { bubbles: true }));
 		}
@@ -1323,7 +1330,7 @@ export function renderSwift(
 
 	// Pending selection from a cross-binary click on a different binary.
 	if (pendingSwiftSelect) {
-		const type = allTypes.find((t) => t.fullName === pendingSwiftSelect);
+		const type = findSwiftType(allTypes, pendingSwiftSelect);
 		pendingSwiftSelect = null;
 		if (type) {
 			selectedIndex = filteredTypes.indexOf(type);

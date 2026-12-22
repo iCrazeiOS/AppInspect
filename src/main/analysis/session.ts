@@ -466,7 +466,8 @@ export class AnalysisSession {
 					symbols: result.symbols.map((s) => s.demangled ?? s.name),
 					symbolTypes: result.symbols.map((s) => s.type),
 					libraries: result.libraries.map((l) => l.name),
-					swift: result.swift.types.map((t) => t.fullName)
+					swift: result.swift.types.map((t) => t.fullName),
+					swiftAddresses: result.swift.types.map((t) => t.descriptorAddress)
 				});
 			} catch {
 				index.set(i, {
@@ -475,7 +476,8 @@ export class AnalysisSession {
 					symbols: [],
 					symbolTypes: [],
 					libraries: [],
-					swift: []
+					swift: [],
+					swiftAddresses: []
 				});
 			}
 		}
@@ -522,6 +524,7 @@ export class AnalysisSession {
 						match: value
 					};
 					if (section === "symbols") result.symbolType = entry.symbolTypes[i];
+					if (section === "swift") result.descriptorAddress = entry.swiftAddresses[i];
 					results.push(result);
 				}
 			}

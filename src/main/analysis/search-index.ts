@@ -11,14 +11,8 @@ export interface BinarySearchIndex {
 	symbolTypes: string[];
 	libraries: string[];
 	swift: string[];
+	/** Descriptor address of each `swift` entry. */
+	swiftAddresses: (string | undefined)[];
 }
 
-export type { SearchableSection } from "../../shared/ipc-types";
-
-export interface CrossBinarySearchResult {
-	binaryIndex: number;
-	binaryName: string;
-	binaryType: string;
-	match: string;
-	symbolType?: string;
-}
+export type { CrossBinarySearchResult, SearchableSection } from "../../shared/ipc-types";
