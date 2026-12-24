@@ -1307,7 +1307,10 @@ $<HTMLButtonElement>("#btn-open-ipa").addEventListener("click", handleOpenIPA);
 $<HTMLButtonElement>("#btn-open-ipa-empty").addEventListener("click", handleOpenIPA);
 $<HTMLButtonElement>("#btn-open-folder").addEventListener("click", handleOpenFolder);
 $<HTMLButtonElement>("#btn-open-folder-empty").addEventListener("click", handleOpenFolder);
-$<HTMLButtonElement>("#file-tab-add").addEventListener("click", handleOpenIPA);
+$<HTMLButtonElement>("#file-tab-add").addEventListener("click", (e) => {
+	if (e.shiftKey) void handleOpenFolder();
+	else void handleOpenIPA();
+});
 
 // ── Drag and drop ──
 let dragCounter = 0;
