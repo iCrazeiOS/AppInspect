@@ -144,6 +144,7 @@ export function registerIPCHandlers(): void {
 
 				const summary = summarise(result);
 				event.sender.send("analysis-complete", { sessionId });
+				session.startDeferredWork();
 				return summary;
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);

@@ -182,7 +182,7 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < debPaths.length; i++) {
 		const debPath = debPaths[i]!;
-		progressCallback(`Extracting ${path.basename(debPath)}...`, Math.round((i / debPaths.length) * 10));
+		progressCallback(`Extracting ${path.basename(debPath)}...`, Math.round((i / debPaths.length) * 5));
 		await yieldToEventLoop();
 		for (const binary of await discoverDebBinaries(debPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
@@ -191,7 +191,7 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < ipaPaths.length; i++) {
 		const ipaPath = ipaPaths[i]!;
-		progressCallback(`Extracting ${path.basename(ipaPath)}...`, 10 + Math.round((i / ipaPaths.length) * 10));
+		progressCallback(`Extracting ${path.basename(ipaPath)}...`, 5 + Math.round((i / ipaPaths.length) * 5));
 		await yieldToEventLoop();
 		for (const binary of await discoverIpaBinaries(ipaPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
@@ -200,7 +200,7 @@ export async function discoverFolderBinaries(
 
 	for (let i = 0; i < staticLibPaths.length; i++) {
 		const libPath = staticLibPaths[i]!;
-		progressCallback(`Extracting ${path.basename(libPath)}...`, 20 + Math.round((i / staticLibPaths.length) * 10));
+		progressCallback(`Extracting ${path.basename(libPath)}...`, 10 + Math.round((i / staticLibPaths.length) * 4));
 		await yieldToEventLoop();
 		for (const binary of await discoverStaticLibraryMembers(libPath, rootPath)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);

@@ -15,7 +15,7 @@ import { type DEBExtractionResult, extractDEB } from "../../deb/extractor";
 import type { BinaryInfo } from "../../ipa/extractor";
 import { loadSettings } from "../../settings";
 import { extractStaticLibrary } from "../../static-library/extractor";
-import { analyseBinaryFile, yieldToEventLoop } from "../binary-pipeline";
+import { analyseBinaryFileWithDeferred, yieldToEventLoop } from "../binary-pipeline";
 import { extractToCache, getCacheDir } from "../cache";
 
 /**
@@ -36,18 +36,34 @@ export async function scanAdditionalBinaries(
 
 	progressCallback("Scanning additional binaries...", progressPercent);
 	await yieldToEventLoop();
+	const total = binaries.length - 1;
+	// Keep the extra scan within the 5-point band after `progressPercent` so later steps still advance.
 	for (let i = 1; i < binaries.length; i++) {
+		const bin = binaries[i]!;
+		const index = i - 1;
+		const startPercent = progressPercent + Math.round((index / total) * 5);
+		const endPercent = progressPercent + Math.round(((index + 1) / total) * 5);
+		const phase = `Scanning ${bin.name}...`;
+		progressCallback(phase, startPercent);
 		try {
-			const extraResult = await analyseBinaryFile(
-				binaries[i]!.path,
+			const { result: extraResult, deferred } = await analyseBinaryFileWithDeferred(
+				bin.path,
 				() => {},
 				0,
 				preferredArch?.cpuType,
 				preferredArch?.cpuSubtype
 			);
-			findings.set(i, tagWithBinary(extraResult.security.findings, binaries[i]!, bundlePath));
+			if (deferred) {
+				deferred.onProgress = ({ percent }) => {
+					progressCallback(phase, startPercent + Math.round(((endPercent - startPercent) * percent) / 100));
+				};
+				await deferred.complete();
+			}
+			findings.set(i, tagWithBinary(extraResult.security.findings, bin, bundlePath));
 		} catch {
 			// Non-critical: skip binaries that fail
+		} finally {
+			progressCallback(phase, endPercent);
 		}
 	}
 	return findings;

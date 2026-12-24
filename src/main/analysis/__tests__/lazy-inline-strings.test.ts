@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../../shared/arch";
 import * as smallStrings from "../../parser/swift-small-strings";
 import { AnalysisSession, type DeferredSectionProgress } from "../session";
 
@@ -88,6 +89,34 @@ beforeAll(() => {
 	mkdirSync(TMP_DIR, { recursive: true });
 	writeFileSync(TEST_FILE, buildBinary());
 });
+
+/** Arm64 + x86_64 fat binary, both slices carrying the same inline small strings. */
+function buildFatBinary(): Uint8Array {
+	const armSlice = buildBinary();
+	const x86Slice = buildBinary();
+	const x86View = new DataView(x86Slice.buffer);
+	x86View.setUint32(4, CPU_TYPE_X86_64, true);
+	x86View.setUint32(8, 3, true);
+	const armOffset = 4096;
+	const x86Offset = 8192;
+	const bytes = new Uint8Array(x86Offset + x86Slice.length);
+	const view = new DataView(bytes.buffer);
+	view.setUint32(0, 0xcafebabe, false);
+	view.setUint32(4, 2, false);
+	view.setUint32(8, CPU_TYPE_ARM64, false);
+	view.setUint32(12, 0, false);
+	view.setUint32(16, armOffset, false);
+	view.setUint32(20, armSlice.length, false);
+	view.setUint32(24, 12, false);
+	view.setUint32(28, CPU_TYPE_X86_64, false);
+	view.setUint32(32, 3, false);
+	view.setUint32(36, x86Offset, false);
+	view.setUint32(40, x86Slice.length, false);
+	view.setUint32(44, 12, false);
+	bytes.set(armSlice, armOffset);
+	bytes.set(x86Slice, x86Offset);
+	return bytes;
+}
 
 afterAll(() => {
 	rmSync(TMP_DIR, { recursive: true, force: true });
@@ -238,5 +267,59 @@ describe("deferred inline Swift string scanning", () => {
 		} finally {
 			scan.mockRestore();
 		}
+	});
+
+	it("defers inline scanning when switching to another binary in a folder", async () => {
+		const folder = path.join(TMP_DIR, "switch-folder");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(path.join(folder, "A.dylib"), buildBinary());
+		writeFileSync(path.join(folder, "B.dylib"), buildBinary());
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		const progress: DeferredSectionProgress[] = [];
+		session.setDeferredProgressListener((update) => progress.push(update));
+
+		await session.analyseFile(folder, () => {});
+		await session.ensureComplete();
+		progress.length = 0;
+
+		const switched = await session.analyseBinary(1, () => {});
+		expect(session.getActiveBinaryIndex()).toBe(1);
+		expect(switched.strings.map((s) => s.value)).toEqual(["baseMarker", "sharedInline"]);
+		expect(progress).toEqual([]);
+
+		session.startDeferredWork();
+		await session.ensureComplete();
+
+		expect(progress.at(-1)!.done).toBe(true);
+		expect(progress.at(-1)!.sections).toEqual(["security", "hooks", "overview"]);
+		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
+		expect(session.getResult()!.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
+	});
+
+	it("defers inline scanning when switching architecture slices", async () => {
+		const fatFile = path.join(TMP_DIR, "fat-switch.bin");
+		writeFileSync(fatFile, buildFatBinary());
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		const progress: DeferredSectionProgress[] = [];
+		session.setDeferredProgressListener((update) => progress.push(update));
+
+		const initial = await session.analyseFile(fatFile, () => {});
+		expect(initial.overview.header?.cputype).toBe(CPU_TYPE_ARM64);
+		await session.ensureComplete();
+		progress.length = 0;
+
+		const switched = await session.analyseBinary(0, () => {}, CPU_TYPE_X86_64, 3);
+		expect(switched.overview.header?.cputype).toBe(CPU_TYPE_X86_64);
+		expect(switched.strings.map((s) => s.value)).toEqual(["baseMarker", "sharedInline"]);
+		expect(progress).toEqual([]);
+
+		session.startDeferredWork();
+		await session.ensureComplete();
+
+		expect(progress.at(-1)!.done).toBe(true);
+		expect(session.getResult()!.overview.header?.cputype).toBe(CPU_TYPE_X86_64);
+		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
 	});
 });

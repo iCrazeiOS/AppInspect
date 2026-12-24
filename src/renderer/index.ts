@@ -482,6 +482,9 @@ const SECTION_LOAD_SPINNER_DELAY_MS = 150;
 const pendingTabLoads = new Set<string>();
 let tabLoadTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Latest analysis progress per file tab, so switching back restores it. */
+const tabLoadProgress = new Map<string, { phase: string; percent: number }>();
+
 function tabLoadKey(sessionId: string, tabId: string): string {
 	return `${sessionId}:${tabId}`;
 }
@@ -535,6 +538,7 @@ interface DeferredState {
 	phase: string;
 	percent: number;
 	done: boolean;
+	sections: SectionName[];
 }
 
 const DEFERRED_SECTION_TABS = new Set(["overview", "strings", "security", "hooks"]);
@@ -555,6 +559,7 @@ function updateDeferredBanner(): void {
 	const show =
 		!!tab &&
 		tab.appState === "content" &&
+		!tab.switchingBinary &&
 		!!state &&
 		!state.done &&
 		DEFERRED_SECTION_TABS.has(tab.currentSectionTab);
@@ -664,6 +669,12 @@ async function refreshAfterDeferredDone(tab: FileTabState, sections: readonly Se
 		}
 	}
 	updateDeferredBanner();
+}
+
+/** Re-run a deferred-completion refresh that arrived while a binary switch was in flight. */
+function refreshIfDeferredDone(tab: FileTabState): void {
+	const state = deferredStates.get(tab.sessionId);
+	if (state?.done && tab.appState === "content") void refreshAfterDeferredDone(tab, state.sections);
 }
 
 function updateDeferredOverlays(data: DeferredProgressPayload): void {
@@ -838,6 +849,8 @@ function updateBinarySwitchLoading(): void {
 function setBinarySwitching(tab: FileTabState, switching: boolean): void {
 	tab.switchingBinary = switching;
 	updateBinarySwitchLoading();
+	updateDeferredBanner();
+	if (!switching && getFileTab(tab.sessionId) === tab) refreshIfDeferredDone(tab);
 }
 
 /**
@@ -1076,6 +1089,8 @@ function switchFileTab(sessionId: string): void {
 
 	if (tab.appState === "loading") {
 		setGlobalState("loading");
+		const progress = tabLoadProgress.get(sessionId);
+		setLoadingPhase(progress?.phase ?? "Starting analysis...", progress?.percent ?? 0);
 		hideFileControls();
 	} else if (tab.appState === "content" && tab.analysisResult) {
 		setGlobalState("content");
@@ -1133,6 +1148,7 @@ function closeFileTab(sessionId: string): void {
 	stringsViews.delete(sessionId);
 	loadingStrings.delete(sessionId);
 	pendingStringEntries.delete(sessionId);
+	tabLoadProgress.delete(sessionId);
 
 	if (activeFileTabId === null || activeFileTabId === sessionId) {
 		if (adjacent) {
@@ -1192,6 +1208,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 
 	setGlobalState("loading");
 	setLoadingPhase("Starting analysis...", 0);
+	tabLoadProgress.set(filePath, { phase: "Starting analysis...", percent: 0 });
 
 	hideFileControls();
 
@@ -1199,6 +1216,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 		const response = await window.api.analyseFile(filePath);
 		if (!response) {
 			tab.appState = "error";
+			tabLoadProgress.delete(filePath);
 			setTabLoading(filePath, false);
 			if (activeFileTabId === filePath) setGlobalState("empty");
 			return;
@@ -1206,6 +1224,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 		const result = response.result;
 		tab.analysisResult = result;
 		tab.appState = "content";
+		tabLoadProgress.delete(filePath);
 		setTabLoading(filePath, false);
 
 		tab.currentArchIndex = analysedArchIndex(result);
@@ -1241,14 +1260,16 @@ async function startAnalysis(filePath: string): Promise<void> {
 			updateExportVisibility(true);
 			switchSectionTab("overview");
 			updateDeferredBanner();
-			if (deferredStates.get(filePath)?.done && tab.analysisResult) {
-				void refreshAfterDeferredDone(tab, ["overview", "security", "hooks"]);
+			const deferred = deferredStates.get(filePath);
+			if (deferred?.done && tab.analysisResult) {
+				void refreshAfterDeferredDone(tab, deferred.sections);
 			}
 		}
 		if (activeFileTabId && activeFileTabId !== filePath) refreshCompareFiles(activeFileTabId);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		tab.appState = "error";
+		tabLoadProgress.delete(filePath);
 		setTabLoading(filePath, false);
 		if (activeFileTabId === filePath) showError(message);
 		console.error("[AppInspect] Analysis failed:", err);
@@ -1346,12 +1367,16 @@ document.addEventListener("drop", async (e: DragEvent) => {
 
 // ── IPC listeners ──
 window.api.onProgress((data) => {
+	const tab = getFileTab(data.sessionId);
+	if (tab?.appState === "loading") {
+		tabLoadProgress.set(data.sessionId, { phase: data.phase, percent: data.percent });
+	}
 	setTabLoading(data.sessionId, true);
 	if (data.sessionId === activeFileTabId) {
 		setLoadingPhase(data.phase, data.percent);
-		const tab = getActiveFileTab();
+		const activeTab = getActiveFileTab();
 		const percent = Math.max(0, Math.min(100, Math.round(data.percent)));
-		if (tab?.switchingBinary) {
+		if (activeTab?.switchingBinary) {
 			const label = document.querySelector<HTMLElement>("#binary-loading-overlay .binary-loading-text");
 			if (label) label.textContent = `${data.phase} ${percent}%`;
 		}
@@ -1362,7 +1387,12 @@ window.api.onProgress((data) => {
 
 window.api.onDeferredProgress((data) => {
 	if (!getFileTab(data.sessionId)) return;
-	deferredStates.set(data.sessionId, { phase: data.phase, percent: data.percent, done: data.done });
+	deferredStates.set(data.sessionId, {
+		phase: data.phase,
+		percent: data.percent,
+		done: data.done,
+		sections: data.sections
+	});
 	handleDeferredStrings(data);
 	if (data.done) {
 		const tab = getFileTab(data.sessionId);
