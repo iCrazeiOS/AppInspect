@@ -18,6 +18,8 @@ export interface DebugArtifactParams {
 	strings: StringEntry[];
 	/** Count of N_STAB (debug) symbols retained in the symbol table. */
 	debugSymbolCount: number;
+	/** Receives 0–100 while scanning strings for embedded paths. */
+	onProgress?: (percent: number) => void;
 }
 
 const DWARF_SEGMENT = "__DWARF";
@@ -59,8 +61,12 @@ export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFindin
 
 	// Developer source paths embedded in strings
 	const seenPaths = new Set<string>();
-	for (const entry of params.strings) {
+	for (let i = 0; i < params.strings.length; i++) {
+		if ((i & 0xff) === 0) params.onProgress?.((i / params.strings.length) * 100);
 		if (seenPaths.size >= MAX_SOURCE_PATH_FINDINGS) break;
+		const entry = params.strings[i]!;
+		// Every source path ends in a file extension; this skips large dotless blobs (base64, etc.)
+		if (!entry.value.includes(".")) continue;
 
 		for (const match of entry.value.match(DEV_PATH_RE) ?? []) {
 			if (seenPaths.size >= MAX_SOURCE_PATH_FINDINGS) break;
@@ -81,6 +87,7 @@ export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFindin
 		}
 	}
 
+	params.onProgress?.(100);
 	return findings;
 }
 

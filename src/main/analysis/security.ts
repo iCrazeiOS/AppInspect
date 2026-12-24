@@ -477,6 +477,8 @@ export interface SecurityScanParams {
 	debugSymbolCount: number;
 	/** Mach-O filetype; PIE applies to executables only, and an unlinked object skips every hardening check */
 	fileType: number;
+	/** Receives 0–100 as the individual checks run. */
+	onProgress?: (percent: number) => void;
 }
 
 /**
@@ -485,19 +487,33 @@ export interface SecurityScanParams {
 export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const isIOS = params.platform != null && IOS_PLATFORMS.has(params.platform);
+	let lastReported = -1;
+	const report = (percent: number): void => {
+		const rounded = Math.round(Math.max(0, Math.min(100, percent)));
+		if (rounded === lastReported) return;
+		lastReported = rounded;
+		params.onProgress?.(rounded);
+	};
 
+	report(0);
 	findings.push(...checkBinaryHardeningFindings(params));
-	findings.push(...checkSecretPatterns(params.strings));
+	report(3);
+	findings.push(...checkSecretPatterns(params.strings, (percent) => report(3 + percent * 0.42)));
+	report(45);
 	findings.push(...checkInsecureAPIs(params.symbols, isIOS));
-	findings.push(...checkJailbreakDetection(params.strings));
+	report(47);
+	findings.push(...checkJailbreakDetection(params.strings, (percent) => report(47 + percent * 0.11)));
+	report(58);
 	findings.push(
 		...checkDebugArtifacts({
 			segmentNames: params.segmentNames,
 			sectionNames: params.sectionNames,
 			strings: params.strings,
-			debugSymbolCount: params.debugSymbolCount
+			debugSymbolCount: params.debugSymbolCount,
+			onProgress: (percent) => report(58 + percent * 0.42)
 		})
 	);
+	report(100);
 
 	return findings;
 }
@@ -975,7 +991,7 @@ export function dedupeAndCapFindings(findings: SecurityFinding[]): SecurityFindi
 	return result;
 }
 
-function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
+function checkSecretPatterns(strings: StringEntry[], onProgress?: (percent: number) => void): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const budget: SecretScanBudget = { base64Decodes: MAX_BINARY_BASE64_DECODES };
 	let scope: SecretScanScope | null = null;
@@ -986,11 +1002,13 @@ function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 			const batch = strings.slice(i, i + STRING_BATCH);
 			batchEnd = i + batch.length;
 			scope = secretScanScope(batch.map((entry) => entry.value).join("\n"));
+			onProgress?.((i / strings.length) * 100);
 		}
 		if (scope === null) {
 			i = batchEnd - 1;
 			continue;
 		}
+		if ((i & 0x3f) === 0) onProgress?.((i / strings.length) * 100);
 		const entry = strings[i]!;
 
 		// ── PEM private key reassembly ──
@@ -1011,6 +1029,7 @@ function checkSecretPatterns(strings: StringEntry[]): SecurityFinding[] {
 		);
 	}
 
+	onProgress?.(100);
 	return findings;
 }
 
@@ -1033,10 +1052,12 @@ function checkInsecureAPIs(symbols: SymbolEntry[], isIOS: boolean): SecurityFind
 	return findings;
 }
 
-function checkJailbreakDetection(strings: StringEntry[]): SecurityFinding[] {
+function checkJailbreakDetection(strings: StringEntry[], onProgress?: (percent: number) => void): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 
-	for (const entry of strings) {
+	for (let i = 0; i < strings.length; i++) {
+		const entry = strings[i]!;
+		if ((i & 0x3f) === 0) onProgress?.((i / strings.length) * 100);
 		for (const pattern of JAILBREAK_PATTERNS) {
 			const match = pattern.exec(entry.value);
 			if (match) {
@@ -1051,5 +1072,6 @@ function checkJailbreakDetection(strings: StringEntry[]): SecurityFinding[] {
 		}
 	}
 
+	onProgress?.(100);
 	return findings;
 }

@@ -88,6 +88,7 @@ import { detectAppFrameworks } from "./framework-detection";
 import { type HexReadResult, readHexAt, searchHexInFile } from "./hex";
 import { buildLibraryGraph } from "./library-graph";
 import { checkPrivacyManifests } from "./privacy-manifest";
+import { type ProgressCallback, scaleProgress } from "./progress";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
 import { adjustElectronHardeningFindings, dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
@@ -347,14 +348,12 @@ export class AnalysisSession {
 	/** Analyse a binary using the session's preferred architecture slice. */
 	private async analyseSlice(
 		binaryPath: string,
-		progressCallback: (phase: string, percent: number) => void,
-		basePercent: number,
+		progressCallback: ProgressCallback,
 		options: ScanOptions = this.scanOptions()
 	): Promise<BinaryAnalysisResult> {
 		const { result } = await this.analyseSliceOutcome(
 			binaryPath,
 			progressCallback,
-			basePercent,
 			options,
 			this.preferredArch,
 			false
@@ -365,33 +364,18 @@ export class AnalysisSession {
 	/** Analyse a slice, optionally leaving its inline Swift string scan to run after the response. */
 	private async analyseSliceOutcome(
 		binaryPath: string,
-		progressCallback: (phase: string, percent: number) => void,
-		basePercent: number,
+		progressCallback: ProgressCallback,
 		options: ScanOptions,
 		arch: ArchPreference | null,
 		deferInlineStrings: boolean
 	): Promise<BinaryAnalysisOutcome> {
 		if (!deferInlineStrings) {
 			return {
-				result: await analyseBinaryFile(
-					binaryPath,
-					progressCallback,
-					basePercent,
-					arch?.cpuType,
-					arch?.cpuSubtype,
-					options
-				),
+				result: await analyseBinaryFile(binaryPath, progressCallback, arch?.cpuType, arch?.cpuSubtype, options),
 				deferred: null
 			};
 		}
-		return analyseBinaryFileWithDeferred(
-			binaryPath,
-			progressCallback,
-			basePercent,
-			arch?.cpuType,
-			arch?.cpuSubtype,
-			options
-		);
+		return analyseBinaryFileWithDeferred(binaryPath, progressCallback, arch?.cpuType, arch?.cpuSubtype, options);
 	}
 
 	/** Track deferred work for the active binary and publish its progress to the GUI. */
@@ -428,13 +412,13 @@ export class AnalysisSession {
 	/** Analyse the main binary, deferring inline string scanning in GUI lazy mode. */
 	private async analyseMainSlice(
 		binaryPath: string,
-		progressCallback: (phase: string, percent: number) => void,
-		basePercent: number
+		progressCallback: ProgressCallback,
+		startPercent: number,
+		endPercent: number
 	): Promise<BinaryAnalysisResult> {
 		const { result, deferred } = await this.analyseSliceOutcome(
 			binaryPath,
-			progressCallback,
-			basePercent,
+			scaleProgress(progressCallback, startPercent, endPercent),
 			this.scanOptions(),
 			this.preferredArch,
 			this.deferInlineStrings
@@ -697,7 +681,7 @@ export class AnalysisSession {
 				// Index-only light path: the index keeps solely names, so skip the
 				// terminal steps (codesign/security/hooks) that feed none of them.
 				// Every other caller passes no options and gets the full result.
-				const result = await this.analyseSlice(bin.path, () => {}, 0, {
+				const result = await this.analyseSlice(bin.path, () => {}, {
 					skipCodesign: true,
 					skipSecurity: true,
 					skipHooks: true,
@@ -793,7 +777,7 @@ export class AnalysisSession {
 			return extractIPA(ipaPath, dest);
 		});
 		if (ext.cached) {
-			progressCallback("Using cached extraction...", 5);
+			progressCallback("Using cached extraction...", 4);
 		} else if (!ext.result.success) {
 			throw new Error(ext.result.error);
 		}
@@ -802,7 +786,7 @@ export class AnalysisSession {
 		this.filePath = ipaPath;
 
 		// Step 2: Discover app bundle and binaries
-		progressCallback("Discovering binaries...", 15);
+		progressCallback("Discovering binaries...", 5);
 		await yieldToEventLoop();
 		const appBundlePath = discoverAppBundle(cacheDir);
 		if (!appBundlePath) {
@@ -826,7 +810,7 @@ export class AnalysisSession {
 		// Step 3: Parse Info.plist + mobileprovision
 		let infoPlistData: Record<string, PlistValue> = {};
 		if (this.needsSection("overview", "infoPlist")) {
-			progressCallback("Parsing plists...", 20);
+			progressCallback("Parsing plists...", 6);
 			try {
 				const plistResult = parseInfoPlist(appBundlePath);
 				if (plistResult?.ok) {
@@ -841,10 +825,9 @@ export class AnalysisSession {
 		}
 
 		// Steps 4-12: Analyse main binary (index 0)
-		progressCallback("Reading binary...", 25);
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 25);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 7, 72);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -870,7 +853,7 @@ export class AnalysisSession {
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
 			// Step 14: Scan bundle files for secrets (JS bundles, configs, etc.)
-			progressCallback("Scanning bundle files...", 80);
+			progressCallback("Scanning bundle files...", 72);
 			await yieldToEventLoop();
 			try {
 				bundleFindings = scanBundleFiles(appBundlePath, plists, list);
@@ -880,6 +863,8 @@ export class AnalysisSession {
 			}
 
 			// Step 14c: Flag leaked development artifacts shipped in the bundle
+			progressCallback("Checking debug artifacts...", 76);
+			await yieldToEventLoop();
 			try {
 				bundleArtifactFindings = findBundleDebugArtifacts(appBundlePath, list);
 			} catch (err) {
@@ -887,6 +872,7 @@ export class AnalysisSession {
 				errors.push(`Debug artifact scan error: ${msg}`);
 			}
 
+			progressCallback("Checking privacy manifests...", 79);
 			bundleArtifactFindings.push(
 				...(await checkPrivacyManifests(
 					binaries,
@@ -901,6 +887,7 @@ export class AnalysisSession {
 		// Step 14b: Extract localisation strings from .lproj directories
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
+			progressCallback("Extracting localisation strings...", 82);
 			try {
 				localisationStrings = extractLocalisationStrings(appBundlePath, plists, list);
 			} catch (err) {
@@ -913,13 +900,15 @@ export class AnalysisSession {
 		const mergedSecurity = await this.mergeSecurity(
 			binaryResult,
 			[...bundleFindings, ...bundleArtifactFindings],
-			progressCallback
+			progressCallback,
+			84,
+			94
 		);
 
 		// Step 16: Build file tree (start from the .app bundle directly)
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 95);
+			progressCallback("Building file tree...", 96);
 			await yieldToEventLoop();
 			files = buildFileTree(appBundlePath, list);
 		}
@@ -981,7 +970,6 @@ export class AnalysisSession {
 		const { result: binaryResult, deferred } = await this.analyseSliceOutcome(
 			binary.path,
 			progressCallback,
-			0,
 			this.scanOptions(),
 			arch,
 			this.deferInlineStrings
@@ -1029,7 +1017,7 @@ export class AnalysisSession {
 
 		let entry = this.binaryCache.get(binaryIndex);
 		if (!entry) {
-			const binaryResult = await this.analyseSlice(binary.path, () => {}, 0);
+			const binaryResult = await this.analyseSlice(binary.path, () => {});
 			entry = {
 				result: this.composeBinaryResult(binaryIndex, binaryResult),
 				fatSliceOffset: binaryResult.fatSliceOffset,
@@ -1059,7 +1047,6 @@ export class AnalysisSession {
 			: await analyseBinaryFile(
 					this.binaries[binaryIndex]!.path,
 					() => {},
-					0,
 					arch.cpuType,
 					arch.cpuSubtype,
 					this.scanOptions(new Set(sections))
@@ -1125,17 +1112,21 @@ export class AnalysisSession {
 	private async mergeSecurity(
 		mainResult: BinaryAnalysisResult,
 		containerFindings: SecurityFinding[],
-		progressCallback: (phase: string, percent: number) => void,
+		progressCallback: ProgressCallback,
+		startPercent: number,
+		endPercent: number,
 		electron: ElectronInfo | null = null
 	): Promise<AnalysisResult["security"]> {
 		this.containerFindings = containerFindings;
+		progressCallback("Merging security findings...", startPercent);
 		if (this.needsSection("security")) {
 			const bundlePath = this.appBundlePath!;
 			this.binaryFindings = await scanAdditionalBinaries(
 				this.binaries,
 				bundlePath,
 				progressCallback,
-				85,
+				startPercent,
+				endPercent,
 				this.preferredArch ?? undefined
 			);
 			if (this.binaryFindings.size > 0) {
@@ -1177,8 +1168,8 @@ export class AnalysisSession {
 		this.searchIndex = null;
 		this.activeBinaryIndex = 0;
 
-		progressCallback("Analysing binary...", 10);
-		const binaryResult = await this.analyseMainSlice(filePath, progressCallback, 10);
+		progressCallback("Analysing binary...", 0);
+		const binaryResult = await this.analyseMainSlice(filePath, progressCallback, 0, 100);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1249,10 +1240,9 @@ export class AnalysisSession {
 		}
 
 		// Step 2: Analyse main binary
-		progressCallback("Analysing binary...", 20);
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 20);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 72);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1261,18 +1251,19 @@ export class AnalysisSession {
 		const list = cachedListDir();
 		let packageFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
-			progressCallback("Scanning package files...", 80);
+			progressCallback("Scanning package files...", 72);
 			await yieldToEventLoop();
-			packageFindings = [
-				...scanBundleFiles(extraction.dataDir, plists, list),
-				...findBundleDebugArtifacts(extraction.dataDir, list)
-			];
+			packageFindings = scanBundleFiles(extraction.dataDir, plists, list);
+			progressCallback("Checking debug artifacts...", 78);
+			await yieldToEventLoop();
+			packageFindings.push(...findBundleDebugArtifacts(extraction.dataDir, list));
 		}
-		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback);
+		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback, 84, 94);
 
 		// Step 3b: Extract localisation strings
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
+			progressCallback("Extracting localisation strings...", 95);
 			try {
 				localisationStrings = extractLocalisationStrings(extraction.dataDir, plists, list);
 			} catch {
@@ -1283,7 +1274,7 @@ export class AnalysisSession {
 		// Step 4: Build file tree from extracted data
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 90);
+			progressCallback("Building file tree...", 96);
 			files = buildFileTree(extraction.dataDir, list);
 		}
 
@@ -1342,18 +1333,18 @@ export class AnalysisSession {
 			throw new Error("Static library contains no Mach-O object files");
 		}
 
-		progressCallback("Analysing object file...", 15);
+		progressCallback("Analysing object file...", 5);
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 80);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
-		const security = await this.mergeSecurity(binaryResult, [], progressCallback);
+		const security = await this.mergeSecurity(binaryResult, [], progressCallback, 82, 94);
 
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 95);
+			progressCallback("Building file tree...", 96);
 			await yieldToEventLoop();
 			files = buildFileTree(cacheDir);
 		}
@@ -1467,7 +1458,7 @@ export class AnalysisSession {
 		this.appBundlePath = bundlePath;
 
 		// Step 1: Discover binaries
-		progressCallback("Discovering binaries...", 5);
+		progressCallback("Discovering binaries...", 3);
 		await yieldToEventLoop();
 
 		const binaries = isMacOS ? discoverMacOSBinaries(bundlePath) : discoverBinaries(bundlePath);
@@ -1484,7 +1475,7 @@ export class AnalysisSession {
 		// parseInfoPlist signals a malformed plist in-band as { ok: false } and a
 		// missing one as null, so only a thrown error reaches the catch below.
 		if (this.needsSection("overview", "infoPlist")) {
-			progressCallback("Parsing plists...", 10);
+			progressCallback("Parsing plists...", 4);
 			try {
 				const plistResult = parseInfoPlist(plistDir);
 				if (plistResult?.ok) {
@@ -1508,10 +1499,9 @@ export class AnalysisSession {
 		}
 
 		// Steps 3-12: Analyse main binary
-		progressCallback("Reading binary...", 15);
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 70);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1526,7 +1516,7 @@ export class AnalysisSession {
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
 			// Scan bundle files for secrets
-			progressCallback("Scanning bundle files...", 80);
+			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
 			try {
 				bundleFindings = locateInBundle(scanBundleFiles(bundleRoot, plists, list), bundleRoot, bundlePath);
@@ -1535,6 +1525,8 @@ export class AnalysisSession {
 			}
 
 			// Flag leaked development artifacts shipped in the bundle
+			progressCallback("Checking debug artifacts...", 74);
+			await yieldToEventLoop();
 			try {
 				bundleArtifactFindings = locateInBundle(
 					findBundleDebugArtifacts(bundleRoot, list),
@@ -1545,6 +1537,7 @@ export class AnalysisSession {
 				// Non-critical
 			}
 
+			progressCallback("Checking privacy manifests...", 77);
 			bundleArtifactFindings.push(
 				...(await checkPrivacyManifests(
 					binaries,
@@ -1558,12 +1551,13 @@ export class AnalysisSession {
 
 		// Detect an Electron bundle and scan app.asar.
 		const electronInfo = this.needsSection("electron", "security")
-			? await this.loadElectron(bundlePath, isMacOS, progressCallback, 82)
+			? await this.loadElectron(bundlePath, isMacOS, progressCallback, 80)
 			: null;
 
 		// Extract localisation strings from .lproj directories
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
+			progressCallback("Extracting localisation strings...", 84);
 			try {
 				localisationStrings = extractLocalisationStrings(bundleRoot, plists, list);
 			} catch {
@@ -1575,6 +1569,8 @@ export class AnalysisSession {
 			binaryResult,
 			[...bundleFindings, ...this.electronFindings, ...bundleArtifactFindings],
 			progressCallback,
+			86,
+			94,
 			electronInfo
 		);
 
@@ -1582,7 +1578,7 @@ export class AnalysisSession {
 		// "Contents", promote its children to root so users see the useful stuff
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 95);
+			progressCallback("Building file tree...", 96);
 			await yieldToEventLoop();
 			files = buildFileTree(bundlePath, list);
 			if (
@@ -1642,7 +1638,7 @@ export class AnalysisSession {
 		this.appBundlePath = xcframeworkPath;
 
 		// Step 1: Discover slices
-		progressCallback("Discovering slices...", 5);
+		progressCallback("Discovering slices...", 3);
 		await yieldToEventLoop();
 		const { slices, analysableSlices } = discoverXCFramework(xcframeworkPath);
 		const binaries: BinaryInfo[] = [];
@@ -1698,7 +1694,7 @@ export class AnalysisSession {
 		// Step 2: Parse the main slice's Info.plist (flat iOS or macOS Resources/ layout)
 		let infoPlistData: Record<string, PlistValue> = {};
 		if (this.needsSection("overview", "infoPlist")) {
-			progressCallback("Parsing plists...", 10);
+			progressCallback("Parsing plists...", 9);
 			for (const dir of [libraryDir, path.join(libraryDir, "Resources")]) {
 				try {
 					const plistResult = parseInfoPlist(dir);
@@ -1716,9 +1712,8 @@ export class AnalysisSession {
 		}
 
 		// Steps 3-12: Analyse main slice binary
-		progressCallback("Reading binary...", 15);
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 10, 70);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
@@ -1728,7 +1723,7 @@ export class AnalysisSession {
 		let bundleArtifactFindings: SecurityFinding[] = [];
 		if (this.needsSection("security")) {
 			// Scan the main slice's bundle files for secrets (other slices ship the same resources)
-			progressCallback("Scanning bundle files...", 80);
+			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
 			try {
 				bundleFindings = locateInBundle(scanBundleFiles(libraryDir, plists, list), libraryDir, xcframeworkPath);
@@ -1738,6 +1733,8 @@ export class AnalysisSession {
 
 			// Flag leaked development artifacts — walk the whole XCFramework, since
 			// dSYMs sit beside the library in each slice directory
+			progressCallback("Checking debug artifacts...", 76);
+			await yieldToEventLoop();
 			try {
 				bundleArtifactFindings = findBundleDebugArtifacts(xcframeworkPath, list);
 			} catch {
@@ -1747,6 +1744,7 @@ export class AnalysisSession {
 
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
+			progressCallback("Extracting localisation strings...", 82);
 			try {
 				localisationStrings = extractLocalisationStrings(libraryDir, plists, list);
 			} catch {
@@ -1757,12 +1755,14 @@ export class AnalysisSession {
 		const mergedSecurity = await this.mergeSecurity(
 			binaryResult,
 			[...bundleFindings, ...bundleArtifactFindings],
-			progressCallback
+			progressCallback,
+			86,
+			94
 		);
 
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 95);
+			progressCallback("Building file tree...", 96);
 			await yieldToEventLoop();
 			files = buildFileTree(xcframeworkPath, list);
 		}
@@ -1818,18 +1818,26 @@ export class AnalysisSession {
 
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
-		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15);
+		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15, 82);
 		this.fatSliceOffset = binaryResult.fatSliceOffset;
 		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const electronInfo = this.needsSection("electron", "security")
-			? await this.loadElectron(folderPath, false, progressCallback, 80, false)
+			? await this.loadElectron(folderPath, false, progressCallback, 84, false)
 			: null;
-		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, electronInfo);
+		const security = await this.mergeSecurity(
+			binaryResult,
+			this.electronFindings,
+			progressCallback,
+			86,
+			94,
+			electronInfo
+		);
 
 		const list = cachedListDir();
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
+			progressCallback("Extracting localisation strings...", 95);
 			try {
 				localisationStrings = extractLocalisationStrings(folderPath, undefined, list);
 			} catch {
@@ -1839,7 +1847,7 @@ export class AnalysisSession {
 
 		let files: FileEntry[] = [];
 		if (this.needsSection("files")) {
-			progressCallback("Building file tree...", 95);
+			progressCallback("Building file tree...", 96);
 			await yieldToEventLoop();
 			files = buildFileTree(folderPath, list);
 		}

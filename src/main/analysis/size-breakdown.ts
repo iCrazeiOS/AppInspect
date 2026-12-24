@@ -398,7 +398,8 @@ export function buildSizeBreakdown(
 	functionStarts: bigint[],
 	binarySize: number,
 	is64Bit: boolean,
-	cputype?: number
+	cputype?: number,
+	onProgress?: (percent: number) => void
 ): SizeBreakdown {
 	// On 32-bit ARM the low bit of a function start, export or method address marks Thumb code
 	const codeAddress = (addr: bigint): bigint => (cputype === CPU_TYPE_ARM ? addr & ~1n : addr);
@@ -425,7 +426,9 @@ export function buildSizeBreakdown(
 	// Range starts per section, preferring informative names when several
 	// symbols share an address
 	const startsBySection = new Map<number, Map<bigint, string>>();
-	for (const sym of symbols) {
+	for (let si = 0; si < symbols.length; si++) {
+		if ((si & 0xff) === 0) onProgress?.((si / symbols.length) * 25);
+		const sym = symbols[si]!;
 		if (sym.type === "imported") continue;
 		const index = sectionAt(sym.address);
 		if (index < 0) continue;
@@ -487,6 +490,7 @@ export function buildSizeBreakdown(
 		let previous: ModuleAccumulator | null = null;
 		let pendingUnnamed = 0;
 		for (let j = 0; j < addrs.length; j++) {
+			if ((j & 0xff) === 0) onProgress?.(25 + ((i + j / addrs.length) / sections.length) * 75);
 			const addr = addrs[j]!;
 			const bytes = Number((addrs[j + 1] ?? end) - addr);
 			const raw = starts.get(addr)!;
@@ -539,6 +543,7 @@ export function buildSizeBreakdown(
 		});
 	}
 	result.sort((a, b) => b.size - a.size);
+	onProgress?.(100);
 
 	return {
 		binarySize,

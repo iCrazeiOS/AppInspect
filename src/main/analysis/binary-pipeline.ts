@@ -65,6 +65,7 @@ import {
 	mergeSwiftSmallStringHits
 } from "./conversion";
 import { detectHooks } from "./hook-detection";
+import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
 
@@ -141,8 +142,7 @@ export interface BinaryAnalysisOutcome {
 
 export async function analyseBinaryFile(
 	binaryPath: string,
-	progressCallback: (phase: string, percent: number) => void,
-	basePercent: number,
+	progressCallback: ProgressCallback,
 	preferredCpuType?: number,
 	preferredCpuSubtype?: number,
 	options: ScanOptions = {}
@@ -150,7 +150,6 @@ export async function analyseBinaryFile(
 	const { result } = await runBinaryAnalysis(
 		binaryPath,
 		progressCallback,
-		basePercent,
 		preferredCpuType,
 		preferredCpuSubtype,
 		options,
@@ -167,33 +166,28 @@ export async function analyseBinaryFile(
  */
 export async function analyseBinaryFileWithDeferred(
 	binaryPath: string,
-	progressCallback: (phase: string, percent: number) => void,
-	basePercent: number,
+	progressCallback: ProgressCallback,
 	preferredCpuType?: number,
 	preferredCpuSubtype?: number,
 	options: ScanOptions = {}
 ): Promise<BinaryAnalysisOutcome> {
-	return runBinaryAnalysis(
-		binaryPath,
-		progressCallback,
-		basePercent,
-		preferredCpuType,
-		preferredCpuSubtype,
-		options,
-		true
-	);
+	return runBinaryAnalysis(binaryPath, progressCallback, preferredCpuType, preferredCpuSubtype, options, true);
 }
 
 async function runBinaryAnalysis(
 	binaryPath: string,
-	progressCallback: (phase: string, percent: number) => void,
-	basePercent: number,
+	progressCallback: ProgressCallback,
 	preferredCpuType: number | undefined,
 	preferredCpuSubtype: number | undefined,
 	options: ScanOptions,
 	deferInlineStrings: boolean
 ): Promise<BinaryAnalysisOutcome> {
 	const errors: string[] = [];
+	let lastPhase = "Reading binary...";
+	const progress = (phase: string, percent: number): void => {
+		lastPhase = phase;
+		progressCallback(phase, percent);
+	};
 
 	// Defaults
 	let header: MachOHeader = {
@@ -268,7 +262,7 @@ async function runBinaryAnalysis(
 	});
 
 	// Step 4: Read binary
-	progressCallback("Reading binary...", basePercent);
+	progress("Reading binary...", 0);
 	await yieldToEventLoop();
 	let buffer: ArrayBuffer;
 	let isHeaderOnly: boolean;
@@ -281,7 +275,7 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 5: Parse fat header / select arm64 slice / parse Mach-O header
-	progressCallback("Parsing Mach-O header...", basePercent + 5);
+	progress("Parsing Mach-O header...", 3);
 	await yieldToEventLoop();
 	let machoFile: MachOFile | null = null;
 	let archError: string | null = null;
@@ -369,7 +363,7 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 6: Parse load commands
-	progressCallback("Parsing load commands...", basePercent + 10);
+	progress("Parsing load commands...", 5);
 	let lcResult: LoadCommandsResult | null = null;
 	try {
 		const headerSize = machoFile.is64Bit ? 32 : 28;
@@ -420,7 +414,7 @@ async function runBinaryAnalysis(
 
 	// Step 7: Build chained fixup map
 	if (needsFixups || needsObjectImage) {
-		progressCallback("Building fixup map...", basePercent + 20);
+		progress("Building fixup map...", 8);
 	}
 	let rebaseMap = new Map<number, bigint>();
 	let bindMap = new Map<number, BindEntry>();
@@ -487,7 +481,7 @@ async function runBinaryAnalysis(
 		  ) => Promise<SmallStringHit[] | null>)
 		| null = null;
 	if (!options.skipStrings && !isEncrypted) {
-		progressCallback("Extracting strings...", basePercent + 25);
+		progress("Extracting strings...", 18);
 		await yieldToEventLoop();
 		try {
 			const slice = {
@@ -539,7 +533,7 @@ async function runBinaryAnalysis(
 	// Step 9: Parse symbols
 	let rawSymbols: ParserSymbol[] = [];
 	if (!options.skipSymbols) {
-		progressCallback("Parsing symbols...", basePercent + 35);
+		progress("Parsing symbols...", 26);
 		await yieldToEventLoop();
 		try {
 			rawSymbols = parseSymbolTable(
@@ -568,7 +562,7 @@ async function runBinaryAnalysis(
 
 	// Step 10: Extract ObjC metadata
 	if (!options.skipObjC && !isEncrypted) {
-		progressCallback("Extracting ObjC metadata...", basePercent + 40);
+		progress("Extracting ObjC metadata...", 30);
 		await yieldToEventLoop();
 		try {
 			const objcMeta = extractObjCMetadata(
@@ -608,7 +602,7 @@ async function runBinaryAnalysis(
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)
 	if (!options.skipSwift && !isEncrypted) {
-		progressCallback("Extracting Swift metadata...", basePercent + 45);
+		progress("Extracting Swift metadata...", 38);
 		await yieldToEventLoop();
 		try {
 			swift = extractSwiftMetadata(
@@ -618,7 +612,8 @@ async function runBinaryAnalysis(
 				machoFile.is64Bit,
 				bindMap,
 				rebaseMap,
-				symbols
+				symbols,
+				(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
 			);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -628,6 +623,8 @@ async function runBinaryAnalysis(
 
 	// Step 10c: Size breakdown by segment/section and module
 	if (!options.skipSize) {
+		progress("Building size breakdown...", 54);
+		await yieldToEventLoop();
 		try {
 			// Export-trie entries are offsets from the image base (the __TEXT vmaddr)
 			const imageBase = textSeg?.vmaddr ?? 0n;
@@ -658,7 +655,8 @@ async function runBinaryAnalysis(
 				funcStarts,
 				fileSize,
 				machoFile.is64Bit,
-				header.cputype
+				header.cputype,
+				(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
 			);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -693,7 +691,7 @@ async function runBinaryAnalysis(
 
 	// Step 11: Parse code signature + entitlements
 	if (!options.skipCodesign) {
-		progressCallback("Parsing code signature...", basePercent + 50);
+		progress("Parsing code signature...", 62);
 		await yieldToEventLoop();
 		if (lcResult.codeSignatureInfo) {
 			const csResult = parseCodeSignature(
@@ -723,8 +721,8 @@ async function runBinaryAnalysis(
 	// Run again after deferred inline strings are merged so findings stay complete.
 	const runSecurityPass = async (reportProgress: boolean): Promise<void> => {
 		if (options.skipSecurity) return;
-		const progress = reportProgress ? progressCallback : () => {};
-		progress("Running security scan...", basePercent + 52);
+		const report = reportProgress ? progress : () => {};
+		report("Running security scan...", 64);
 		await yieldToEventLoop();
 		try {
 			const hardeningInput = {
@@ -740,7 +738,10 @@ async function runBinaryAnalysis(
 				loadCommands: lcResult!.loadCommands.map((lc) => ({ cmd: lc.cmd })),
 				platform: buildVersion?.platform,
 				segmentNames: segments.map((s) => s.segname),
-				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit)
+				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
+				onProgress: reportProgress
+					? (percent) => report("Running security scan...", 64 + percent * 0.16)
+					: undefined
 			});
 
 			hardening = getBinaryHardening(hardeningInput);
@@ -761,7 +762,7 @@ async function runBinaryAnalysis(
 			(f) => f.category === "credential-leak" || f.category === "jailbreak-detection"
 		);
 		if (stringFindings.length > 0) {
-			progress("Resolving function references...", basePercent + 57);
+			report("Resolving function references...", 82);
 			await yieldToEventLoop();
 			try {
 				if (textSeg) {
@@ -773,7 +774,10 @@ async function runBinaryAnalysis(
 						machoFile!.littleEndian,
 						rebaseMap,
 						machoFile!.header.cputype,
-						machoFile!.is64Bit
+						machoFile!.is64Bit,
+						reportProgress
+							? (percent) => report("Resolving function references...", 82 + percent * 0.16)
+							: undefined
 					);
 
 					// Annotate findings with function names
@@ -880,6 +884,7 @@ async function runBinaryAnalysis(
 		deferred = deferredWork;
 	}
 
+	progress(lastPhase, 100);
 	return { result: out, deferred };
 }
 

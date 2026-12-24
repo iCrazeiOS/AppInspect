@@ -17,6 +17,7 @@ import { loadSettings } from "../../settings";
 import { extractStaticLibrary } from "../../static-library/extractor";
 import { analyseBinaryFileWithDeferred, yieldToEventLoop } from "../binary-pipeline";
 import { extractToCache, getCacheDir } from "../cache";
+import { type ProgressCallback, scaleProgress } from "../progress";
 
 /**
  * When the `scanAllBinaries` setting is enabled, run the security scan over
@@ -27,35 +28,41 @@ import { extractToCache, getCacheDir } from "../cache";
 export async function scanAdditionalBinaries(
 	binaries: BinaryInfo[],
 	bundlePath: string,
-	progressCallback: (phase: string, percent: number) => void,
-	progressPercent: number,
+	progressCallback: ProgressCallback,
+	startPercent: number,
+	endPercent: number,
 	preferredArch?: ArchPreference
 ): Promise<Map<number, SecurityFinding[]>> {
 	const findings = new Map<number, SecurityFinding[]>();
 	if (!loadSettings().scanAllBinaries || binaries.length <= 1) return findings;
 
-	progressCallback("Scanning additional binaries...", progressPercent);
+	progressCallback("Scanning additional binaries...", startPercent);
 	await yieldToEventLoop();
 	const total = binaries.length - 1;
-	// Keep the extra scan within the 5-point band after `progressPercent` so later steps still advance.
+	const span = endPercent - startPercent;
 	for (let i = 1; i < binaries.length; i++) {
 		const bin = binaries[i]!;
 		const index = i - 1;
-		const startPercent = progressPercent + Math.round((index / total) * 5);
-		const endPercent = progressPercent + Math.round(((index + 1) / total) * 5);
+		const start = startPercent + Math.round((index / total) * span);
+		const end = startPercent + Math.round(((index + 1) / total) * span);
 		const phase = `Scanning ${bin.name}...`;
-		progressCallback(phase, startPercent);
+		progressCallback(phase, start);
+		const deferredStart = Math.round(start + (end - start) * 0.5);
 		try {
+			const pipelineProgress = scaleProgress(
+				(_innerPhase, percent) => progressCallback(phase, percent),
+				start,
+				deferredStart
+			);
 			const { result: extraResult, deferred } = await analyseBinaryFileWithDeferred(
 				bin.path,
-				() => {},
-				0,
+				pipelineProgress,
 				preferredArch?.cpuType,
 				preferredArch?.cpuSubtype
 			);
 			if (deferred) {
 				deferred.onProgress = ({ percent }) => {
-					progressCallback(phase, startPercent + Math.round(((endPercent - startPercent) * percent) / 100));
+					progressCallback(phase, deferredStart + Math.round(((end - deferredStart) * percent) / 100));
 				};
 				await deferred.complete();
 			}
@@ -63,7 +70,7 @@ export async function scanAdditionalBinaries(
 		} catch {
 			// Non-critical: skip binaries that fail
 		} finally {
-			progressCallback(phase, endPercent);
+			progressCallback(phase, end);
 		}
 	}
 	return findings;

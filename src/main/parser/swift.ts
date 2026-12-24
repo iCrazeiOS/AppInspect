@@ -201,6 +201,8 @@ class SwiftMetadataReader {
 	private readonly is64Bit: boolean;
 	private readonly bindMap: BindMap;
 	private readonly rebaseMap: Map<number, bigint>;
+	/** Receives the current phase and its overall 0–100 progress. */
+	private readonly onProgress?: (percent: number) => void;
 	private readonly symbols: readonly SwiftSymbol[];
 	private readonly symbolByAddress = new Map<bigint, SwiftSymbol>();
 	// Private and local types can share a full name with other types
@@ -229,7 +231,8 @@ class SwiftMetadataReader {
 		is64Bit: boolean,
 		bindMap: BindMap,
 		rebaseMap: Map<number, bigint>,
-		symbols: readonly SwiftSymbol[] = []
+		symbols: readonly SwiftSymbol[] = [],
+		onProgress?: (percent: number) => void
 	) {
 		this.view = new DataView(buffer);
 		this.segments = segments;
@@ -238,6 +241,7 @@ class SwiftMetadataReader {
 		this.bindMap = bindMap;
 		this.rebaseMap = rebaseMap;
 		this.symbols = symbols;
+		this.onProgress = onProgress;
 
 		for (const symbol of symbols) {
 			if (symbol.address === 0n) continue;
@@ -246,6 +250,10 @@ class SwiftMetadataReader {
 				this.symbolByAddress.set(symbol.address, symbol);
 			}
 		}
+	}
+
+	private reportProgress(percent: number): void {
+		this.onProgress?.(Math.max(0, Math.min(100, percent)));
 	}
 
 	extract(): SwiftMetadata {
@@ -257,14 +265,22 @@ class SwiftMetadataReader {
 			"__swift5_fieldmd"
 		);
 
+		this.reportProgress(0);
 		this.indexMethodDescriptors();
+		this.reportProgress(8);
 		this.indexClassMetadata();
+		this.reportProgress(16);
 
 		const types = present ? this.extractTypes() : [];
+		this.reportProgress(55);
 		const protocols = this.extractProtocols();
+		this.reportProgress(68);
 		const { conformances, unresolved } = this.extractConformances();
+		this.reportProgress(84);
 		this.attachSymbolMethods();
+		this.reportProgress(92);
 		this.enrichProtocolRequirements(conformances);
+		this.reportProgress(98);
 
 		types.sort((a, b) => a.fullName.localeCompare(b.fullName));
 		protocols.sort((a, b) => a.fullName.localeCompare(b.fullName));
@@ -280,6 +296,7 @@ class SwiftMetadataReader {
 			);
 		}
 		for (const protocol of protocols) protocol.conformingTypes.sort();
+		this.reportProgress(100);
 
 		return {
 			types,
@@ -922,7 +939,9 @@ class SwiftMetadataReader {
 			if (address) conformanceByTable.set(address, conformance);
 		}
 
-		for (const conformance of conformances) {
+		for (let ci = 0; ci < conformances.length; ci++) {
+			if ((ci & 0x3f) === 0) this.reportProgress(92 + (ci / conformances.length) * 6);
+			const conformance = conformances[ci]!;
 			const table = conformance.witnessTable;
 			if (!table?.entries.length) continue;
 			const protocol = this.protocolByFullName.get(conformance.protocolName);
@@ -1020,7 +1039,9 @@ class SwiftMetadataReader {
 			"default implementation of "
 		];
 
-		for (const symbol of this.symbols) {
+		for (let si = 0; si < this.symbols.length; si++) {
+			if ((si & 0x3f) === 0) this.reportProgress(84 + (si / this.symbols.length) * 8);
+			const symbol = this.symbols[si]!;
 			if (symbol.address === 0n) continue;
 			let name = symbol?.demangled;
 			if (!name) continue;
@@ -1481,10 +1502,13 @@ class SwiftMetadataReader {
 
 	private extractTypes(): SwiftType[] {
 		const types: SwiftType[] = [];
+		const sections = this.findSections("__swift5_types", "__swift5_types2");
 
-		for (const section of this.findSections("__swift5_types", "__swift5_types2")) {
+		for (let s = 0; s < sections.length; s++) {
+			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
+				if ((i & 0x3f) === 0) this.reportProgress(16 + ((s + i / count) / sections.length) * 39);
 				if (types.length >= MAX_TYPES) return types;
 				const entry = base + i * 4;
 				if (entry + 4 > this.view.byteLength) break;
@@ -1519,10 +1543,13 @@ class SwiftMetadataReader {
 
 	private extractProtocols(): SwiftProtocol[] {
 		const protocols: SwiftProtocol[] = [];
+		const sections = this.findSections("__swift5_protos");
 
-		for (const section of this.findSections("__swift5_protos")) {
+		for (let s = 0; s < sections.length; s++) {
+			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
+				if ((i & 0x3f) === 0) this.reportProgress(55 + ((s + i / count) / sections.length) * 13);
 				if (protocols.length >= MAX_PROTOCOLS) return protocols;
 				const entry = base + i * 4;
 				if (entry + 4 > this.view.byteLength) break;
@@ -1639,10 +1666,13 @@ class SwiftMetadataReader {
 		const conformances: SwiftConformance[] = [];
 		const seen = new Set<string>();
 		let unresolved = 0;
+		const sections = this.findSections("__swift5_proto");
 
-		for (const section of this.findSections("__swift5_proto")) {
+		for (let s = 0; s < sections.length; s++) {
+			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
+				if ((i & 0x3f) === 0) this.reportProgress(68 + ((s + i / count) / sections.length) * 16);
 				if (conformances.length >= MAX_CONFORMANCES) {
 					return { conformances, unresolved };
 				}
@@ -1744,7 +1774,17 @@ export function extractSwiftMetadata(
 	is64Bit: boolean = true,
 	bindMap: BindMap = new Map(),
 	rebaseMap: Map<number, bigint> = new Map(),
-	symbols: readonly SwiftSymbol[] = []
+	symbols: readonly SwiftSymbol[] = [],
+	onProgress?: (percent: number) => void
 ): SwiftMetadata {
-	return new SwiftMetadataReader(buffer, segments, littleEndian, is64Bit, bindMap, rebaseMap, symbols).extract();
+	return new SwiftMetadataReader(
+		buffer,
+		segments,
+		littleEndian,
+		is64Bit,
+		bindMap,
+		rebaseMap,
+		symbols,
+		onProgress
+	).extract();
 }

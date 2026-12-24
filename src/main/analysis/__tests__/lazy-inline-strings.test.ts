@@ -184,6 +184,18 @@ describe("deferred inline Swift string scanning", () => {
 		expect(session.getResult()!.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
 	});
 
+	it("reports steady progress from 0 to 100", async () => {
+		const updates: Array<{ phase: string; percent: number }> = [];
+		await new AnalysisSession().analyseMachO(TEST_FILE, (phase, percent) => updates.push({ phase, percent }));
+
+		const percents = updates.map((update) => update.percent);
+		expect(percents[0]).toBe(0);
+		expect(percents.at(-1)).toBe(100);
+		expect(percents.every((percent) => percent >= 0 && percent <= 100)).toBe(true);
+		expect(percents.every((percent, index) => index === 0 || percent >= percents[index - 1]!)).toBe(true);
+		expect(new Set(updates.map((update) => update.phase)).size).toBeGreaterThan(3);
+	});
+
 	it("streams progress and keeps the result usable before the scan finishes", async () => {
 		const session = new AnalysisSession();
 		session.setDeferredInlineStrings(true);

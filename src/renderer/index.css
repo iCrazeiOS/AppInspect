@@ -679,13 +679,7 @@ body.platform-darwin .app-title-row {
 .loading-bar-fill--determinate {
   width: 0%;
   animation: none;
-  transition: width 150ms ease;
-}
-
-.loading-bar-fill--determinate {
-  width: 0%;
-  animation: none;
-  transition: width 150ms ease;
+  transition: width 180ms linear;
 }
 
 @keyframes loading-indeterminate {
@@ -1256,7 +1250,7 @@ body.platform-darwin .app-title-row {
   height: 100%;
   background-color: var(--accent);
   border-radius: 2px;
-  transition: width 150ms ease;
+  transition: width 180ms linear;
 }
 
 .ld-percent {
@@ -1309,7 +1303,7 @@ body.platform-darwin .app-title-row {
   height: 100%;
   background-color: var(--accent);
   border-radius: 2px;
-  transition: width 150ms ease;
+  transition: width 180ms linear;
 }
 
 /* ── Empty State (es-) ── */

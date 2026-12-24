@@ -55,8 +55,8 @@ afterAll(() => {
 
 describe("analyseBinaryFile light path (search index)", () => {
 	it("produces name sources byte-identical to a full analysis", async () => {
-		const full = await analyseBinaryFile(TEST_FILE, () => {}, 0);
-		const light = await analyseBinaryFile(TEST_FILE, () => {}, 0, undefined, undefined, {
+		const full = await analyseBinaryFile(TEST_FILE, () => {});
+		const light = await analyseBinaryFile(TEST_FILE, () => {}, undefined, undefined, {
 			skipCodesign: true,
 			skipSecurity: true,
 			skipHooks: true
@@ -73,7 +73,7 @@ describe("analyseBinaryFile light path (search index)", () => {
 	});
 
 	it("skips the terminal steps it is told to skip", async () => {
-		const light = await analyseBinaryFile(TEST_FILE, () => {}, 0, undefined, undefined, {
+		const light = await analyseBinaryFile(TEST_FILE, () => {}, undefined, undefined, {
 			skipCodesign: true,
 			skipSecurity: true,
 			skipHooks: true

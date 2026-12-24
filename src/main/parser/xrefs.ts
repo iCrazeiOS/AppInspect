@@ -476,6 +476,8 @@ interface XrefContext {
 	textSection: Section64;
 	/** File offset of __text, resolved via vmaddr so dyld_shared_cache images scan correctly. */
 	textFileOffset: number;
+	onProgress?: (percent: number) => void;
+	lastReportedProgress: number;
 }
 
 function createXrefContext(
@@ -485,7 +487,8 @@ function createXrefContext(
 	symbols: SymbolEntry[],
 	littleEndian: boolean,
 	rebaseMap: Map<number, bigint>,
-	is64Bit: boolean
+	is64Bit: boolean,
+	onProgress?: (percent: number) => void
 ): XrefContext | null {
 	// Find __TEXT.__text section
 	let textSection: Section64 | null = null;
@@ -545,8 +548,18 @@ function createXrefContext(
 		littleEndian,
 		is64Bit,
 		textSection,
-		textFileOffset: vmaddrToFileOffset(textSection.addr, segments) ?? textSection.offset
+		textFileOffset: vmaddrToFileOffset(textSection.addr, segments) ?? textSection.offset,
+		onProgress,
+		lastReportedProgress: -1
 	};
+}
+
+function reportXrefProgress(ctx: XrefContext, fraction: number): void {
+	const percent = Math.max(0, Math.min(100, fraction * 100));
+	const rounded = Math.floor(percent);
+	if (rounded === ctx.lastReportedProgress) return;
+	ctx.lastReportedProgress = rounded;
+	ctx.onProgress?.(percent);
 }
 
 function addXref(ctx: XrefContext, fileOffset: number, funcName: string): void {
@@ -641,6 +654,7 @@ function scanARM64(ctx: XrefContext): void {
 	const ldrOpcode = ctx.is64Bit ? 0xf9400000 : 0xb9400000;
 
 	for (let i = 0; i < instrCount; i++) {
+		if ((i & 0xfff) === 0) reportXrefProgress(ctx, i / instrCount);
 		const off = sectionOffset + (i << 2);
 		if (off + 4 > buffer.byteLength) break;
 
@@ -719,6 +733,7 @@ function scanARM32(ctx: XrefContext): void {
 	// We scan 2 bytes at a time, checking for 32-bit instruction prefixes
 	let pos = 0;
 	while (pos < scanSize) {
+		if ((pos & 0xfff) === 0) reportXrefProgress(ctx, pos / scanSize);
 		const off = sectionOffset + pos;
 		if (off + 2 > buffer.byteLength) break;
 
@@ -814,6 +829,7 @@ function scanX86(ctx: XrefContext): void {
 
 	let pos = 0;
 	while (pos < scanSize) {
+		if ((pos & 0xfff) === 0) reportXrefProgress(ctx, pos / scanSize);
 		const off = sectionOffset + pos;
 		if (off >= buffer.byteLength) break;
 
@@ -859,6 +875,8 @@ function scanX86_64(ctx: XrefContext): void {
 	const view = new DataView(buffer);
 
 	for (let off = textFileOffset; off + 6 <= end; off++) {
+		if (((off - textFileOffset) & 0x3fff) === 0)
+			reportXrefProgress(ctx, (off - textFileOffset) / (end - textFileOffset));
 		const opcode = bytes[off]!;
 		if (opcode !== 0x8d && opcode !== 0x8b) continue;
 		// ModR/M with mod=00, rm=101: [rip + disp32]
@@ -918,11 +936,12 @@ export function buildStringXrefMap(
 	littleEndian: boolean,
 	rebaseMap: Map<number, bigint>,
 	cputype: number = CPU_TYPE_ARM64,
-	is64Bit: boolean = true
+	is64Bit: boolean = true,
+	onProgress?: (percent: number) => void
 ): Map<number, string[]> {
 	// The low bit of a 32-bit ARM function start marks Thumb code
 	const starts = cputype === CPU_TYPE_ARM ? functionStarts.map((start) => start & ~1n) : functionStarts;
-	const ctx = createXrefContext(buffer, segments, starts, symbols, littleEndian, rebaseMap, is64Bit);
+	const ctx = createXrefContext(buffer, segments, starts, symbols, littleEndian, rebaseMap, is64Bit, onProgress);
 	if (!ctx) return new Map();
 
 	// Dispatch to architecture-specific scanner
@@ -945,6 +964,7 @@ export function buildStringXrefMap(
 			break;
 	}
 
+	reportXrefProgress(ctx, 1);
 	return ctx.xrefMap;
 }
 

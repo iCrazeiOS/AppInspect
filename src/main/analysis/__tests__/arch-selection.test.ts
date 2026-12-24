@@ -78,26 +78,26 @@ afterAll(() => {
 
 describe("analyseBinaryFile architecture selection", () => {
 	it("defaults to the arm64 slice", async () => {
-		const result = await analyseBinaryFile(fatPath, () => {}, 0);
+		const result = await analyseBinaryFile(fatPath, () => {});
 		expect(result.header.cputype).toBe(CPU_TYPE_ARM64);
 		expect(result.fatSliceOffset).toBe(ARM_OFFSET);
 	});
 
 	it("selects the requested slice and reports its offset", async () => {
-		const result = await analyseBinaryFile(fatPath, () => {}, 0, CPU_TYPE_X86_64);
+		const result = await analyseBinaryFile(fatPath, () => {}, CPU_TYPE_X86_64);
 		expect(result.header.cputype).toBe(CPU_TYPE_X86_64);
 		expect(result.fatSliceOffset).toBe(X86_OFFSET);
 	});
 
 	it("selects the arm64e.x1 checked-pointer-arithmetic slice", async () => {
-		const result = await analyseBinaryFile(fatPath, () => {}, 0, CPU_TYPE_ARM64, 12);
+		const result = await analyseBinaryFile(fatPath, () => {}, CPU_TYPE_ARM64, 12);
 		expect(result.header.cputype).toBe(CPU_TYPE_ARM64);
 		expect(result.header.cpusubtype).toBe(CPU_SUBTYPE_ARM64E_X1);
 		expect(result.fatSliceOffset).toBe(X1_OFFSET);
 	});
 
 	it("throws instead of falling back when the slice is absent", async () => {
-		await expect(analyseBinaryFile(fatPath, () => {}, 0, CPU_TYPE_ARM64, 2)).rejects.toThrow(
+		await expect(analyseBinaryFile(fatPath, () => {}, CPU_TYPE_ARM64, 2)).rejects.toThrow(
 			"Requested architecture arm64e not present; available: arm64, x86_64, arm64e.x1"
 		);
 	});
@@ -105,20 +105,20 @@ describe("analyseBinaryFile architecture selection", () => {
 
 describe("analyseBinaryFile thin binary", () => {
 	it("reports no fat architectures", async () => {
-		const result = await analyseBinaryFile(thinPath, () => {}, 0);
+		const result = await analyseBinaryFile(thinPath, () => {});
 		expect(result.header.cputype).toBe(CPU_TYPE_ARM64);
 		expect(result.fatArchs).toEqual([]);
 		expect(result.fatSliceOffset).toBe(0);
 	});
 
 	it("accepts a matching architecture request", async () => {
-		const result = await analyseBinaryFile(thinPath, () => {}, 0, CPU_TYPE_ARM64);
+		const result = await analyseBinaryFile(thinPath, () => {}, CPU_TYPE_ARM64);
 		expect(result.header.cputype).toBe(CPU_TYPE_ARM64);
 		expect(result.fatArchs).toEqual([]);
 	});
 
 	it("rejects a mismatched architecture request", async () => {
-		await expect(analyseBinaryFile(thinPath, () => {}, 0, CPU_TYPE_X86_64)).rejects.toThrow(
+		await expect(analyseBinaryFile(thinPath, () => {}, CPU_TYPE_X86_64)).rejects.toThrow(
 			"Requested architecture x86_64 not present; binary is arm64"
 		);
 	});
