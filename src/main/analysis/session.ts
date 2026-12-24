@@ -32,7 +32,8 @@ import type {
 	LocalisationString,
 	PlistValue,
 	SecurityFinding,
-	SizeTreeNode
+	SizeTreeNode,
+	StringEntry
 } from "../../shared/types";
 import type { DEBBinaryInfo } from "../deb/extractor";
 import type { AsarArchive, AsarExtractSummary } from "../electron/asar";
@@ -90,6 +91,19 @@ import { checkPrivacyManifests } from "./privacy-manifest";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
 import { adjustElectronHardeningFindings, dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
+
+/** Progress of the deferred inline string scan, for the GUI. */
+export interface DeferredSectionProgress {
+	phase: string;
+	/** Scan progress from 0 to 100. */
+	percent: number;
+	/** Strings added or changed since the previous update. */
+	strings: StringEntry[];
+	/** Sections whose data changed and should be refreshed if already shown. */
+	sections: SectionName[];
+	/** True once the deferred work has finished or failed. */
+	done: boolean;
+}
 
 /** Record where findings whose `source` is relative to `root` sit relative to the bundle. */
 function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: string): SecurityFinding[] {
@@ -167,6 +181,8 @@ export class AnalysisSession {
 	} | null = null;
 	/** Set on session close so background work does not start and late results are ignored. */
 	private disposed = false;
+	/** Receives deferred scan updates for the GUI. */
+	private deferredProgressListener: ((progress: DeferredSectionProgress) => void) | null = null;
 
 	// ── Getters ────────────────────────────────────────────────────────
 
@@ -203,10 +219,22 @@ export class AnalysisSession {
 		this.deferInlineStrings = deferred;
 	}
 
+	/** Receive deferred scan progress and partial string results. */
+	setDeferredProgressListener(listener: ((progress: DeferredSectionProgress) => void) | null): void {
+		this.deferredProgressListener = listener;
+	}
+
 	/** Schedule pending deferred work on the next tick (after the current IPC response is sent). */
 	startDeferredWork(): void {
 		const work = this.deferredWork;
 		if (!work || work.promise || work.timer !== null || this.disposed) return;
+		this.deferredProgressListener?.({
+			phase: "Scanning inline strings...",
+			percent: 0,
+			strings: [],
+			sections: [],
+			done: false
+		});
 		work.timer = setTimeout(() => {
 			work.timer = null;
 			if (this.deferredWork === work) void this.runDeferredWork(work);
@@ -227,6 +255,7 @@ export class AnalysisSession {
 	/** Stop background work that has not started and ignore any in-flight completion. */
 	dispose(): void {
 		this.disposed = true;
+		this.deferredProgressListener = null;
 		const work = this.deferredWork;
 		if (work?.timer != null) clearTimeout(work.timer);
 		work?.cancel();
@@ -235,15 +264,30 @@ export class AnalysisSession {
 
 	private runDeferredWork(work: NonNullable<AnalysisSession["deferredWork"]>): Promise<void> {
 		work.promise ??= (async () => {
+			let completed = false;
 			try {
 				await work.complete();
-				if (this.deferredWork === work) this.applyCompletedBinaryResult(work.binaryResult);
+				if (this.deferredWork === work) {
+					this.applyCompletedBinaryResult(work.binaryResult);
+					completed = true;
+				}
 			} catch (err) {
 				// The rest of the analysis stands without the deferred strings
 				const message = err instanceof Error ? err.message : String(err);
 				console.error(`[AppInspect] Deferred inline string scan failed: ${message}`);
 			} finally {
-				if (this.deferredWork === work) this.deferredWork = null;
+				if (this.deferredWork === work) {
+					this.deferredWork = null;
+					if (!this.disposed) {
+						this.deferredProgressListener?.({
+							phase: "Scanning inline strings...",
+							percent: 100,
+							strings: [],
+							sections: completed ? ["security", "hooks", "overview"] : [],
+							done: true
+						});
+					}
+				}
 			}
 		})();
 		return work.promise;
@@ -322,13 +366,27 @@ export class AnalysisSession {
 			options
 		);
 		if (deferred) {
-			this.deferredWork = {
+			const work: NonNullable<AnalysisSession["deferredWork"]> = {
 				binaryResult: result,
 				complete: deferred.complete,
 				cancel: deferred.cancel,
 				promise: null,
 				timer: null
 			};
+			deferred.onProgress = (progress) => {
+				if (this.deferredWork !== work || this.disposed) return;
+				if (this.activeBinaryIndex === 0 && this.result) {
+					this.result.strings = work.binaryResult.strings;
+				}
+				this.deferredProgressListener?.({
+					phase: "Scanning inline strings...",
+					percent: progress.percent,
+					strings: progress.strings,
+					sections: progress.strings.length > 0 ? ["strings"] : [],
+					done: false
+				});
+			};
+			this.deferredWork = work;
 		}
 		return result;
 	}

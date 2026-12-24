@@ -97,6 +97,8 @@ export interface AsyncRunControl {
 	pause: () => Promise<void>;
 	/** Return true to stop early; the run then reports false. */
 	shouldStop?: () => boolean;
+	/** Reports work completed so far as a fraction from 0 to 1. */
+	onProgress?: (fraction: number) => void;
 }
 
 /** How many instructions to apply between pause checks. */
@@ -601,7 +603,13 @@ export class ConstantTracker {
 
 	/** Like `run`, yielding to the event loop as `control` asks. Returns false when stopped early. */
 	async runAsync(control: AsyncRunControl): Promise<boolean> {
-		return (await this.runRangeAsync(this.start, this.end, 0, control)) !== null;
+		const total = Math.max(1, this.end - this.start);
+		const next = await this.runRangeAsync(this.start, this.end, 0, control, (offset) => {
+			control.onProgress?.(Math.max(0, Math.min(1, (offset - this.start) / total)));
+		});
+		if (next === null) return false;
+		control.onProgress?.(1);
+		return true;
 	}
 
 	/** Like `runRanges`, yielding to the event loop as `control` asks. Returns false when stopped early. */
@@ -609,10 +617,15 @@ export class ConstantTracker {
 		ranges: readonly { start: number; end: number }[],
 		control: AsyncRunControl
 	): Promise<boolean> {
+		const lengths = ranges.map((range) => Math.max(0, range.end - range.start));
+		const total = lengths.reduce((sum, length) => sum + length, 0);
+		const progress = control.onProgress;
+		let done = 0;
 		let startIndex = 0;
 		for (let i = 0; i < ranges.length; i++) {
 			if (control.shouldStop?.()) return false;
 			const range = ranges[i]!;
+			const length = lengths[i]!;
 			if (i > 0) {
 				this.flow = "next";
 				this.zeroTest = undefined;
@@ -620,11 +633,17 @@ export class ConstantTracker {
 				if (this.arrivals.size > 0) this.arrivals.clear();
 				this.reset();
 			}
-			const next = await this.runRangeAsync(range.start, range.end, startIndex, control);
+			const next = await this.runRangeAsync(range.start, range.end, startIndex, control, (offset) => {
+				const within = Math.max(0, Math.min(1, (offset - range.start) / Math.max(1, length)));
+				progress?.(total > 0 ? Math.min(1, (done + within * length) / total) : 1);
+			});
 			if (next === null) return false;
 			startIndex = next;
+			done += length;
+			progress?.(total > 0 ? Math.min(1, done / total) : 1);
 			if (control.shouldPause()) await control.pause();
 		}
+		progress?.(1);
 		return !control.shouldStop?.();
 	}
 
@@ -633,7 +652,8 @@ export class ConstantTracker {
 		from: number,
 		to: number,
 		startIndex: number,
-		control: AsyncRunControl
+		control: AsyncRunControl,
+		onAdvance?: (offset: number) => void
 	): Promise<number | null> {
 		const starts = this.options.functionStarts;
 		if (starts) {
@@ -649,6 +669,7 @@ export class ConstantTracker {
 				offset = next;
 				if ((++ticks & PAUSE_CHECK_MASK) === 0) {
 					if (control.shouldStop?.()) return null;
+					onAdvance?.(offset);
 					if (control.shouldPause()) await control.pause();
 				}
 				continue;
@@ -680,6 +701,7 @@ export class ConstantTracker {
 			offset = next;
 			if ((++ticks & PAUSE_CHECK_MASK) === 0) {
 				if (control.shouldStop?.()) return null;
+				onAdvance?.(offset);
 				if (control.shouldPause()) await control.pause();
 			}
 		}

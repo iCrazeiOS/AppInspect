@@ -676,6 +676,18 @@ body.platform-darwin .app-title-row {
   animation: loading-indeterminate 1.4s ease-in-out infinite;
 }
 
+.loading-bar-fill--determinate {
+  width: 0%;
+  animation: none;
+  transition: width 150ms ease;
+}
+
+.loading-bar-fill--determinate {
+  width: 0%;
+  animation: none;
+  transition: width 150ms ease;
+}
+
 @keyframes loading-indeterminate {
   0% {
     transform: translateX(-100%);
@@ -1219,6 +1231,85 @@ body.platform-darwin .app-title-row {
   color: var(--text-muted);
   font-size: 13px;
   text-align: center;
+}
+
+/* ── Initial loading screen ── */
+.loading-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+.loading-screen-track {
+  width: 240px;
+  max-width: 60vw;
+  height: 4px;
+  background-color: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.loading-screen-fill {
+  width: 0%;
+  height: 100%;
+  background-color: var(--accent);
+  border-radius: 2px;
+  transition: width 150ms ease;
+}
+
+.ld-percent {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Deferred scan status banner ── */
+.deferred-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 7px 14px;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.deferred-banner-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+.deferred-banner-phase {
+  white-space: nowrap;
+}
+
+.deferred-banner-percent {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-width: 4ch;
+  text-align: right;
+}
+
+.deferred-banner-track {
+  flex: 1;
+  max-width: 280px;
+  height: 4px;
+  background-color: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.deferred-banner-fill {
+  width: 0%;
+  height: 100%;
+  background-color: var(--accent);
+  border-radius: 2px;
+  transition: width 150ms ease;
 }
 
 /* ── Empty State (es-) ── */

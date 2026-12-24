@@ -47,15 +47,17 @@ export interface AsyncScanOptions {
 	budgetMs?: number;
 	/** Return true to stop early; the async scan then resolves to null. */
 	shouldStop?: () => boolean;
+	/** Called periodically with progress from 0 to 100 and hits found since the previous call. */
+	onProgress?: (percent: number, hits: SmallStringHit[]) => void;
 }
 
 /** How many instructions or values to process between pause checks. */
 const PAUSE_CHECK_MASK = 0x3ff;
 
-function makeRunControl(options: AsyncScanOptions): AsyncRunControl {
+function makeRunControl(options: AsyncScanOptions, onProgress?: (fraction: number) => void): AsyncRunControl {
 	const budget = options.budgetMs ?? 8;
 	let last = performance.now();
-	return {
+	const control: AsyncRunControl = {
 		shouldStop: options.shouldStop,
 		shouldPause: () => performance.now() - last >= budget,
 		pause: async () => {
@@ -63,6 +65,8 @@ function makeRunControl(options: AsyncScanOptions): AsyncRunControl {
 			last = performance.now();
 		}
 	};
+	if (onProgress) control.onProgress = onProgress;
+	return control;
 }
 
 /** Decode a 64-bit small string at `offset`. Returns null when the bytes are
@@ -149,10 +153,27 @@ export async function scanSwiftSmallStringsAsync(
 	if (!is64Bit && !isArm64_32) return [];
 	const bytes = new Uint8Array(buffer);
 	const hits: SmallStringHit[] = [];
-	const control = makeRunControl(options);
+	let reported = 0;
+	let lastPercent = -1;
+	const report = (percent: number, force = false): void => {
+		if (!options.onProgress) return;
+		const clamped = Math.max(0, Math.min(100, percent));
+		const delta = hits.slice(reported);
+		if (!force && delta.length === 0 && Math.abs(clamped - lastPercent) < 1) return;
+		reported = hits.length;
+		lastPercent = clamped;
+		options.onProgress(clamped, delta);
+	};
+	const control = makeRunControl(options, (fraction) => report(5 + fraction * 95));
 	if (control.shouldStop?.()) return null;
 
-	if (!(await scanConstantSectionsAsync(bytes, segments, isArm64_32, hits, control))) return null;
+	if (
+		!(await scanConstantSectionsAsync(bytes, segments, isArm64_32, hits, control, (fraction) =>
+			report(fraction * 5)
+		))
+	) {
+		return null;
+	}
 
 	const text = findTextSection(segments);
 	if (text && (functionStarts.length === 0 || hasSwiftSections(segments))) {
@@ -179,7 +200,9 @@ export async function scanSwiftSmallStringsAsync(
 		}
 	}
 
-	return control.shouldStop?.() ? null : hits;
+	if (control.shouldStop?.()) return null;
+	report(100, true);
+	return hits;
 }
 
 /** Whether the binary has any Swift metadata sections, so inline strings are possible. */
@@ -234,12 +257,14 @@ async function scanConstantSectionsAsync(
 	segments: Segment64[],
 	isArm64_32: boolean,
 	hits: SmallStringHit[],
-	control: AsyncRunControl
+	control: AsyncRunControl,
+	onProgress: (fraction: number) => void
 ): Promise<boolean> {
 	const valueSize = isArm64_32 ? SIZE_32 : SIZE;
 	const alignment = isArm64_32 ? 4 : 8;
 	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
-	let ticks = 0;
+	const ranges: { start: number; end: number }[] = [];
+	let total = 0;
 	for (const seg of segments) {
 		for (const sect of seg.sections) {
 			const sectname = sect.sectname.trim();
@@ -248,17 +273,26 @@ async function scanConstantSectionsAsync(
 			if (size < valueSize) continue;
 			const start = vmaddrToFileOffset(sect.addr, segments) ?? sect.offset;
 			const end = Math.min(start + size, bytes.length);
-			for (let off = start; off + valueSize <= end; off += alignment) {
-				const value = decode(bytes, off);
-				if (value !== null) {
-					hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
-				}
-				if ((++ticks & PAUSE_CHECK_MASK) === 0) {
-					if (control.shouldStop?.()) return false;
-					if (control.shouldPause()) await control.pause();
-				}
+			ranges.push({ start, end });
+			total += Math.max(0, end - start);
+		}
+	}
+	let done = 0;
+	let ticks = 0;
+	for (const { start, end } of ranges) {
+		for (let off = start; off + valueSize <= end; off += alignment) {
+			const value = decode(bytes, off);
+			if (value !== null) {
+				hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
+			}
+			if ((++ticks & PAUSE_CHECK_MASK) === 0) {
+				if (control.shouldStop?.()) return false;
+				onProgress(total > 0 ? Math.min(1, (done + Math.max(0, off - start)) / total) : 1);
+				if (control.shouldPause()) await control.pause();
 			}
 		}
+		done += Math.max(0, end - start);
+		onProgress(total > 0 ? Math.min(1, done / total) : 1);
 	}
 	return !control.shouldStop?.();
 }

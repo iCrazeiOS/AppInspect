@@ -323,3 +323,16 @@ export interface AnalysisErrorPayload {
 	sessionId: string;
 	message: string;
 }
+
+export interface DeferredProgressPayload {
+	sessionId: string;
+	phase: string;
+	/** Scan progress from 0 to 100. */
+	percent: number;
+	/** Strings added or changed since the previous update. */
+	strings: StringEntry[];
+	/** Sections whose data changed and should be refreshed if already shown. */
+	sections: SectionName[];
+	/** True once deferred background work has finished. */
+	done: boolean;
+}

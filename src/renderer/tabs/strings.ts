@@ -5,6 +5,7 @@
  */
 
 import type { StringsSectionData } from "../../shared/ipc-types";
+import type { StringEntry } from "../../shared/types";
 import type { Column } from "../components";
 import { DataTable, SearchBar } from "../components";
 import { announce, navigateTo, takePendingTarget } from "../navigation";
@@ -39,12 +40,25 @@ const CROSS_BINARY_COLUMNS: Column[] = [
 	{ key: "binary", label: "Binary", width: "280px" }
 ];
 
+interface StringRow extends Record<string, string | number> {
+	value: string;
+	source: string;
+	offsetHex: string;
+	_offset: number;
+	_sourceMask: number;
+}
+
+export interface StringsView {
+	/** Merge newly found or changed entries into the current table. */
+	addEntries(entries: readonly StringEntry[]): void;
+}
+
 export function renderStrings(
 	container: HTMLElement,
 	{ binary: binaryEntries, localisation: localisationEntries }: StringsSectionData["data"],
 	binaryCount: number = 1,
 	sessionId: string = ""
-): void {
+): StringsView {
 	container.innerHTML = "";
 
 	// Collect individual section names for binary filter chips
@@ -54,27 +68,39 @@ export function renderStrings(
 			if (s) sectionCounts.set(s, (sectionCounts.get(s) ?? 0) + 1);
 		}
 	}
-	const sections = [...sectionCounts.entries()]
+	let sections = [...sectionCounts.entries()]
 		.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 		.map(([name]) => name);
 	const sectionIndex = new Map(sections.map((s, i) => [s, i]));
 
 	// Convert raw entries to table row format
-	const binaryRows = binaryEntries.map((e) => {
-		const source = e.sectionSource ?? "";
-		let sourceMask = 0;
+	function sourceMaskFor(source: string): number {
+		let mask = 0;
 		for (const s of source.split(", ")) {
-			const idx = sectionIndex.get(s);
-			if (idx !== undefined) sourceMask |= 1 << idx;
+			if (!s) continue;
+			let idx = sectionIndex.get(s);
+			if (idx === undefined) {
+				idx = sectionIndex.size;
+				sectionIndex.set(s, idx);
+			}
+			mask |= 1 << idx;
 		}
+		return mask;
+	}
+
+	function makeRow(entry: StringEntry): StringRow {
+		const source = entry.sectionSource ?? "";
 		return {
-			value: e.value,
+			value: entry.value,
 			source,
-			offsetHex: `0x${(e.offset >>> 0).toString(16).padStart(4, "0")}`,
-			_offset: typeof e.offset === "number" ? e.offset : 0,
-			_sourceMask: sourceMask
+			offsetHex: `0x${(entry.offset >>> 0).toString(16).padStart(4, "0")}`,
+			_offset: typeof entry.offset === "number" ? entry.offset : 0,
+			_sourceMask: sourceMaskFor(source)
 		};
-	});
+	}
+
+	const binaryRows: StringRow[] = binaryEntries.map(makeRow);
+	const rowByValue = new Map(binaryRows.map((row) => [row.value, row]));
 
 	const localisationRows = localisationEntries.map((e) => ({
 		key: e.key,
@@ -281,6 +307,53 @@ export function renderStrings(
 		updateCount();
 	}
 
+	function addEntries(entries: readonly StringEntry[]): void {
+		if (entries.length === 0) return;
+		const wasAllActive = sections.every((s) => activeSections.has(s));
+		const newSections = new Set<string>();
+		for (const entry of entries) {
+			for (const s of (entry.sectionSource ?? "").split(", ")) {
+				if (!s || sectionIndex.has(s)) continue;
+				sectionIndex.set(s, sectionIndex.size);
+				newSections.add(s);
+			}
+		}
+		for (const entry of entries) {
+			const source = entry.sectionSource ?? "";
+			const existing = rowByValue.get(entry.value);
+			if (existing) {
+				existing.source = source;
+				existing.offsetHex = `0x${(entry.offset >>> 0).toString(16).padStart(4, "0")}`;
+				existing._offset = typeof entry.offset === "number" ? entry.offset : 0;
+				existing._sourceMask = sourceMaskFor(source);
+			} else {
+				const row = makeRow(entry);
+				binaryRows.push(row);
+				rowByValue.set(entry.value, row);
+			}
+		}
+		if (newSections.size > 0) {
+			const counts = new Map<string, number>();
+			for (const row of binaryRows) {
+				for (const s of row.source.split(", ")) {
+					if (s) counts.set(s, (counts.get(s) ?? 0) + 1);
+				}
+			}
+			sections = [...counts.entries()]
+				.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+				.map(([name]) => name);
+			if (wasAllActive) for (const s of newSections) activeSections.add(s);
+		}
+		if (!xbin.active && mode === "binary") {
+			const scroller = tableWrap.querySelector<HTMLElement>(".dt-scroll");
+			const top = scroller?.scrollTop ?? 0;
+			table.setData(binaryRows);
+			applyFilters();
+			if (scroller) scroller.scrollTop = top;
+		}
+		buildChips();
+	}
+
 	function switchMode(newMode: "binary" | "localisation"): void {
 		if (newMode === mode) return;
 		mode = newMode;
@@ -318,6 +391,7 @@ export function renderStrings(
 	}
 
 	applyFilters();
+	const view: StringsView = { addEntries };
 
 	// ── Cross-tab jump from a Security finding ──
 	const target = takePendingTarget(sessionId, "strings");
@@ -345,7 +419,7 @@ export function renderStrings(
 			} else {
 				announce("String not found in this binary");
 			}
-			return;
+			return view;
 		}
 
 		if (row.source && !row.source.split(", ").some((s) => activeSections.has(s))) {
@@ -365,4 +439,5 @@ export function renderStrings(
 			}
 		});
 	}
+	return view;
 }

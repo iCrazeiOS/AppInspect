@@ -96,6 +96,9 @@ export function registerIPCHandlers(): void {
 			// Swift string scan runs after the response and is awaited by
 			// get-section-data/export/binary-switch consumers.
 			session.setDeferredInlineStrings(true);
+			session.setDeferredProgressListener((progress) => {
+				event.sender.send("deferred-progress", { sessionId, ...progress });
+			});
 			sessions.set(sessionId, session);
 			comparisons.noteOpening(session, args.path);
 			const result = await session.analyseFile(args.path, (phase, percent) => {
@@ -156,11 +159,8 @@ export function registerIPCHandlers(): void {
 		try {
 			const session = getSession(sessionId);
 			const { section } = args;
-			// Inline Swift strings only feed these sections; the rest must load
-			// without waiting for the background scan.
-			if (section === "overview" || section === "strings" || section === "security" || section === "hooks") {
-				await session.ensureComplete();
-			}
+			// Deferred inline Swift strings are merged into the result as they are found;
+			// return what is known now and let deferred-progress update shown sections.
 			const cached = session.getResult();
 			if (!cached) {
 				throw new Error("No analysis result available");

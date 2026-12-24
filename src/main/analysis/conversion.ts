@@ -288,7 +288,8 @@ export function convertLibraries(lcResult: LoadCommandsResult): LinkedLibrary[] 
  */
 export function mergeSwiftSmallStringHits(
 	entries: StringEntry[],
-	hits: ReadonlyArray<{ value: string; offset: number; source: string }>
+	hits: ReadonlyArray<{ value: string; offset: number; source: string }>,
+	changed?: StringEntry[]
 ): void {
 	const byValue = new Map<string, StringEntry>();
 	for (const entry of entries) byValue.set(entry.value, entry);
@@ -298,11 +299,13 @@ export function mergeSwiftSmallStringHits(
 			const sources = existing.sectionSource ? existing.sectionSource.split(", ") : [];
 			if (!sources.includes(hit.source)) {
 				existing.sectionSource = [...sources, hit.source].join(", ");
+				changed?.push(existing);
 			}
 		} else {
 			const entry: StringEntry = { value: hit.value, sectionSource: hit.source, offset: hit.offset };
 			entries.push(entry);
 			byValue.set(hit.value, entry);
+			changed?.push(entry);
 		}
 	}
 }

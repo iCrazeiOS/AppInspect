@@ -799,6 +799,21 @@ describe("scanSwiftSmallStringsAsync", () => {
 			await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, [], { shouldStop: () => true })
 		).toBeNull();
 	});
+
+	it("reports progress and deltas that add up to the hits found", async () => {
+		const constBuf = new ArrayBuffer(512);
+		new Uint8Array(constBuf).set(encodeSmallString("progressValue"), 64);
+		const constSegs = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
+		const updates: { percent: number; hits: string[] }[] = [];
+		const hits = await scanSwiftSmallStringsAsync(constBuf, constSegs, CPU_TYPE_ARM64, true, [], {
+			budgetMs: 0,
+			onProgress: (percent, found) => updates.push({ percent, hits: found.map((hit) => hit.value) })
+		});
+		expect(hits).not.toBeNull();
+		expect(updates.length).toBeGreaterThan(0);
+		expect(updates.at(-1)!.percent).toBe(100);
+		expect(updates.flatMap((update) => update.hits)).toEqual(hits!.map((hit) => hit.value));
+	});
 });
 
 // ── Integration with extractStrings ──────────────────────────────────

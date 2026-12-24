@@ -139,6 +139,18 @@
           <button id="file-tab-add" class="file-tab-add" title="Open file">+</button>
         </div>
 
+        <!-- Initial analysis loading screen -->
+        <div id="loading-screen" class="loading-screen hidden">
+          <div class="ld-root">
+            <div class="ld-spinner"></div>
+            <div id="loading-screen-phase" class="ld-phase">Starting analysis...</div>
+            <div id="loading-screen-percent" class="ld-percent">0%</div>
+            <div class="loading-screen-track">
+              <div id="loading-screen-fill" class="loading-screen-fill"></div>
+            </div>
+          </div>
+        </div>
+
         <!-- Empty state -->
         <div id="empty-state" class="empty-state">
           <p class="empty-text">Open or drop an IPA, .app bundle, DEB, Mach-O binary, static library, or folder to begin analysis</p>
@@ -150,6 +162,14 @@
 
         <!-- Tab content panels -->
         <div id="tab-content" class="tab-content hidden">
+          <div id="deferred-banner" class="deferred-banner hidden">
+            <div class="ld-spinner deferred-banner-spinner"></div>
+            <span id="deferred-banner-phase" class="deferred-banner-phase"></span>
+            <span id="deferred-banner-percent" class="deferred-banner-percent">0%</span>
+            <div class="deferred-banner-track">
+              <div id="deferred-banner-fill" class="deferred-banner-fill"></div>
+            </div>
+          </div>
           <div id="tab-overview" class="tab-panel"></div>
           <div id="tab-strings" class="tab-panel hidden"></div>
           <div id="tab-headers" class="tab-panel hidden"></div>

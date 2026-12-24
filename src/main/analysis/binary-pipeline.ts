@@ -115,12 +115,22 @@ export interface ScanOptions {
 	skipSize?: boolean; // size breakdown
 }
 
+/** Progress of deferred binary work: inline string hits and how far the scan has got. */
+export interface DeferredProgress {
+	/** Scan progress from 0 to 100. */
+	percent: number;
+	/** Strings added or changed since the previous update. */
+	strings: StringEntry[];
+}
+
 /** Work deferred by `analyseBinaryFileWithDeferred` (currently inline Swift string scanning). */
 export interface DeferredBinaryWork {
 	/** Finish the deferred work and update `result` in place. Idempotent. */
 	complete(): Promise<void>;
 	/** Stop the scan if it is still running (best effort). */
 	cancel(): void;
+	/** Called as hits arrive; absent when nobody wants progress. */
+	onProgress?: (progress: DeferredProgress) => void;
 }
 
 export interface BinaryAnalysisOutcome {
@@ -470,7 +480,12 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 8: Extract strings (inline Swift small strings may be deferred)
-	let deferredScan: ((shouldStop: () => boolean) => Promise<SmallStringHit[] | null>) | null = null;
+	let deferredScan:
+		| ((
+				shouldStop: () => boolean,
+				onProgress: (percent: number, hits: SmallStringHit[]) => void
+		  ) => Promise<SmallStringHit[] | null>)
+		| null = null;
 	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
@@ -501,10 +516,11 @@ async function runBinaryAnalysis(
 			);
 			strings = convertStrings(rawStrings);
 			if (deferInlineStrings) {
-				deferredScan = (shouldStop) =>
+				deferredScan = (shouldStop, onProgress) =>
 					cachedSwiftSmallStringsAsync(binaryPath, slice, buffer, () =>
 						scanSwiftSmallStringsAsync(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts, {
-							shouldStop
+							shouldStop,
+							onProgress
 						})
 					);
 			}
@@ -795,7 +811,33 @@ async function runBinaryAnalysis(
 		const scanSmallStrings = deferredScan;
 		let cancelled = false;
 		let completion: Promise<void> | null = null;
-		deferred = {
+		let percent = 0;
+		let lastNotify = 0;
+		let lastPercent = -1;
+		const pending = new Map<string, StringEntry>();
+		const flush = (force: boolean): void => {
+			const listener = deferred?.onProgress;
+			if (!listener) {
+				pending.clear();
+				return;
+			}
+			const now = performance.now();
+			if (!force && now - lastNotify < 100) return;
+			if (!force && pending.size === 0 && Math.abs(percent - lastPercent) < 1) return;
+			lastNotify = now;
+			lastPercent = percent;
+			const strings = [...pending.values()];
+			pending.clear();
+			listener({ percent, strings });
+		};
+		const mergeHits = (hits: SmallStringHit[]): void => {
+			if (hits.length === 0) return;
+			const changed: StringEntry[] = [];
+			mergeSwiftSmallStringHits(strings, hits, changed);
+			if (changed.length === 0 || !deferred?.onProgress) return;
+			for (const entry of changed) pending.set(entry.value, { ...entry });
+		};
+		const deferredWork: DeferredBinaryWork = {
 			cancel: () => {
 				cancelled = true;
 			},
@@ -804,7 +846,15 @@ async function runBinaryAnalysis(
 				completion = (async () => {
 					let hits: SmallStringHit[] | null;
 					try {
-						hits = await scanSmallStrings(() => cancelled);
+						hits = await scanSmallStrings(
+							() => cancelled,
+							(scanPercent, newHits) => {
+								if (cancelled) return;
+								mergeHits(newHits);
+								percent = Math.max(percent, Math.min(100, scanPercent));
+								flush(false);
+							}
+						);
 					} catch (err) {
 						// Everything else is already complete, so keep it
 						const msg = err instanceof Error ? err.message : String(err);
@@ -813,9 +863,9 @@ async function runBinaryAnalysis(
 						return;
 					}
 					if (hits === null || cancelled) return;
-					const merged = strings.map((entry) => ({ ...entry }));
-					mergeSwiftSmallStringHits(merged, hits);
-					strings = merged;
+					mergeHits(hits);
+					percent = 100;
+					flush(true);
 					await runSecurityPass(false);
 					if (!options.skipHooks) {
 						hooks = detectHooks(symbols, classes, strings);
@@ -827,6 +877,7 @@ async function runBinaryAnalysis(
 				return completion;
 			}
 		};
+		deferred = deferredWork;
 	}
 
 	return { result: out, deferred };

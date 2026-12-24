@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { SearchableSection, SectionName } from "../shared/ipc-types";
+import type { DeferredProgressPayload, SearchableSection, SectionName } from "../shared/ipc-types";
 import type { AppSettings } from "../shared/types";
 
 contextBridge.exposeInMainWorld("api", {
@@ -73,6 +73,9 @@ contextBridge.exposeInMainWorld("api", {
 	},
 	onError: (cb: (data: { sessionId: string; message: string }) => void) => {
 		ipcRenderer.on("analysis-error", (_event, data) => cb(data));
+	},
+	onDeferredProgress: (cb: (data: DeferredProgressPayload) => void) => {
+		ipcRenderer.on("deferred-progress", (_event, data) => cb(data));
 	},
 	onCloseActiveTab: (cb: () => void) => {
 		ipcRenderer.on("close-active-tab", () => cb());

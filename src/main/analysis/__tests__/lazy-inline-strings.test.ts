@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as smallStrings from "../../parser/swift-small-strings";
-import { AnalysisSession } from "../session";
+import { AnalysisSession, type DeferredSectionProgress } from "../session";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-lazy-inline-strings-test");
 const TEST_FILE = path.join(TMP_DIR, "lazy.bin");
@@ -144,11 +144,36 @@ describe("deferred inline Swift string scanning", () => {
 		expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
 
 		session.startDeferredWork();
-		for (let i = 0; i < 100 && !session.getResult()!.strings.some((s) => s.value === "mongodb://abc"); i++) {
+		for (
+			let i = 0;
+			i < 100 && !session.getResult()!.security.findings.some((f) => f.evidence.includes("mongodb://abc"));
+			i++
+		) {
 			await Bun.sleep(5);
 		}
 		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
 		expect(session.getResult()!.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
+	});
+
+	it("streams progress and keeps the result usable before the scan finishes", async () => {
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		const progress: DeferredSectionProgress[] = [];
+		session.setDeferredProgressListener((update) => progress.push(update));
+
+		const initial = await session.analyseMachO(TEST_FILE, () => {});
+		expect(initial.strings.map((s) => s.value)).toEqual(["baseMarker", "sharedInline"]);
+		session.startDeferredWork();
+		await session.ensureComplete();
+
+		expect(progress.length).toBeGreaterThan(0);
+		expect(progress.every((update) => update.percent >= 0 && update.percent <= 100)).toBe(true);
+		expect(progress.at(-1)!.done).toBe(true);
+		expect(progress.at(-1)!.percent).toBe(100);
+		expect(progress.at(-1)!.sections).toEqual(["security", "hooks", "overview"]);
+		const streamed = progress.flatMap((update) => update.strings).map((entry) => entry.value);
+		expect(streamed).toContain("mongodb://abc");
+		expect(streamed).toContain("sharedInline");
 	});
 
 	it("awaits deferred work when a consumer resolves binary data", async () => {
@@ -194,9 +219,24 @@ describe("deferred inline Swift string scanning", () => {
 		const session = new AnalysisSession();
 		session.setDeferredInlineStrings(true);
 		await session.analyseMachO(TEST_FILE, () => {});
-		const pending = session.ensureComplete();
-		session.dispose();
-		await pending;
-		expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
+		const originalScan = smallStrings.scanSwiftSmallStringsAsync;
+		let observedStop: (() => boolean) | undefined;
+		const scan = spyOn(smallStrings, "scanSwiftSmallStringsAsync").mockImplementation(
+			async (buffer, segments, cputype, is64Bit, functionStarts, options) => {
+				observedStop = options?.shouldStop;
+				await Bun.sleep(5);
+				return originalScan(buffer, segments, cputype, is64Bit, functionStarts, options);
+			}
+		);
+		try {
+			const pending = session.ensureComplete();
+			session.dispose();
+			await pending;
+			expect(observedStop).toBeDefined();
+			expect(observedStop!()).toBe(true);
+			expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
+		} finally {
+			scan.mockRestore();
+		}
 	});
 });

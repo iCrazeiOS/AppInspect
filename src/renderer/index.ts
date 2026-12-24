@@ -2,8 +2,14 @@
 /// <reference path="./global.d.ts" />
 
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../shared/arch";
-import { type AnalysisSummary, SECTION_NAMES, type SectionName } from "../shared/ipc-types";
-import type { BinaryInfo } from "../shared/types";
+import {
+	type AnalysisSummary,
+	type DeferredProgressPayload,
+	SECTION_NAMES,
+	type SectionData,
+	type SectionName
+} from "../shared/ipc-types";
+import type { BinaryInfo, StringEntry } from "../shared/types";
 import { showToast } from "./components/toast";
 import {
 	addFileTab as addFileTabToBar,
@@ -47,7 +53,7 @@ import { renderOverview } from "./tabs/overview";
 import { renderPlist } from "./tabs/plist";
 import { renderSecurity } from "./tabs/security";
 import { cleanupSizeSession, renderSize } from "./tabs/size";
-import { renderStrings } from "./tabs/strings";
+import { renderStrings, type StringsView } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
 import { binaryTypeBadge } from "./utils/cross-binary-search";
@@ -64,7 +70,16 @@ const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel)
 const dropOverlay = $<HTMLDivElement>("#drop-overlay");
 const emptyState = $<HTMLDivElement>("#empty-state");
 const loadingBar = $<HTMLDivElement>("#loading-bar");
+const loadingBarFill = $<HTMLDivElement>("#loading-bar .loading-bar-fill");
+const loadingScreen = $<HTMLDivElement>("#loading-screen");
+const loadingScreenPhase = $<HTMLDivElement>("#loading-screen-phase");
+const loadingScreenPercent = $<HTMLDivElement>("#loading-screen-percent");
+const loadingScreenFill = $<HTMLDivElement>("#loading-screen-fill");
 const titlebarStatus = $<HTMLSpanElement>("#titlebar-status");
+const deferredBanner = $<HTMLDivElement>("#deferred-banner");
+const deferredBannerPhase = $<HTMLSpanElement>("#deferred-banner-phase");
+const deferredBannerPercent = $<HTMLSpanElement>("#deferred-banner-percent");
+const deferredBannerFill = $<HTMLDivElement>("#deferred-banner-fill");
 const tabContent = $<HTMLDivElement>("#tab-content");
 const binarySelector = $<HTMLDivElement>("#binary-selector");
 const binaryDropdown = $<HTMLSelectElement>("#binary-dropdown");
@@ -251,6 +266,7 @@ function setTabsDisabled(disabled: boolean): void {
 function setGlobalState(state: AppState): void {
 	emptyState.classList.toggle("hidden", state !== "empty");
 	loadingBar.classList.toggle("hidden", state !== "loading");
+	loadingScreen.classList.toggle("hidden", state !== "loading");
 	tabContent.classList.toggle("hidden", state !== "content");
 	setTabsDisabled(state !== "content");
 	if (state !== "loading") {
@@ -259,8 +275,20 @@ function setGlobalState(state: AppState): void {
 }
 
 function setLoadingPhase(phase: string, percent?: number): void {
-	titlebarStatus.textContent = percent != null && percent > 0 ? `${phase} (${Math.round(percent)}%)` : phase;
+	const rounded = percent != null ? Math.max(0, Math.min(100, Math.round(percent))) : null;
+	titlebarStatus.textContent = rounded != null && rounded > 0 ? `${phase} (${rounded}%)` : phase;
 	titlebarStatus.classList.remove("hidden");
+	loadingScreenPhase.textContent = phase;
+	loadingScreenPercent.textContent = rounded != null ? `${rounded}%` : "";
+	if (rounded != null) {
+		loadingScreenFill.style.width = `${rounded}%`;
+		loadingBarFill.style.width = `${rounded}%`;
+		loadingBarFill.classList.add("loading-bar-fill--determinate");
+	} else {
+		loadingScreenFill.style.width = "0%";
+		loadingBarFill.style.width = "";
+		loadingBarFill.classList.remove("loading-bar-fill--determinate");
+	}
 }
 
 function showError(message: string): void {
@@ -410,6 +438,7 @@ function switchSectionTab(tabId: string): void {
 	} else {
 		if (changed && tab) restoreScroll(tab, tabId);
 		updateSectionTabLoading();
+		updateDeferredBanner();
 	}
 }
 
@@ -500,6 +529,155 @@ function updateSectionTabLoading(): void {
 	}
 }
 
+// ── Deferred inline string scan ──
+
+interface DeferredState {
+	phase: string;
+	percent: number;
+	done: boolean;
+}
+
+const DEFERRED_SECTION_TABS = new Set(["overview", "strings", "security", "hooks"]);
+const deferredStates = new Map<string, DeferredState>();
+const stringsViews = new Map<string, StringsView>();
+/** Strings tabs waiting for their first snapshot; updates that arrive meanwhile are buffered. */
+const loadingStrings = new Set<string>();
+const pendingStringEntries = new Map<string, Map<string, StringEntry>>();
+
+function sectionNameForTab(tabId: string): SectionName {
+	// The sidebar uses the legacy "infoplist" id while the section name is "infoPlist"
+	return tabId === "infoplist" ? "infoPlist" : (tabId as SectionName);
+}
+
+function updateDeferredBanner(): void {
+	const tab = getActiveFileTab();
+	const state = tab ? deferredStates.get(tab.sessionId) : undefined;
+	const show =
+		!!tab &&
+		tab.appState === "content" &&
+		!!state &&
+		!state.done &&
+		DEFERRED_SECTION_TABS.has(tab.currentSectionTab);
+	deferredBanner.classList.toggle("hidden", !show);
+	if (!show || !state) return;
+	const percent = Math.max(0, Math.min(100, Math.round(state.percent)));
+	deferredBannerPhase.textContent = state.phase;
+	deferredBannerPercent.textContent = `${percent}%`;
+	deferredBannerFill.style.width = `${percent}%`;
+}
+
+function renderSectionData(panel: HTMLElement, sectionData: SectionData, tab: FileTabState): void {
+	const sid = tab.sessionId;
+	const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
+	const currentBinary = tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
+	switch (sectionData.section) {
+		case "overview":
+			renderOverview(panel, sectionData.data, sid);
+			if (tab.analysisResult) tab.analysisResult.hooks = sectionData.data.hooks;
+			break;
+		case "libraries":
+			renderLibraries(panel, sectionData.data, binCount, sid);
+			break;
+		case "headers":
+			renderHeaders(panel, sectionData.data);
+			break;
+		case "strings":
+			stringsViews.set(sid, renderStrings(panel, sectionData.data, binCount, sid));
+			break;
+		case "symbols":
+			renderSymbols(panel, sectionData.data, binCount, sid);
+			break;
+		case "security":
+			renderSecurity(panel, sectionData.data, sid, tab.analysisResult);
+			break;
+		case "files":
+			renderFiles(panel, sectionData.data, sid);
+			break;
+		case "objc":
+			renderObjC(panel, sectionData.data, binCount, sid);
+			break;
+		case "swift":
+			renderSwift(panel, sectionData.data, sid, currentBinary, binCount);
+			break;
+		case "entitlements":
+			renderEntitlements(panel, sectionData.data, sid);
+			break;
+		case "infoPlist":
+			renderPlist(panel, sectionData.data, sid);
+			break;
+		case "hooks":
+			renderHooks(panel, sectionData.data);
+			break;
+		case "electron":
+			renderElectron(panel, sectionData.data, sid);
+			break;
+		case "size":
+			renderSize(panel, sectionData.data, sid);
+			break;
+		default:
+			break;
+	}
+}
+
+function handleDeferredStrings(data: DeferredProgressPayload): void {
+	if (data.strings.length === 0) return;
+	if (loadingStrings.has(data.sessionId)) {
+		let pending = pendingStringEntries.get(data.sessionId);
+		if (!pending) {
+			pending = new Map();
+			pendingStringEntries.set(data.sessionId, pending);
+		}
+		for (const entry of data.strings) pending.set(entry.value, entry);
+		return;
+	}
+	stringsViews.get(data.sessionId)?.addEntries(data.strings);
+}
+
+/** Fetch a section again and swap it into its panel, keeping the active tab's scroll. */
+async function reloadSectionTab(tab: FileTabState, tabId: string): Promise<void> {
+	const panel = document.getElementById(`tab-${tabId}`);
+	if (!panel) return;
+	const result = tab.analysisResult;
+	try {
+		const sectionData = await window.api.getSectionData(tab.sessionId, sectionNameForTab(tabId));
+		if (!sectionData || getFileTab(tab.sessionId) !== tab || tab.analysisResult !== result) return;
+		const isCurrent = activeFileTabId === tab.sessionId && tab.currentSectionTab === tabId;
+		if (isCurrent) saveActiveScroll();
+		renderSectionData(panel, sectionData, tab);
+		if (isCurrent) restoreScroll(tab, tabId);
+	} catch (err) {
+		console.error(`[AppInspect] Failed to refresh ${tabId} tab:`, err);
+	}
+}
+
+/** Refresh sections affected by the deferred scan, or mark them to reload when next shown. */
+async function refreshAfterDeferredDone(tab: FileTabState, sections: readonly SectionName[]): Promise<void> {
+	if (tab.switchingBinary) return;
+	for (const section of sections) {
+		if (section !== "overview" && section !== "security" && section !== "hooks") continue;
+		const tabId = section;
+		if (!tab.loadedSectionTabs.has(tabId)) continue;
+		if (activeFileTabId === tab.sessionId && tab.currentSectionTab === tabId) {
+			await reloadSectionTab(tab, tabId);
+		} else {
+			tab.loadedSectionTabs.delete(tabId);
+		}
+	}
+	updateDeferredBanner();
+}
+
+function updateDeferredOverlays(data: DeferredProgressPayload): void {
+	const tab = getActiveFileTab();
+	if (!tab || tab.sessionId !== data.sessionId) return;
+	const percent = Math.max(0, Math.min(100, Math.round(data.percent)));
+	if (tab.switchingBinary) {
+		const label = document.querySelector<HTMLElement>("#binary-loading-overlay .binary-loading-text");
+		if (label) label.textContent = `${data.phase} ${percent}%`;
+	}
+	const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .ld-phase");
+	if (overlayPhase) overlayPhase.textContent = `${data.phase} ${percent}%`;
+}
+
 async function loadTabData(tabId: string): Promise<void> {
 	const tab = getActiveFileTab();
 	if (!tab) return;
@@ -533,10 +711,15 @@ async function loadTabData(tabId: string): Promise<void> {
 	const panel = document.getElementById(`tab-${tabId}`);
 	if (panel) panel.innerHTML = "";
 
+	const section = sectionNameForTab(tabId);
+	if (section === "strings") {
+		stringsViews.delete(tab.sessionId);
+		loadingStrings.add(tab.sessionId);
+		pendingStringEntries.set(tab.sessionId, new Map());
+	}
+
 	setSectionTabLoading(tab.sessionId, tabId, true);
 	try {
-		// The sidebar uses the legacy "infoplist" id while the section name is "infoPlist"
-		const section: SectionName = tabId === "infoplist" ? "infoPlist" : (tabId as SectionName);
 		const sectionData = await window.api.getSectionData(tab.sessionId, section);
 
 		// The user may have switched file tabs while the data was in flight. The
@@ -546,54 +729,12 @@ async function loadTabData(tabId: string): Promise<void> {
 			tab.loadedSectionTabs.add(tabId);
 
 			if (panel && sectionData != null) {
-				const sid = tab.sessionId;
-				const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
-				const currentBinary = tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];
-				switch (sectionData.section) {
-					case "overview":
-						renderOverview(panel, sectionData.data, sid);
-						break;
-					case "libraries":
-						renderLibraries(panel, sectionData.data, binCount, sid);
-						break;
-					case "headers":
-						renderHeaders(panel, sectionData.data);
-						break;
-					case "strings":
-						renderStrings(panel, sectionData.data, binCount, sid);
-						break;
-					case "symbols":
-						renderSymbols(panel, sectionData.data, binCount, sid);
-						break;
-					case "security":
-						renderSecurity(panel, sectionData.data, sid, tab.analysisResult);
-						break;
-					case "files":
-						renderFiles(panel, sectionData.data, sid);
-						break;
-					case "objc":
-						renderObjC(panel, sectionData.data, binCount, sid);
-						break;
-					case "swift":
-						renderSwift(panel, sectionData.data, sid, currentBinary, binCount);
-						break;
-					case "entitlements":
-						renderEntitlements(panel, sectionData.data, sid);
-						break;
-					case "infoPlist":
-						renderPlist(panel, sectionData.data, sid);
-						break;
-					case "hooks":
-						renderHooks(panel, sectionData.data);
-						break;
-					case "electron":
-						renderElectron(panel, sectionData.data, sid);
-						break;
-					case "size":
-						renderSize(panel, sectionData.data, sid);
-						break;
-					default:
-						break;
+				renderSectionData(panel, sectionData, tab);
+				if (section === "strings") {
+					const pending = pendingStringEntries.get(tab.sessionId);
+					if (pending && pending.size > 0) {
+						stringsViews.get(tab.sessionId)?.addEntries([...pending.values()]);
+					}
 				}
 
 				restoreScroll(tab, tabId);
@@ -610,7 +751,12 @@ async function loadTabData(tabId: string): Promise<void> {
 		showToast(`Failed to load ${tabId} tab: ${message}`, "error");
 		console.error(`[AppInspect] Failed to load tab data for ${tabId}:`, err);
 	} finally {
+		if (section === "strings") {
+			loadingStrings.delete(tab.sessionId);
+			pendingStringEntries.delete(tab.sessionId);
+		}
 		setSectionTabLoading(tab.sessionId, tabId, false);
+		updateDeferredBanner();
 	}
 
 	// A render that did not consume its pending target (missing data, failed
@@ -653,7 +799,10 @@ function populateBinarySelector(binaries: BinaryInfo[]): void {
 function clearAllTabContent(): void {
 	saveActiveScroll();
 	const tab = getActiveFileTab();
-	if (tab) tab.loadedSectionTabs.clear();
+	if (tab) {
+		tab.loadedSectionTabs.clear();
+		stringsViews.delete(tab.sessionId);
+	}
 	tabPanels.forEach((panel) => {
 		panel.innerHTML = "";
 	});
@@ -962,6 +1111,7 @@ function switchFileTab(sessionId: string): void {
 	updateSectionTabLoading();
 	updateBinarySwitchLoading();
 	updateEncryptionBanner();
+	updateDeferredBanner();
 }
 
 function closeFileTab(sessionId: string): void {
@@ -979,6 +1129,10 @@ function closeFileTab(sessionId: string): void {
 	cleanupHexSession(sessionId);
 	cleanupCompareSession(sessionId);
 	parkedPanels.delete(sessionId);
+	deferredStates.delete(sessionId);
+	stringsViews.delete(sessionId);
+	loadingStrings.delete(sessionId);
+	pendingStringEntries.delete(sessionId);
 
 	if (activeFileTabId === null || activeFileTabId === sessionId) {
 		if (adjacent) {
@@ -1017,6 +1171,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 		switchFileTab(filePath);
 		return;
 	}
+	deferredStates.delete(filePath);
 
 	if (tab) {
 		// The last attempt failed: try again in the same tab
@@ -1085,9 +1240,12 @@ async function startAnalysis(filePath: string): Promise<void> {
 			updateTabsForResult(result);
 			updateExportVisibility(true);
 			switchSectionTab("overview");
+			updateDeferredBanner();
+			if (deferredStates.get(filePath)?.done && tab.analysisResult) {
+				void refreshAfterDeferredDone(tab, ["overview", "security", "hooks"]);
+			}
 		}
 		if (activeFileTabId && activeFileTabId !== filePath) refreshCompareFiles(activeFileTabId);
-		void refreshHooks(tab, result);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		tab.appState = "error";
@@ -1095,22 +1253,6 @@ async function startAnalysis(filePath: string): Promise<void> {
 		if (activeFileTabId === filePath) showError(message);
 		console.error("[AppInspect] Analysis failed:", err);
 	}
-}
-
-/** The first summary comes before inline Swift strings are read, and those can name more hooked classes. */
-async function refreshHooks(tab: FileTabState, result: AnalysisSummary): Promise<void> {
-	const section = await window.api.getSectionData(tab.sessionId, "overview").catch(() => null);
-	if (section?.section !== "overview" || tab.analysisResult !== result) return;
-	const { hooks } = section.data;
-	if (JSON.stringify(hooks) === JSON.stringify(result.hooks)) return;
-	result.hooks = hooks;
-	tab.loadedSectionTabs.delete("overview");
-	const panel = document.getElementById("tab-overview");
-	if (!panel || activeFileTabId !== tab.sessionId || tab.currentSectionTab !== "overview") return;
-	saveActiveScroll();
-	renderOverview(panel, section.data, tab.sessionId);
-	restoreScroll(tab, "overview");
-	tab.loadedSectionTabs.add("overview");
 }
 
 // ── Open file button ──
@@ -1207,7 +1349,27 @@ window.api.onProgress((data) => {
 	setTabLoading(data.sessionId, true);
 	if (data.sessionId === activeFileTabId) {
 		setLoadingPhase(data.phase, data.percent);
+		const tab = getActiveFileTab();
+		const percent = Math.max(0, Math.min(100, Math.round(data.percent)));
+		if (tab?.switchingBinary) {
+			const label = document.querySelector<HTMLElement>("#binary-loading-overlay .binary-loading-text");
+			if (label) label.textContent = `${data.phase} ${percent}%`;
+		}
+		const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .ld-phase");
+		if (overlayPhase) overlayPhase.textContent = `${data.phase} ${percent}%`;
 	}
+});
+
+window.api.onDeferredProgress((data) => {
+	if (!getFileTab(data.sessionId)) return;
+	deferredStates.set(data.sessionId, { phase: data.phase, percent: data.percent, done: data.done });
+	handleDeferredStrings(data);
+	if (data.done) {
+		const tab = getFileTab(data.sessionId);
+		if (tab) void refreshAfterDeferredDone(tab, data.sections);
+	}
+	updateDeferredBanner();
+	updateDeferredOverlays(data);
 });
 
 window.api.onComplete((data) => {

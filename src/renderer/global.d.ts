@@ -6,6 +6,7 @@ import type {
 	ProgressPayload,
 	AnalysisCompletePayload,
 	AnalysisErrorPayload,
+	DeferredProgressPayload,
 	CrossBinarySearchResult,
 	InvokeChannelMap,
 	SearchableSection
@@ -79,6 +80,7 @@ export interface AppInspectAPI {
 	onProgress(cb: (data: ProgressPayload) => void): void;
 	onComplete(cb: (data: AnalysisCompletePayload) => void): void;
 	onError(cb: (data: AnalysisErrorPayload) => void): void;
+	onDeferredProgress(cb: (data: DeferredProgressPayload) => void): void;
 	onCloseActiveTab(cb: () => void): void;
 	onOpenFile(cb: () => void): void;
 	onOpenFolder(cb: () => void): void;
