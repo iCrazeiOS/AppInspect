@@ -166,7 +166,7 @@ describe("deferred inline Swift string scanning", () => {
 		session.setDeferredInlineStrings(true);
 		await session.analyseMachO(TEST_FILE, () => {});
 		const log = spyOn(console, "error").mockImplementation(() => {});
-		const scan = spyOn(smallStrings, "scanSwiftSmallStrings").mockImplementation(() => {
+		const scan = spyOn(smallStrings, "scanSwiftSmallStringsAsync").mockImplementation(async () => {
 			throw new Error("scan failed");
 		});
 		try {
@@ -187,6 +187,16 @@ describe("deferred inline Swift string scanning", () => {
 		session.startDeferredWork();
 		session.dispose();
 		await Bun.sleep(20);
+		expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
+	});
+
+	it("stops a running deferred scan on dispose", async () => {
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		await session.analyseMachO(TEST_FILE, () => {});
+		const pending = session.ensureComplete();
+		session.dispose();
+		await pending;
 		expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
 	});
 });

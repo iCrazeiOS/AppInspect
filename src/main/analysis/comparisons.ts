@@ -128,6 +128,11 @@ export class Comparisons {
 		this.closeBackground(sessionId);
 	}
 
+	/** Stop every comparison and let go of every file kept for one. */
+	disposeAll(): void {
+		for (const sessionId of new Set([...this.latest.keys(), ...this.background.keys()])) this.close(sessionId);
+	}
+
 	/** Dispose of a session, after any comparison still reading it. */
 	disposeWhenIdle(session: AnalysisSession): void {
 		if ([...this.reading.values()].some((used) => used.includes(session))) {

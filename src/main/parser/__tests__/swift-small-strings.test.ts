@@ -11,7 +11,8 @@ import {
 	decodeSmallString64,
 	SMALL_STRING_CODE_SOURCE,
 	SMALL_STRING_SOURCE,
-	scanSwiftSmallStrings
+	scanSwiftSmallStrings,
+	scanSwiftSmallStringsAsync
 } from "../swift-small-strings";
 
 // ── Fixture Helpers ──────────────────────────────────────────────────
@@ -753,6 +754,50 @@ describe("scanSwiftSmallStrings with function starts", () => {
 		expect(hits[0]!.value).toBe("abcd");
 		expect(hits[0]!.offset).toBe(textOffset + 8);
 		expect(hits[0]!.source).toBe(SMALL_STRING_CODE_SOURCE);
+	});
+});
+
+// ── Async scan ───────────────────────────────────────────────────────
+
+describe("scanSwiftSmallStringsAsync", () => {
+	it("matches the sync scan for constant sections and code", async () => {
+		const constBuf = new ArrayBuffer(512);
+		new Uint8Array(constBuf).set(encodeSmallString("synthValue"), 64);
+		const constSegs = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
+		expect(await scanSwiftSmallStringsAsync(constBuf, constSegs, CPU_TYPE_ARM64, true)).toEqual(
+			scanSwiftSmallStrings(constBuf, constSegs, CPU_TYPE_ARM64, true)
+		);
+
+		const [low, high] = wordsFor("syntheticName");
+		const { buf, segments, textOffset } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high), RET]);
+		expect(await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true)).toEqual(
+			scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)
+		);
+
+		segments[0]!.sections.push(makeSection("__TEXT", "__swift5_typeref", textOffset + 16, 4));
+		const starts = [BASE + BigInt(textOffset)];
+		expect(await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, starts)).toEqual(
+			scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, starts)
+		);
+	});
+
+	it("yields while scanning long code and stops when asked", async () => {
+		const { buf, segments } = buildArm64Fixture(Array(5000).fill(RET));
+		let stopCalls = 0;
+		const hits = await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, [], {
+			budgetMs: 0,
+			shouldStop: () => ++stopCalls > 2
+		});
+		expect(hits).toBeNull();
+		expect(stopCalls).toBe(3);
+	});
+
+	it("stops before scanning when already cancelled", async () => {
+		const buf = new ArrayBuffer(512);
+		const segments = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
+		expect(
+			await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, [], { shouldStop: () => true })
+		).toBeNull();
 	});
 });
 

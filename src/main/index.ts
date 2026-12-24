@@ -1,7 +1,7 @@
 import path from "node:path";
 import { app, BrowserWindow, Menu } from "electron";
 import { pruneCache } from "./analysis/orchestrator";
-import { registerIPCHandlers } from "./ipc/handlers";
+import { disposeAllSessions, registerIPCHandlers } from "./ipc/handlers";
 import { killActiveSystemTools } from "./util/system-exec";
 
 const APP_ROOT = app.getAppPath();
@@ -177,12 +177,21 @@ app.whenReady().then(() => {
 	});
 });
 
+/**
+ * Stop every background job before the window or app goes away: deferred
+ * scans, comparisons and extraction tools must not keep running (macOS keeps
+ * the app alive after its last window closes).
+ */
+function stopBackgroundWork(): void {
+	disposeAllSessions();
+	killActiveSystemTools();
+}
+
 app.on("window-all-closed", () => {
+	stopBackgroundWork();
 	if (process.platform !== "darwin") {
 		app.quit();
 	}
 });
 
-// Extraction tools must not survive the app — an orphaned `unzip` can keep
-// running (and burning CPU) long after the window is gone.
-app.on("before-quit", killActiveSystemTools);
+app.on("before-quit", stopBackgroundWork);

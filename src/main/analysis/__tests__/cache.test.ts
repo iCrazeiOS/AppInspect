@@ -3,7 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../../parser/swift-small-strings";
-import { cachedSwiftSmallStrings, clearCache, extractToCache, getCacheInfo, pruneCache } from "../cache";
+import {
+	cachedSwiftSmallStrings,
+	cachedSwiftSmallStringsAsync,
+	clearCache,
+	extractToCache,
+	getCacheInfo,
+	pruneCache
+} from "../cache";
 
 const tempDirs: string[] = [];
 
@@ -294,6 +301,28 @@ describe("cachedSwiftSmallStrings", () => {
 		const old = fs.statSync(entry).mtimeMs;
 		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
 		expect(fs.statSync(entry).mtimeMs).toBeGreaterThan(old);
+		expect(scans).toBe(1);
+	});
+
+	it("caches async scans and does not cache cancelled ones", async () => {
+		const { cacheDir, binary } = setup();
+		const buffer = new Uint8Array(16).fill(1).buffer;
+		let scans = 0;
+		const scan = async () => {
+			scans++;
+			const end = performance.now() + 30;
+			while (performance.now() < end) {
+				// Burn enough time to be cached.
+			}
+			return hits;
+		};
+
+		expect(
+			await cachedSwiftSmallStringsAsync(binary, slice, buffer, () => Promise.resolve(null), cacheDir)
+		).toBeNull();
+		expect(fs.existsSync(cacheDir)).toBe(false);
+		expect(await cachedSwiftSmallStringsAsync(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(await cachedSwiftSmallStringsAsync(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
 		expect(scans).toBe(1);
 	});
 });

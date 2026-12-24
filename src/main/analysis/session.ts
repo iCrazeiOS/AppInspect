@@ -161,6 +161,7 @@ export class AnalysisSession {
 	private deferredWork: {
 		binaryResult: BinaryAnalysisResult;
 		complete: () => Promise<void>;
+		cancel: () => void;
 		promise: Promise<void> | null;
 		timer: ReturnType<typeof setTimeout> | null;
 	} | null = null;
@@ -228,6 +229,7 @@ export class AnalysisSession {
 		this.disposed = true;
 		const work = this.deferredWork;
 		if (work?.timer != null) clearTimeout(work.timer);
+		work?.cancel();
 		this.deferredWork = null;
 	}
 
@@ -323,6 +325,7 @@ export class AnalysisSession {
 			this.deferredWork = {
 				binaryResult: result,
 				complete: deferred.complete,
+				cancel: deferred.cancel,
 				promise: null,
 				timer: null
 			};
@@ -456,7 +459,6 @@ export class AnalysisSession {
 
 	/** Build a dependency graph across all binaries in the container. */
 	async getLibraryGraph(): Promise<LibraryGraphData> {
-		await this.ensureComplete();
 		return buildLibraryGraph(this.binaries, this.result, this.activeBinaryIndex, this.preferredArch ?? undefined);
 	}
 

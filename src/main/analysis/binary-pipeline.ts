@@ -50,12 +50,12 @@ import { buildObjectImage, objectSizeSegments } from "../parser/object-relocatio
 import { extractStrings } from "../parser/strings";
 import { extractSwiftMetadata } from "../parser/swift";
 import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangle";
-import { scanSwiftSmallStrings } from "../parser/swift-small-strings";
+import { type SmallStringHit, scanSwiftSmallStrings, scanSwiftSmallStringsAsync } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
 import { buildStringXrefMap, formatFunctionName, parseFunctionStarts } from "../parser/xrefs";
 import { readFileRange } from "../util/read-range";
-import { cachedSwiftSmallStrings } from "./cache";
+import { cachedSwiftSmallStrings, cachedSwiftSmallStringsAsync } from "./cache";
 import {
 	convertEntitlements,
 	convertLibraries,
@@ -119,6 +119,8 @@ export interface ScanOptions {
 export interface DeferredBinaryWork {
 	/** Finish the deferred work and update `result` in place. Idempotent. */
 	complete(): Promise<void>;
+	/** Stop the scan if it is still running (best effort). */
+	cancel(): void;
 }
 
 export interface BinaryAnalysisOutcome {
@@ -468,28 +470,26 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 8: Extract strings (inline Swift small strings may be deferred)
-	let deferredScan: (() => ReturnType<typeof scanSwiftSmallStrings>) | null = null;
+	let deferredScan: ((shouldStop: () => boolean) => Promise<SmallStringHit[] | null>) | null = null;
 	if (!options.skipStrings && !isEncrypted) {
 		progressCallback("Extracting strings...", basePercent + 25);
 		await yieldToEventLoop();
 		try {
-			const scanSmallStrings = () =>
-				cachedSwiftSmallStrings(
-					binaryPath,
-					{
-						offset: fatSliceOffset,
-						size: fatSliceSize ?? buffer.byteLength,
-						cputype: header.cputype,
-						cpusubtype: header.cpusubtype
-					},
-					buffer,
-					() => scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts)
-				);
+			const slice = {
+				offset: fatSliceOffset,
+				size: fatSliceSize ?? buffer.byteLength,
+				cputype: header.cputype,
+				cpusubtype: header.cpusubtype
+			};
 			const extractOptions = {
 				cputype: header.cputype,
 				functionStarts: funcStarts,
 				skipSwiftSmallStrings: deferInlineStrings,
-				swiftSmallStringHits: deferInlineStrings ? undefined : scanSmallStrings()
+				swiftSmallStringHits: deferInlineStrings
+					? undefined
+					: cachedSwiftSmallStrings(binaryPath, slice, buffer, () =>
+							scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts)
+						)
 			};
 			const rawStrings = extractStrings(
 				buffer,
@@ -500,7 +500,14 @@ async function runBinaryAnalysis(
 				extractOptions
 			);
 			strings = convertStrings(rawStrings);
-			if (deferInlineStrings) deferredScan = scanSmallStrings;
+			if (deferInlineStrings) {
+				deferredScan = (shouldStop) =>
+					cachedSwiftSmallStringsAsync(binaryPath, slice, buffer, () =>
+						scanSwiftSmallStringsAsync(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts, {
+							shouldStop
+						})
+					);
+			}
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			errors.push(`String extraction error: ${msg}`);
@@ -786,14 +793,18 @@ async function runBinaryAnalysis(
 	let deferred: DeferredBinaryWork | null = null;
 	if (deferredScan) {
 		const scanSmallStrings = deferredScan;
+		let cancelled = false;
 		let completion: Promise<void> | null = null;
 		deferred = {
+			cancel: () => {
+				cancelled = true;
+			},
 			complete: () => {
 				if (completion) return completion;
 				completion = (async () => {
-					let hits: ReturnType<typeof scanSwiftSmallStrings>;
+					let hits: SmallStringHit[] | null;
 					try {
-						hits = scanSmallStrings();
+						hits = await scanSmallStrings(() => cancelled);
 					} catch (err) {
 						// Everything else is already complete, so keep it
 						const msg = err instanceof Error ? err.message : String(err);
@@ -801,6 +812,7 @@ async function runBinaryAnalysis(
 						console.error(`[AppInspect] Inline string scan failed: ${msg}`);
 						return;
 					}
+					if (hits === null || cancelled) return;
 					const merged = strings.map((entry) => ({ ...entry }));
 					mergeSwiftSmallStringHits(merged, hits);
 					strings = merged;

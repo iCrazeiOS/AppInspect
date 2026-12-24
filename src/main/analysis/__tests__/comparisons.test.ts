@@ -93,6 +93,15 @@ describe("Comparisons", () => {
 		expect(await compare(b, true)).toEqual([a, b]);
 	});
 
+	it("disposes of every file and stops pending comparisons on disposeAll", async () => {
+		const { comparisons, compare } = await setUp(a, b);
+		expect(await compare(c)).toEqual([c, a]);
+		const stopped = compare(c, true);
+		comparisons.disposeAll();
+		expect(await stopped).toBeNull();
+		expect(comparisons.getSessions()).toEqual([]);
+	});
+
 	it("reports a file that cannot be analysed, and tries it again when asked to", async () => {
 		const { comparisons, compare } = await setUp(a);
 		const late = path.join(root, "late");

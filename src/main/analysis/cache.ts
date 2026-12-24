@@ -54,21 +54,21 @@ function isValidHits(value: unknown, bufferLength: number): value is SmallString
 	});
 }
 
-/**
- * Scan inline Swift small strings, reusing a cached result for the same binary
- * slice. The metadata key is only a lookup hint; a cache hit is accepted only
- * when the SHA-256 of the current slice matches the digest stored in the
- * entry. On a metadata miss the slice is not hashed for lookup; it is hashed
- * once to store the new entry if the scan was expensive enough.
- */
-export function cachedSwiftSmallStrings(
+interface ScanCacheLookup {
+	/** Cache file a completed scan belongs in, or null when the path could not be derived. */
+	file: string | null;
+	/** Content hash computed while checking an existing entry, if any. */
+	hash: string | null;
+	hits: SmallStringHit[] | null;
+}
+
+function lookupScanCache(
 	binaryPath: string,
 	slice: SwiftScanSlice,
 	buffer: ArrayBuffer,
-	scan: () => SmallStringHit[],
-	baseDir = CACHE_BASE
-): SmallStringHit[] {
-	let cacheFile: string | null = null;
+	baseDir: string
+): ScanCacheLookup {
+	let file: string | null = null;
 	let hash: string | null = null;
 	try {
 		const stat = fs.statSync(binaryPath);
@@ -83,11 +83,11 @@ export function cachedSwiftSmallStrings(
 			buffer.byteLength
 		].join("\0");
 		const key = crypto.createHash("md5").update(meta).digest("hex");
-		cacheFile = path.join(baseDir, `${SCAN_CACHE_PREFIX}${key}${SCAN_CACHE_SUFFIX}`);
-		if (fs.existsSync(cacheFile)) {
-			const cacheStat = fs.statSync(cacheFile);
+		file = path.join(baseDir, `${SCAN_CACHE_PREFIX}${key}${SCAN_CACHE_SUFFIX}`);
+		if (fs.existsSync(file)) {
+			const cacheStat = fs.statSync(file);
 			const entry = JSON.parse(
-				zlib.inflateRawSync(fs.readFileSync(cacheFile)).toString("utf8")
+				zlib.inflateRawSync(fs.readFileSync(file)).toString("utf8")
 			) as Partial<SwiftScanCacheEntry>;
 			if (
 				entry.version === SCAN_CACHE_VERSION &&
@@ -98,48 +98,93 @@ export function cachedSwiftSmallStrings(
 				if (entry.hash === hash) {
 					if (Date.now() - cacheStat.mtimeMs >= SCAN_CACHE_TOUCH_MS) {
 						const now = new Date();
-						fs.utimesSync(cacheFile, now, now);
+						fs.utimesSync(file, now, now);
 					}
-					return entry.hits;
+					return { file, hash, hits: entry.hits };
 				}
 			}
 		}
 	} catch {
 		// Missing/corrupt cache entries fall through to a fresh scan.
 	}
+	return { file, hash, hits: null };
+}
+
+function storeScanCache(
+	lookup: ScanCacheLookup,
+	buffer: ArrayBuffer,
+	hits: SmallStringHit[],
+	scanMs: number,
+	baseDir: string
+): void {
+	if (lookup.file === null) return;
+	if (scanMs >= SCAN_CACHE_MIN_MS) {
+		try {
+			const hash = lookup.hash ?? crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+			const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
+			const compressed = zlib.deflateRawSync(JSON.stringify(payload));
+			fs.mkdirSync(baseDir, { recursive: true });
+			const temp = `${lookup.file}-tmp-${crypto.randomUUID()}`;
+			try {
+				fs.writeFileSync(temp, compressed, { mode: 0o600 }); // may hold secrets found in the binary
+				fs.renameSync(temp, lookup.file);
+			} finally {
+				try {
+					fs.rmSync(temp, { force: true });
+				} catch {
+					/* best-effort */
+				}
+			}
+		} catch {
+			// Cache writes are best-effort.
+		}
+	} else {
+		try {
+			if (fs.existsSync(lookup.file)) fs.rmSync(lookup.file, { force: true });
+		} catch {
+			// Ignore stale entries that cannot be removed.
+		}
+	}
+}
+
+/**
+ * Scan inline Swift small strings, reusing a cached result for the same binary
+ * slice. The metadata key is only a lookup hint; a cache hit is accepted only
+ * when the SHA-256 of the current slice matches the digest stored in the
+ * entry. On a metadata miss the slice is not hashed for lookup; it is hashed
+ * once to store the new entry if the scan was expensive enough.
+ */
+export function cachedSwiftSmallStrings(
+	binaryPath: string,
+	slice: SwiftScanSlice,
+	buffer: ArrayBuffer,
+	scan: () => SmallStringHit[],
+	baseDir = CACHE_BASE
+): SmallStringHit[] {
+	const lookup = lookupScanCache(binaryPath, slice, buffer, baseDir);
+	if (lookup.hits) return lookup.hits;
 
 	const scanStart = performance.now();
 	const hits = scan();
-	const scanMs = performance.now() - scanStart;
-	if (cacheFile !== null) {
-		if (scanMs >= SCAN_CACHE_MIN_MS) {
-			try {
-				hash ??= crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
-				const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
-				const compressed = zlib.deflateRawSync(JSON.stringify(payload));
-				fs.mkdirSync(baseDir, { recursive: true });
-				const temp = `${cacheFile}-tmp-${crypto.randomUUID()}`;
-				try {
-					fs.writeFileSync(temp, compressed, { mode: 0o600 }); // may hold secrets found in the binary
-					fs.renameSync(temp, cacheFile);
-				} finally {
-					try {
-						fs.rmSync(temp, { force: true });
-					} catch {
-						/* best-effort */
-					}
-				}
-			} catch {
-				// Cache writes are best-effort.
-			}
-		} else {
-			try {
-				if (fs.existsSync(cacheFile)) fs.rmSync(cacheFile, { force: true });
-			} catch {
-				// Ignore stale entries that cannot be removed.
-			}
-		}
-	}
+	storeScanCache(lookup, buffer, hits, performance.now() - scanStart, baseDir);
+	return hits;
+}
+
+/** `cachedSwiftSmallStrings` for an async scan; a cancelled scan (null) is not cached. */
+export async function cachedSwiftSmallStringsAsync(
+	binaryPath: string,
+	slice: SwiftScanSlice,
+	buffer: ArrayBuffer,
+	scan: () => Promise<SmallStringHit[] | null>,
+	baseDir = CACHE_BASE
+): Promise<SmallStringHit[] | null> {
+	const lookup = lookupScanCache(binaryPath, slice, buffer, baseDir);
+	if (lookup.hits) return lookup.hits;
+
+	const scanStart = performance.now();
+	const hits = await scan();
+	if (hits === null) return null;
+	storeScanCache(lookup, buffer, hits, performance.now() - scanStart, baseDir);
 	return hits;
 }
 

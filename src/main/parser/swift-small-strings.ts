@@ -19,7 +19,7 @@
 import { vmaddrToFileOffset } from "./address";
 import { ARM64_ARGUMENTS, ARM64_FRAME, arm64Step, isArm64CalleeSaved } from "./arm64-constants";
 import { candidateRanges } from "./arm64-tag-ranges";
-import { ConstantTracker, type Known, type TrackerOptions } from "./constant-tracker";
+import { type AsyncRunControl, ConstantTracker, type Known, type TrackerOptions } from "./constant-tracker";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM64_32, CPU_TYPE_X86_64 } from "./macho";
 import { isX86CalleeSaved, X86_64_ARGUMENTS, X86_64_FRAME, X86_64_RESULTS, x86_64Step } from "./x86-64-constants";
@@ -40,6 +40,29 @@ export interface SmallStringHit {
 	 *  instruction (code). */
 	offset: number;
 	source: string;
+}
+
+export interface AsyncScanOptions {
+	/** Target milliseconds of work between yields to the event loop. Defaults to 8. */
+	budgetMs?: number;
+	/** Return true to stop early; the async scan then resolves to null. */
+	shouldStop?: () => boolean;
+}
+
+/** How many instructions or values to process between pause checks. */
+const PAUSE_CHECK_MASK = 0x3ff;
+
+function makeRunControl(options: AsyncScanOptions): AsyncRunControl {
+	const budget = options.budgetMs ?? 8;
+	let last = performance.now();
+	return {
+		shouldStop: options.shouldStop,
+		shouldPause: () => performance.now() - last >= budget,
+		pause: async () => {
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			last = performance.now();
+		}
+	};
 }
 
 /** Decode a 64-bit small string at `offset`. Returns null when the bytes are
@@ -110,6 +133,55 @@ export function scanSwiftSmallStrings(
 	return hits;
 }
 
+/**
+ * Like `scanSwiftSmallStrings`, yielding to the event loop between slices of work.
+ * Resolves to null when `shouldStop` returned true before the scan finished.
+ */
+export async function scanSwiftSmallStringsAsync(
+	buffer: ArrayBuffer,
+	segments: Segment64[],
+	cputype: number,
+	is64Bit: boolean,
+	functionStarts: readonly bigint[] = [],
+	options: AsyncScanOptions = {}
+): Promise<SmallStringHit[] | null> {
+	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
+	if (!is64Bit && !isArm64_32) return [];
+	const bytes = new Uint8Array(buffer);
+	const hits: SmallStringHit[] = [];
+	const control = makeRunControl(options);
+	if (control.shouldStop?.()) return null;
+
+	if (!(await scanConstantSectionsAsync(bytes, segments, isArm64_32, hits, control))) return null;
+
+	const text = findTextSection(segments);
+	if (text && (functionStarts.length === 0 || hasSwiftSections(segments))) {
+		const start = vmaddrToFileOffset(text.addr, segments) ?? text.offset;
+		const end = Math.min(start + Number(text.size), bytes.length);
+		if (start >= 0 && start < end) {
+			const view = new DataView(buffer);
+			if (
+				!(await scanCodeAsync(
+					view,
+					bytes,
+					start,
+					end,
+					text.addr,
+					segments,
+					cputype,
+					functionStarts,
+					hits,
+					control
+				))
+			) {
+				return null;
+			}
+		}
+	}
+
+	return control.shouldStop?.() ? null : hits;
+}
+
 /** Whether the binary has any Swift metadata sections, so inline strings are possible. */
 function hasSwiftSections(segments: Segment64[]): boolean {
 	for (const seg of segments) {
@@ -157,6 +229,40 @@ function scanConstantSections(
 	}
 }
 
+async function scanConstantSectionsAsync(
+	bytes: Uint8Array,
+	segments: Segment64[],
+	isArm64_32: boolean,
+	hits: SmallStringHit[],
+	control: AsyncRunControl
+): Promise<boolean> {
+	const valueSize = isArm64_32 ? SIZE_32 : SIZE;
+	const alignment = isArm64_32 ? 4 : 8;
+	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
+	let ticks = 0;
+	for (const seg of segments) {
+		for (const sect of seg.sections) {
+			const sectname = sect.sectname.trim();
+			if (sectname !== "__const" && sectname !== "__data") continue;
+			const size = Number(sect.size);
+			if (size < valueSize) continue;
+			const start = vmaddrToFileOffset(sect.addr, segments) ?? sect.offset;
+			const end = Math.min(start + size, bytes.length);
+			for (let off = start; off + valueSize <= end; off += alignment) {
+				const value = decode(bytes, off);
+				if (value !== null) {
+					hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
+				}
+				if ((++ticks & PAUSE_CHECK_MASK) === 0) {
+					if (control.shouldStop?.()) return false;
+					if (control.shouldPause()) await control.pause();
+				}
+			}
+		}
+	}
+	return !control.shouldStop?.();
+}
+
 // ── Code scanner ─────────────────────────────────────────────────────
 
 /** Follow the constants in the code and report the small strings it uses. */
@@ -171,6 +277,40 @@ function scanCode(
 	functionStarts: readonly bigint[],
 	hits: SmallStringHit[]
 ): void {
+	const scan = buildCodeScan(view, bytes, start, end, textAddr, segments, cputype, functionStarts, hits);
+	if (!scan) return;
+	if (scan.ranges) scan.tracker.runRanges(scan.ranges);
+	else scan.tracker.run();
+}
+
+async function scanCodeAsync(
+	view: DataView,
+	bytes: Uint8Array,
+	start: number,
+	end: number,
+	textAddr: bigint,
+	segments: Segment64[],
+	cputype: number,
+	functionStarts: readonly bigint[],
+	hits: SmallStringHit[],
+	control: AsyncRunControl
+): Promise<boolean> {
+	const scan = buildCodeScan(view, bytes, start, end, textAddr, segments, cputype, functionStarts, hits);
+	if (!scan) return true;
+	return scan.ranges ? scan.tracker.runRangesAsync(scan.ranges, control) : scan.tracker.runAsync(control);
+}
+
+function buildCodeScan(
+	view: DataView,
+	bytes: Uint8Array,
+	start: number,
+	end: number,
+	textAddr: bigint,
+	segments: Segment64[],
+	cputype: number,
+	functionStarts: readonly bigint[],
+	hits: SmallStringHit[]
+): { tracker: ConstantTracker; ranges: { start: number; end: number }[] | undefined } | null {
 	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
 	const isX86 = cputype === CPU_TYPE_X86_64;
 	const wordSize = isArm64_32 ? 4 : 8;
@@ -248,6 +388,5 @@ function scanCode(
 		!isX86 && !isArm64_32 && mappedStarts !== undefined
 			? candidateRanges(view, insnWords, start, end, mappedStarts)
 			: undefined;
-	if (ranges) tracker.runRanges(ranges);
-	else tracker.run();
+	return { tracker, ranges };
 }

@@ -45,6 +45,20 @@ function getSession(sessionId: string): AnalysisSession {
 	return session;
 }
 
+function closeSession(sessionId: string): void {
+	const session = sessions.get(sessionId);
+	sessions.delete(sessionId);
+	comparisons.close(sessionId);
+	// Another file may be being compared with this one
+	if (session) comparisons.disposeWhenIdle(session);
+}
+
+/** Stop background work for every open file, e.g. when the window closes or the app quits. */
+export function disposeAllSessions(): void {
+	for (const sessionId of [...sessions.keys()]) closeSession(sessionId);
+	comparisons.disposeAll();
+}
+
 /** True when the path belongs to one of the loaded sessions. */
 function isKnownPath(candidate: string): boolean {
 	for (const session of sessions.values()) {
@@ -141,13 +155,16 @@ export function registerIPCHandlers(): void {
 		const { sessionId } = args;
 		try {
 			const session = getSession(sessionId);
-			await session.ensureComplete();
+			const { section } = args;
+			// Inline Swift strings only feed these sections; the rest must load
+			// without waiting for the background scan.
+			if (section === "overview" || section === "strings" || section === "security" || section === "hooks") {
+				await session.ensureComplete();
+			}
 			const cached = session.getResult();
 			if (!cached) {
 				throw new Error("No analysis result available");
 			}
-
-			const { section } = args;
 
 			switch (section) {
 				case "overview":
@@ -321,7 +338,6 @@ export function registerIPCHandlers(): void {
 	// ── get-size-tree ──
 	ipcMain.handle("get-size-tree", async (_event, args: { sessionId: string }) => {
 		const session = getSession(args.sessionId);
-		await session.ensureComplete();
 		return session.getSizeTree();
 	});
 
@@ -536,11 +552,7 @@ export function registerIPCHandlers(): void {
 
 	// ── close-session ──
 	ipcMain.handle("close-session", (_event, args: { sessionId: string }) => {
-		const session = sessions.get(args.sessionId);
-		sessions.delete(args.sessionId);
-		comparisons.close(args.sessionId);
-		// Another file may be being compared with this one
-		if (session) comparisons.disposeWhenIdle(session);
+		closeSession(args.sessionId);
 	});
 
 	// ── get-settings ──

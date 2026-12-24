@@ -89,6 +89,19 @@ export type Flow = "next" | "call" | "return" | "jump" | "branch" | "table" | "s
 /** Applies the instruction at `offset` to the tracker and returns the offset of the next one. */
 export type Step = (tracker: ConstantTracker, offset: number) => number;
 
+/** Controls cooperative yielding during `runAsync` and `runRangesAsync`. */
+export interface AsyncRunControl {
+	/** Whether enough time has passed to yield. Checked periodically; cheap. */
+	shouldPause: () => boolean;
+	/** Yield to the event loop. */
+	pause: () => Promise<void>;
+	/** Return true to stop early; the run then reports false. */
+	shouldStop?: () => boolean;
+}
+
+/** How many instructions to apply between pause checks. */
+const PAUSE_CHECK_MASK = 0x3ff;
+
 /** Instructions to follow past a taken branch: enough to reach the use of values set before it. */
 const BRANCH_LOOKAHEAD = 24;
 
@@ -584,6 +597,93 @@ export class ConstantTracker {
 			offset = next;
 		}
 		return startIndex;
+	}
+
+	/** Like `run`, yielding to the event loop as `control` asks. Returns false when stopped early. */
+	async runAsync(control: AsyncRunControl): Promise<boolean> {
+		return (await this.runRangeAsync(this.start, this.end, 0, control)) !== null;
+	}
+
+	/** Like `runRanges`, yielding to the event loop as `control` asks. Returns false when stopped early. */
+	async runRangesAsync(
+		ranges: readonly { start: number; end: number }[],
+		control: AsyncRunControl
+	): Promise<boolean> {
+		let startIndex = 0;
+		for (let i = 0; i < ranges.length; i++) {
+			if (control.shouldStop?.()) return false;
+			const range = ranges[i]!;
+			if (i > 0) {
+				this.flow = "next";
+				this.zeroTest = undefined;
+				this.table = undefined;
+				if (this.arrivals.size > 0) this.arrivals.clear();
+				this.reset();
+			}
+			const next = await this.runRangeAsync(range.start, range.end, startIndex, control);
+			if (next === null) return false;
+			startIndex = next;
+			if (control.shouldPause()) await control.pause();
+		}
+		return !control.shouldStop?.();
+	}
+
+	/** Apply one range; returns null if stopped early. */
+	private async runRangeAsync(
+		from: number,
+		to: number,
+		startIndex: number,
+		control: AsyncRunControl
+	): Promise<number | null> {
+		const starts = this.options.functionStarts;
+		if (starts) {
+			while (startIndex < starts.length && starts[startIndex]! < from) startIndex++;
+		}
+		const hasStarts = starts !== undefined;
+		let nextStart = starts?.[startIndex] ?? Number.POSITIVE_INFINITY;
+		const step = this.step;
+		let ticks = 0;
+		for (let offset = from; offset < to; ) {
+			const next = step(this, offset);
+			if (this.flow === "next" && this.zeroTest === undefined && next < nextStart) {
+				offset = next;
+				if ((++ticks & PAUSE_CHECK_MASK) === 0) {
+					if (control.shouldStop?.()) return null;
+					if (control.shouldPause()) await control.pause();
+				}
+				continue;
+			}
+			if (this.flow !== "next") this.offerAtFlow();
+			const flow = this.flow as Flow;
+			if (hasStarts) {
+				while (nextStart < next) {
+					startIndex++;
+					nextStart = starts![startIndex] ?? Number.POSITIVE_INFINITY;
+				}
+			}
+			const isFunctionStart = nextStart === next;
+			const zeroTest = this.zeroTest as { register: number; isZeroAtTarget: boolean } | undefined;
+			if (flow === "jump" || flow === "branch") this.follow(next);
+			// Without function starts, the end of the cases of a jump table is unknown
+			else if (flow === "table" && hasStarts) this.table = this.fork();
+			if (zeroTest && !zeroTest.isZeroAtTarget) this.setZero(zeroTest.register, next);
+			if (isFunctionStart) {
+				this.table = undefined;
+				if (this.arrivals.size > 0) this.arrivals.clear();
+			}
+			if (flow === "call") this.clobber();
+			const falls = flow === "next" || flow === "call" || flow === "branch";
+			if (isFunctionStart || !falls) this.reset();
+			if (!falls) this.arrive(next);
+			if (flow !== "next") this.flow = "next";
+			if (zeroTest !== undefined) this.zeroTest = undefined;
+			offset = next;
+			if ((++ticks & PAUSE_CHECK_MASK) === 0) {
+				if (control.shouldStop?.()) return null;
+				if (control.shouldPause()) await control.pause();
+			}
+		}
+		return control.shouldStop?.() ? null : startIndex;
 	}
 
 	/** Apply the instruction at `offset`. A call to a tiny function applies that function's instead. */

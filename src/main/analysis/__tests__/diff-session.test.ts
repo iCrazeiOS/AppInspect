@@ -295,6 +295,8 @@ describe("diffSessions", () => {
 	});
 
 	it("compares links that lead nowhere, and says which files it could not read", async () => {
+		// Windows resolves the target through symlink creation, and reports it with a drive letter
+		const target = (version: string) => path.resolve(`/nowhere/${version}`).split(path.sep).join("/");
 		const build = (version: string) => {
 			write(`odd/${version}/a.dylib`, machO(["same"]));
 			fs.symlinkSync(`/nowhere/${version}`, path.join(root, "odd", version, "link"));
@@ -305,7 +307,7 @@ describe("diffSessions", () => {
 		const result = await diff(old, build("new"));
 		const files = result.container.find((s) => s.section === "files")!;
 		expect(files.items).toEqual([
-			{ change: "changed", kind: "link", name: "link", before: "/nowhere/old", after: "/nowhere/new" }
+			{ change: "changed", kind: "link", name: "link", before: target("old"), after: target("new") }
 		]);
 		// Permissions do not stop root or Windows
 		const canRead = process.platform === "win32" || process.getuid?.() === 0;
