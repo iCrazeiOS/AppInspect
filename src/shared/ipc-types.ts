@@ -30,7 +30,10 @@ import type {
  * The parts of a result the renderer keeps for each open file. Sections are fetched one at a
  * time through get-section-data, since a whole result can run to hundreds of megabytes.
  */
-export type AnalysisSummary = Pick<AnalysisResult, "overview" | "headers" | "hooks" | "electron">;
+export type AnalysisSummary = Pick<AnalysisResult, "overview" | "headers" | "hooks" | "electron"> & {
+	/** Whether each section has data in this result; false hides its sidebar tab. */
+	availableSections: Record<SectionName, boolean>;
+};
 
 // ── Section data returned by get-section-data ──
 

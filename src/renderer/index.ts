@@ -86,10 +86,6 @@ const binaryDropdown = $<HTMLSelectElement>("#binary-dropdown");
 const archSelector = $<HTMLDivElement>("#arch-selector");
 const archDropdown = $<HTMLSelectElement>("#arch-dropdown");
 const sidebarFooter = $<HTMLDivElement>("#sidebar-footer");
-const tabBtnInfoPlist = $<HTMLButtonElement>("#tab-btn-infoplist");
-const tabBtnElectron = $<HTMLButtonElement>("#tab-btn-electron");
-const tabBtnFiles = $<HTMLButtonElement>("#tab-btn-files");
-const tabBtnHooks = $<HTMLButtonElement>("#tab-btn-hooks");
 const btnExport = $<HTMLButtonElement>("#btn-export");
 const exportMenu = $<HTMLDivElement>("#export-menu");
 const exportSections = $<HTMLDivElement>("#export-sections");
@@ -297,15 +293,14 @@ function showError(message: string): void {
 }
 
 // ── Tab visibility based on the analysis result ──
+const ALWAYS_SHOWN_TABS = new Set(["hex", "compare"]);
+
 function updateTabsForResult(result: AnalysisSummary): void {
-	const sourceType = result.overview?.sourceType ?? "ipa";
-	const isTweak =
-		sourceType === "deb" || sourceType === "macho" || sourceType === "staticlib" || sourceType === "folder";
-	tabBtnInfoPlist.classList.toggle("hidden", isTweak);
-	tabBtnHooks.classList.toggle("hidden", !isTweak);
-	tabBtnElectron.classList.toggle("hidden", result.electron == null);
-	// A bare Mach-O has no bundle contents to browse.
-	tabBtnFiles.classList.toggle("hidden", sourceType === "macho");
+	tabButtons.forEach((btn) => {
+		const tabId = btn.dataset.tab;
+		if (!tabId || ALWAYS_SHOWN_TABS.has(tabId)) return;
+		btn.classList.toggle("hidden", !result.availableSections[sectionNameForTab(tabId)]);
+	});
 }
 
 // ── Encryption warning banner ──
@@ -400,7 +395,7 @@ function restoreScroll(tab: FileTabState, tabId: string): void {
 }
 
 // ── Section tab switching ──
-function switchSectionTab(tabId: string): void {
+async function switchSectionTab(tabId: string): Promise<void> {
 	// A tab hidden by the current result (e.g. Electron for a native app)
 	// would leave an empty panel, so fall back to the always-visible Overview.
 	const requested = Array.from(tabButtons).find((btn) => btn.dataset.tab === tabId);
@@ -434,7 +429,7 @@ function switchSectionTab(tabId: string): void {
 
 	// Lazy-load tab data
 	if (tab?.analysisResult && !tab.loadedSectionTabs.has(tabId)) {
-		loadTabData(tabId);
+		await loadTabData(tabId);
 	} else {
 		if (changed && tab) restoreScroll(tab, tabId);
 		updateSectionTabLoading();
@@ -871,10 +866,11 @@ async function applyBinaryResult(tab: FileTabState, result: AnalysisSummary): Pr
 	}
 
 	clearAllTabContent();
+	updateTabsForResult(result);
 	const fatArchs = result.overview?.fatArchs as FatArchInfo[] | undefined;
 	if (fatArchs) populateArchSelector(fatArchs);
 	else archSelector.classList.add("hidden");
-	await loadTabData(tab.currentSectionTab);
+	await switchSectionTab(tab.currentSectionTab);
 }
 
 async function handleBinaryChange(): Promise<void> {

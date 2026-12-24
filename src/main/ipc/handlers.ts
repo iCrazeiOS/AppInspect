@@ -17,6 +17,7 @@ import type { AnalysisResult, AppSettings } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
 import type { SearchableSection } from "../analysis/orchestrator";
 import { AnalysisSession, Comparisons, isSupportedFile } from "../analysis/orchestrator";
+import { sectionAvailability } from "../analysis/section-availability";
 import { buildHeaders } from "../export/headers";
 import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
@@ -32,8 +33,9 @@ function sanitizeBigInts<T>(obj: T): T {
 	return JSON.parse(JSON.stringify(obj, bigintReplacer)) as T;
 }
 
-function summarise({ overview, headers, hooks, electron }: AnalysisResult): AnalysisSummary {
-	return sanitizeBigInts({ overview, headers, hooks, electron });
+function summarise(result: AnalysisResult): AnalysisSummary {
+	const { overview, headers, hooks, electron } = result;
+	return sanitizeBigInts({ overview, headers, hooks, electron, availableSections: sectionAvailability(result) });
 }
 
 const sessions = new Map<string, AnalysisSession>();
