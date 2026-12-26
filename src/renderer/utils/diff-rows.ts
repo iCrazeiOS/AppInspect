@@ -26,7 +26,7 @@ import {
 } from "../../shared/diff-format";
 import { formatCount, formatSize } from "../../shared/format";
 import type { SectionName } from "../../shared/ipc-types";
-import { binaryTypeBadge } from "./cross-binary-search";
+import { binaryTypeLabel } from "./format";
 
 /** Lists longer than this start closed, so that they do not bury what follows. */
 const MAX_OPEN_ITEMS = 100;
@@ -185,7 +185,7 @@ export function groupDiff(diff: VersionDiff): DiffGroup[] {
 			const value = [formatSize(size), ...architectures].join(", ");
 			unmatched.push({
 				change: next ? "added" : "removed",
-				kind: binaryTypeBadge(type).toLowerCase(),
+				kind: binaryTypeLabel(type).toLowerCase(),
 				name: path,
 				[next ? "after" : "before"]: value
 			});
@@ -197,7 +197,7 @@ export function groupDiff(diff: VersionDiff): DiffGroup[] {
 		}
 		const slices = arch && (arch.old === arch.new ? arch.new : `${arch.old} → ${arch.new}`);
 		add(`binary-${index}`, name, binary.sections, {
-			details: [binaryTypeBadge(type), ...(slices ? [slices] : [])],
+			details: [binaryTypeLabel(type), ...(slices ? [slices] : [])],
 			...(path === name ? {} : { place: path }),
 			notes: binaryNotes(binary)
 		});

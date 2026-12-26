@@ -1,0 +1,115 @@
+/* ── File browser (fb-) ── */
+.fb-tree {
+  user-select: text;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.fb-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  /* The left padding is set by how deep the file is */
+  padding: var(--space-xs) var(--space-s);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fb-tree-row--focus {
+  background-color: var(--hover);
+}
+
+.fb-tree-toggle {
+  flex-shrink: 0;
+  width: 10px;
+  color: var(--text-muted);
+}
+
+.fb-tree-icon {
+  flex-shrink: 0;
+  width: 16px;
+}
+
+.fb-tree-name {
+  min-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fb-tree-meta {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-s);
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fb-tree-size,
+.fb-tree-modified {
+  min-width: 48px;
+  text-align: right;
+}
+
+.fb-preview-header {
+  flex-shrink: 0;
+}
+
+.fb-preview-path {
+  overflow-wrap: anywhere;
+}
+
+.fb-preview-notices {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-s);
+}
+
+.fb-preview-notices:empty {
+  display: none;
+}
+
+.fb-preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.fb-preview-body > .code {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* The padding is part of the zoom maths: see IMAGE_STAGE_PADDING. */
+.fb-image-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: max-content;
+  height: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 16px;
+}
+
+.fb-image {
+  flex: 0 0 auto;
+  visibility: hidden;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.fb-image--ready {
+  visibility: visible;
+}
+
+.fb-zoom-label {
+  min-width: 60px;
+  font-variant-numeric: tabular-nums;
+}

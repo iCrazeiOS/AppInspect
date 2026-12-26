@@ -5,30 +5,38 @@
 
 import type {
 	AsarEntry,
-	ElectronAsarIntegrity,
 	ElectronFuse,
 	ElectronFuseState,
 	ElectronInfo,
 	ElectronIntegrityIssue,
 	PlistValue
 } from "../../shared/types";
-import { EmptyState, FileBrowser } from "../components";
+import {
+	buildBadge,
+	buildButton,
+	buildCard,
+	buildEmptyState,
+	buildKV,
+	buildStats,
+	copyItems,
+	FileBrowser,
+	Segmented,
+	selectFile,
+	type Tone
+} from "../components";
 import { showToast } from "../components/toast";
 import { announce, takePendingTarget } from "../navigation";
-import { getSearchState, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
-import { copyText } from "../utils/clipboard";
-import { el } from "../utils/dom";
+import { el, revealJump } from "../utils/dom";
 import type { FileBadge } from "../utils/file-browser";
-import { ancestorPaths } from "../utils/file-browser";
-import { formatCount, formatSize, plural } from "../utils/format";
+import { countTitle, formatCount, formatSize, plural } from "../utils/format";
 
 type ElectronView = "files" | "package";
 
-const FUSE_STATE_CLASS: Record<ElectronFuseState, string> = {
-	enabled: "el-fuse-state--enabled",
-	disabled: "el-fuse-state--disabled",
-	removed: "el-fuse-state--removed"
+const FUSE_STATES: Record<ElectronFuseState, { label: string; tone?: Tone }> = {
+	enabled: { label: "Enabled", tone: "green" },
+	disabled: { label: "Disabled", tone: "yellow" },
+	removed: { label: "Removed" }
 };
 
 const INTEGRITY_FUSE = "EnableEmbeddedAsarIntegrityValidation";
@@ -43,10 +51,10 @@ function integrityEnforced(info: ElectronInfo): boolean {
 
 function integrityBadge(info: ElectronInfo): HTMLElement | null {
 	if (!info.integrity) return null;
-	if (!info.integrity.valid) return el("span", "el-badge el-badge--bad", "Header hash mismatch");
+	if (!info.integrity.valid) return buildBadge("Header hash mismatch", "red");
 	return integrityEnforced(info)
-		? el("span", "el-badge el-badge--ok", "Header hash verified")
-		: el("span", "el-badge el-badge--warn", "Header hash matches (not enforced)");
+		? buildBadge("Header hash verified", "green")
+		: buildBadge("Header hash matches (not enforced)", "yellow");
 }
 
 // ── Value formatting ──
@@ -69,22 +77,6 @@ function textValue(value: PlistValue | undefined): string | undefined {
 }
 
 // ── Card builders ──
-
-function buildCard(title: string, ...children: HTMLElement[]): HTMLElement {
-	const card = el("div", "el-card");
-	card.appendChild(el("h3", "el-card-title", title));
-	const body = el("div", "el-card-body");
-	for (const child of children) body.appendChild(child);
-	card.appendChild(body);
-	return card;
-}
-
-function buildKV(label: string, value: string, mono = false): HTMLElement {
-	const row = el("div", "el-kv");
-	row.appendChild(el("span", "el-kv-label", label));
-	row.appendChild(el("span", mono ? "el-kv-value el-kv-value--mono" : "el-kv-value", value));
-	return row;
-}
 
 function buildPackageCard(info: ElectronInfo): HTMLElement | null {
 	const pkg = info.packageJson;
@@ -109,49 +101,47 @@ function buildPackageCard(info: ElectronInfo): HTMLElement | null {
 }
 
 function buildFusesCard(fuses: ElectronFuse[]): HTMLElement {
-	const rows: HTMLElement[] = [];
-	for (const fuse of fuses) {
-		const row = el("div", "el-fuse-row");
-		row.appendChild(el("span", "el-fuse-name", fuse.name));
-		row.appendChild(el("span", `el-fuse-state ${FUSE_STATE_CLASS[fuse.state]}`, fuse.state));
-		rows.push(row);
-	}
-	if (rows.length === 0) rows.push(el("p", "el-muted", "No fuse wire found."));
-	return buildCard(`${plural(fuses.length, "Fuse")} (${fuses.length})`, ...rows);
+	const rows = fuses.map((fuse) => {
+		const row = buildKV(fuse.name, buildBadge(FUSE_STATES[fuse.state].label, FUSE_STATES[fuse.state].tone));
+		row.dataset.jump = fuse.name;
+		return row;
+	});
+	if (rows.length === 0) rows.push(el("p", "note", "No fuse wire found."));
+	return buildCard(countTitle(fuses.length, "Fuse"), ...rows);
 }
 
-function buildIntegrityCard(integrity: ElectronAsarIntegrity, enforced: boolean): HTMLElement {
-	const status = el("div", "el-kv");
-	status.appendChild(el("span", "el-kv-label", "Status"));
-	status.appendChild(
-		el(
-			"span",
-			integrity.valid ? "el-badge el-badge--ok" : "el-badge el-badge--bad",
-			integrity.valid ? "Header matches" : "Header mismatch"
-		)
-	);
-
-	const enforcedRow = el("div", "el-kv");
-	enforcedRow.appendChild(el("span", "el-kv-label", "Enforced"));
-	enforcedRow.appendChild(
-		el(
-			"span",
-			enforced ? "el-badge el-badge--ok" : "el-badge el-badge--warn",
-			enforced ? "Yes" : "No (fuse disabled)"
-		)
-	);
-
-	const card = buildCard(
-		"ASAR integrity",
-		buildKV("Algorithm", integrity.algorithm),
-		buildKV("Expected", integrity.expected, true),
-		buildKV("Actual", integrity.actual, true),
-		status,
-		enforcedRow,
-		el("p", "el-muted", HEADER_ONLY_NOTE)
-	);
-	card.classList.add("el-card--integrity");
+function buildIntegrityCard(...rows: HTMLElement[]): HTMLElement {
+	const card = buildCard("ASAR integrity", ...rows, el("p", "note", HEADER_ONLY_NOTE));
+	card.dataset.jump = "integrity";
 	return card;
+}
+
+/** What is known of the archive's integrity: the comparison, or why there is none. */
+function buildIntegrityCards(info: ElectronInfo): HTMLElement[] {
+	const { integrity, integrityIssue } = info;
+	const isEnforced = integrityEnforced(info);
+	return [
+		...(integrity
+			? [
+					buildIntegrityCard(
+						buildKV("Algorithm", integrity.algorithm),
+						buildKV("Expected", integrity.expected),
+						buildKV("Actual", integrity.actual),
+						buildKV(
+							"Status",
+							integrity.valid
+								? buildBadge("Header matches", "green")
+								: buildBadge("Header mismatch", "red")
+						),
+						buildKV(
+							"Enforced",
+							isEnforced ? buildBadge("Yes", "green") : buildBadge("No (fuse disabled)", "yellow")
+						)
+					)
+				]
+			: []),
+		...(integrityIssue ? [buildIntegrityCard(el("p", "note", integrityIssueLabel(integrityIssue)))] : [])
+	];
 }
 
 /** Describe why the Info.plist entry could not be compared with the header hash. */
@@ -166,99 +156,65 @@ function integrityIssueLabel(issue: ElectronIntegrityIssue): string {
 	}
 }
 
-function buildIntegrityIssueCard(issue: ElectronIntegrityIssue): HTMLElement {
-	const card = buildCard(
-		"ASAR integrity",
-		el("p", "el-muted", integrityIssueLabel(issue)),
-		el("p", "el-muted", HEADER_ONLY_NOTE)
-	);
-	card.classList.add("el-card--integrity");
-	return card;
-}
-
 function buildDependencyCard(singular: string, pluralForm: string, value: PlistValue | undefined): HTMLElement | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const entries = Object.entries(value);
 	if (entries.length === 0) return null;
-	const rows = entries.map(([name, version]) => buildKV(name, textValue(version) ?? "—", true));
-	return buildCard(`${plural(entries.length, singular, pluralForm)} (${entries.length})`, ...rows);
+	const rows = entries.map(([name, version]) => buildKV(name, textValue(version) ?? "—"));
+	return buildCard(countTitle(entries.length, singular, pluralForm), ...rows);
 }
 
 function buildPathCard(title: string, paths: string[], onOpen: (path: string) => void): HTMLElement {
-	if (paths.length === 0) return buildCard(plural(0, title), el("p", "el-muted", "None."));
 	const rows = paths.map((path) => {
-		const button = el("button", "el-path-btn", path);
-		button.title = path;
-		button.addEventListener("click", () => onOpen(path));
-		return button;
+		const link = el("button", "link mono", path);
+		link.type = "button";
+		link.title = path;
+		link.dataset.jump = path;
+		link.addEventListener("click", () => onOpen(path));
+		return link;
 	});
-	return buildCard(`${plural(paths.length, title)} (${paths.length})`, ...rows);
-}
-
-function buildMissingArchive(info: ElectronInfo): HTMLElement {
-	const wrap = el("div", "el-fallback");
-	const empty = new EmptyState({
-		icon: "\u{1F4E6}",
-		message: info.appPath
-			? "This Electron bundle ships an unpacked app directory instead of app.asar. " +
-				"Security checks ran against the directory, but the archive file browser is unavailable."
-			: "No readable app.asar was found in this Electron bundle. The archive may be missing " + "or malformed."
-	});
-	empty.mount(wrap);
-
-	const cards = el("div", "el-cards");
-	const packageCard = buildPackageCard(info);
-	if (packageCard) cards.appendChild(packageCard);
-
-	const fuses = Array.isArray(info.fuses) ? info.fuses : [];
-	if (fuses.length > 0) cards.appendChild(buildFusesCard(fuses));
-	if (info.integrity) cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
-	if (info.integrityIssue) cards.appendChild(buildIntegrityIssueCard(info.integrityIssue));
-	if (cards.childElementCount > 0) wrap.appendChild(cards);
-
-	return wrap;
+	return buildCard(countTitle(paths.length, title), ...(rows.length > 0 ? rows : [el("p", "note", "None.")]));
 }
 
 // ── Package view ──
 
-function renderPackageView(container: HTMLElement, info: ElectronInfo, onOpenPath: (path: string) => void): void {
-	const cards = el("div", "el-cards");
+function buildPackageView(info: ElectronInfo, onOpenPath: (path: string) => void): HTMLElement {
+	const cards = el("div", "card-grid");
 	const pkg = info.packageJson;
+	const present = (card: HTMLElement | null): HTMLElement[] => (card ? [card] : []);
+
+	cards.append(
+		...present(buildPackageCard(info)),
+		...present(buildDependencyCard("Dependency", "Dependencies", pkg?.dependencies)),
+		...present(buildDependencyCard("Optional dependency", "Optional dependencies", pkg?.optionalDependencies)),
+		...present(buildDependencyCard("Dev dependency", "Dev dependencies", pkg?.devDependencies)),
+		buildFusesCard(info.fuses),
+		...buildIntegrityCards(info),
+		buildPathCard("Source map", info.sourceMaps, onOpenPath),
+		buildPathCard("Native addon", info.nativeAddons, onOpenPath)
+	);
+	const view = el("div", "tab-view el-package");
+	if (!pkg) view.appendChild(el("p", "note", "No package.json found in app.asar."));
+	view.appendChild(cards);
+	return view;
+}
+
+function buildMissingArchive(info: ElectronInfo): HTMLElement[] {
+	const cards = el("div", "card-grid");
 	const packageCard = buildPackageCard(info);
-
-	if (packageCard) {
-		cards.appendChild(packageCard);
-	} else {
-		const empty = el("div", "el-package-empty");
-		new EmptyState({
+	if (packageCard) cards.appendChild(packageCard);
+	if (info.fuses.length > 0) cards.appendChild(buildFusesCard(info.fuses));
+	cards.append(...buildIntegrityCards(info));
+	return [
+		buildEmptyState({
 			icon: "\u{1F4E6}",
-			message: "No package.json found in app.asar."
-		}).mount(empty);
-		cards.appendChild(empty);
-	}
-
-	if (pkg) {
-		const dependencies = buildDependencyCard("Dependency", "Dependencies", pkg.dependencies);
-		if (dependencies) cards.appendChild(dependencies);
-		const optional = buildDependencyCard("Optional dependency", "Optional dependencies", pkg.optionalDependencies);
-		if (optional) cards.appendChild(optional);
-		const dev = buildDependencyCard("Dev dependency", "Dev dependencies", pkg.devDependencies);
-		if (dev) cards.appendChild(dev);
-	}
-
-	const fuses = Array.isArray(info.fuses) ? info.fuses : [];
-	cards.appendChild(buildFusesCard(fuses));
-
-	if (info.integrity) cards.appendChild(buildIntegrityCard(info.integrity, integrityEnforced(info)));
-	if (info.integrityIssue) cards.appendChild(buildIntegrityIssueCard(info.integrityIssue));
-
-	const sourceMaps = Array.isArray(info.sourceMaps) ? info.sourceMaps : [];
-	cards.appendChild(buildPathCard("Source map", sourceMaps, onOpenPath));
-
-	const nativeAddons = Array.isArray(info.nativeAddons) ? info.nativeAddons : [];
-	cards.appendChild(buildPathCard("Native addon", nativeAddons, onOpenPath));
-
-	container.appendChild(cards);
+			message: info.appPath
+				? "This Electron bundle ships an unpacked app directory instead of app.asar. " +
+					"Security checks ran against the directory, but the archive file browser is unavailable."
+				: "No readable app.asar was found in this Electron bundle. The archive may be missing or malformed."
+		}),
+		cards
+	];
 }
 
 // ── Main render ──
@@ -269,204 +225,153 @@ export function renderElectron(
 	sessionId: string = ""
 ): void {
 	container.innerHTML = "";
-	container.classList.add("fb-container");
 
 	if (!data?.info) {
-		new EmptyState({
-			icon: "\u{1F4E6}",
-			message: "No Electron data available for this bundle."
-		}).mount(container);
+		container.appendChild(
+			buildEmptyState({ icon: "\u{1F4E6}", message: "No Electron data available for this bundle." })
+		);
 		return;
 	}
 
-	const info = data.info;
-	const files = Array.isArray(data.files) ? data.files : [];
-	const sourceMaps = Array.isArray(info.sourceMaps) ? info.sourceMaps : [];
+	const { info, files } = data;
 
-	const wrapper = el("div", "fb-wrapper");
-
-	// ── Summary strip ──
-	const summary = el("div", "fb-summary");
-	const stat = (value: string, label: string): HTMLElement => {
-		const item = el("div", "fb-stat");
-		item.appendChild(el("span", "fb-stat-value", value));
-		item.appendChild(el("span", "fb-stat-label", label));
-		return item;
-	};
-
-	summary.appendChild(
-		stat(
-			formatCount(info.fileCount, "file"),
-			info.asarSize != null ? formatSize(info.asarSize) : "Archive size unknown"
-		)
+	// ── Summary ──
+	const stats = buildStats(
+		{ value: info.fileCount, label: plural(info.fileCount, "File") },
+		{ value: info.asarSize != null ? formatSize(info.asarSize) : "Unknown", label: "Archive size" },
+		{ value: info.unpackedCount, label: plural(info.unpackedCount, "Unpacked file") },
+		{ value: info.sourceMaps.length, label: plural(info.sourceMaps.length, "Source map") }
 	);
-	summary.appendChild(stat(String(info.unpackedCount), plural(info.unpackedCount, "Unpacked file")));
-	summary.appendChild(stat(String(sourceMaps.length), plural(sourceMaps.length, "Source map")));
+	const badge = integrityBadge(info);
+	if (info.electronVersion) stats.appendChild(buildBadge(`Electron ${info.electronVersion}`, "accent"));
+	if (badge) stats.appendChild(badge);
 
-	const badges = el("div", "fb-summary-badges");
-	if (info.electronVersion) {
-		badges.appendChild(el("span", "el-badge el-badge--version", `Electron ${info.electronVersion}`));
-	}
-	if (info.integrity) {
-		const badge = integrityBadge(info);
-		if (badge) badges.appendChild(badge);
-	}
-	if (badges.childElementCount > 0) summary.appendChild(badges);
-	wrapper.appendChild(summary);
-
-	if (!info.asarPath) {
-		wrapper.appendChild(buildMissingArchive(info));
-		container.appendChild(wrapper);
-		return;
-	}
-
-	// ── View toggle ──
-	const toggle = el("div", "el-view-toggle");
-	const filesBtn = el("button", "el-toggle-btn", "Files");
-	const packageBtn = el("button", "el-toggle-btn", "Package");
-	const exportBtn = el("button", "el-toggle-btn el-toggle-btn--export", "Export");
-	exportBtn.title = "Extract every file in app.asar to a folder";
-	exportBtn.addEventListener("click", async () => {
-		if (!sessionId || exportBtn.disabled) return;
-		exportBtn.disabled = true;
-		exportBtn.textContent = "Exporting…";
-		try {
-			const result = await window.api.exportAsar(sessionId);
-			if (result.success) {
-				const skipped = result.skipped ?? 0;
-				showToast(
-					`Exported ${formatCount(result.files ?? 0, "file")} to ${result.path}` +
-						(skipped > 0 ? ` (${formatCount(skipped, "entry", "entries")} skipped)` : ""),
-					skipped > 0 ? "warning" : "success"
-				);
-			}
-		} catch (err) {
-			console.error("[AppInspect] ASAR export failed:", err);
-			showToast("ASAR export failed", "error");
-		} finally {
-			exportBtn.disabled = false;
-			exportBtn.textContent = "Export";
-		}
-	});
-	toggle.appendChild(filesBtn);
-	toggle.appendChild(packageBtn);
-	toggle.appendChild(exportBtn);
-	wrapper.appendChild(toggle);
-
-	const content = el("div", "el-content");
-	wrapper.appendChild(content);
+	const wrapper = el("div", "tab-view");
+	wrapper.appendChild(stats);
 	container.appendChild(wrapper);
 
-	let view: ElectronView = getTabState<ElectronView>(sessionId, "electron", "view") ?? "files";
-
-	function show(next: ElectronView): void {
-		view = next;
-		setTabState(sessionId, "electron", "view", next);
-		filesBtn.classList.toggle("el-toggle-btn--active", next === "files");
-		packageBtn.classList.toggle("el-toggle-btn--active", next === "package");
-		content.innerHTML = "";
-		if (next === "files") renderFilesView(content);
-		else renderPackageView(content, info, openPathFromPackage);
+	if (!info.asarPath) {
+		wrapper.append(...buildMissingArchive(info));
+		return;
 	}
 
-	filesBtn.addEventListener("click", () => show("files"));
-	packageBtn.addEventListener("click", () => show("package"));
+	// ── Views ──
+	const exportBtn = buildButton(
+		"Export archive",
+		async () => {
+			exportBtn.disabled = true;
+			exportBtn.textContent = "Exporting\u2026";
+			try {
+				const result = await window.api.exportAsar(sessionId);
+				if (result.success) {
+					const skipped = result.skipped ?? 0;
+					showToast(
+						`Exported ${formatCount(result.files ?? 0, "file")} to ${result.path}` +
+							(skipped > 0 ? ` (${formatCount(skipped, "entry", "entries")} skipped)` : ""),
+						skipped > 0 ? "warning" : "success"
+					);
+				}
+			} catch (err) {
+				console.error("[AppInspect] ASAR export failed:", err);
+				showToast("ASAR export failed", "error");
+			} finally {
+				exportBtn.disabled = false;
+				exportBtn.textContent = "Export archive";
+			}
+		},
+		{ variant: "accent", title: "Extract every file in app.asar to a folder" }
+	);
+	exportBtn.classList.add("spacer");
 
-	function openPathFromPackage(path: string): void {
-		const saved = getTabState<string[]>(sessionId, "electron", "expanded");
-		const expanded = new Set<string>(Array.isArray(saved) ? saved : []);
-		for (const ancestor of ancestorPaths(path)) expanded.add(ancestor);
-		setTabState(sessionId, "electron", "expanded", [...expanded]);
-		setTabState(sessionId, "electron", "selected", path);
-		// Drop any filter so the jump target is visible in the recreated tree.
-		saveSearchState(sessionId, "electron", "", false, getSearchState(sessionId, "electron")?.caseSensitive);
+	const content = el("div");
+	const views = new Segmented<ElectronView>(
+		[
+			{ value: "files", label: "Files" },
+			{ value: "package", label: "Package" }
+		],
+		"files",
+		show
+	);
+	const toolbar = el("div", "toolbar");
+	toolbar.append(views.element, exportBtn);
+	wrapper.append(toolbar, content);
+
+	function openFile(path: string): void {
+		selectFile(sessionId, "electron", path);
 		show("files");
 	}
 
-	function renderFilesView(target: HTMLElement): void {
-		new FileBrowser<AsarEntry>({
+	let browser: FileBrowser<AsarEntry> | null = null;
+
+	function show(view: ElectronView): void {
+		views.select(view);
+		setTabState(sessionId, "electron", "view", view);
+		const isFiles = view === "files";
+		// The file browser fills the panel; the cards are as long as they need to be
+		wrapper.classList.toggle("tab-view--fill", isFiles);
+		content.classList.toggle("fill", isFiles);
+		content.replaceChildren();
+		if (isFiles) {
+			browser = buildBrowser();
+			browser.mount(content);
+		} else {
+			content.appendChild(buildPackageView(info, openFile));
+		}
+	}
+
+	function buildBrowser(): FileBrowser<AsarEntry> {
+		return new FileBrowser<AsarEntry>({
 			entries: files,
 			sessionId,
 			stateKey: "electron",
 			widthKey: "electron-tree",
-			preview: {
-				read: (path, maxBytes, includeImage) => window.api.readAsarFile(sessionId, path, maxBytes, includeImage)
-			},
+			readPreview: (path, maxBytes, includeImage) =>
+				window.api.readAsarFile(sessionId, path, maxBytes, includeImage),
 			onOpen: (entry) => window.api.openAsarFile(sessionId, entry.path),
 			badges: (entry) => {
 				const entryBadges: FileBadge[] = [];
-				if (entry.unpacked) entryBadges.push({ label: "unpacked", tone: "unpacked" });
-				if (entry.link) {
-					entryBadges.push({
-						label: "link",
-						tone: "link",
-						title: `Links to ${entry.link}`
-					});
-				}
-				if (entry.executable) entryBadges.push({ label: "executable", tone: "exec" });
+				if (entry.unpacked) entryBadges.push({ label: "Unpacked", tone: "yellow" });
+				if (entry.link) entryBadges.push({ label: "Link", tone: "purple", title: `Links to ${entry.link}` });
+				if (entry.executable) entryBadges.push({ label: "Executable", tone: "green" });
 				return entryBadges;
 			},
 			contextMenu: (entry) => [
-				{ label: "Copy path", action: () => copyText(entry.path, "Copied path") },
-				{ label: "Copy name", action: () => copyText(entry.name, "Copied name") },
+				...copyItems(["path", entry.path], ["name", entry.name]),
 				...(entry.isDirectory
 					? []
-					: [
-							{
-								label: "Open file",
-								action: () => window.api.openAsarFile(sessionId, entry.path)
-							}
-						])
+					: [{ label: "Open file", action: () => window.api.openAsarFile(sessionId, entry.path) }])
 			],
 			emptyMessage: "This archive is empty."
-		}).mount(target);
-	}
-
-	const target = takePendingTarget(sessionId, "electron");
-	if (target?.kind === "electron") {
-		if (target.path) {
-			const expanded = new Set<string>(getTabState<string[]>(sessionId, "electron", "expanded") ?? []);
-			for (const ancestor of ancestorPaths(target.path)) expanded.add(ancestor);
-			setTabState(sessionId, "electron", "expanded", [...expanded]);
-			setTabState(sessionId, "electron", "selected", target.path);
-			saveSearchState(sessionId, "electron", "", false, getSearchState(sessionId, "electron")?.caseSensitive);
-			view = "files";
-		} else {
-			view = "package";
-		}
-		setTabState(sessionId, "electron", "view", view);
-	}
-
-	show(view);
-
-	if (target?.kind === "electron") {
-		requestAnimationFrame(() => {
-			const flash = (node: Element | null): void => {
-				if (!(node instanceof HTMLElement)) return;
-				node.scrollIntoView({ block: "center" });
-				node.classList.add("el-jump");
-				setTimeout(() => node.classList.remove("el-jump"), 1600);
-			};
-
-			if (target.fuse) {
-				const name = Array.from(content.querySelectorAll<HTMLElement>(".el-fuse-name")).find(
-					(node) => node.textContent === target.fuse
-				);
-				flash(name?.closest(".el-fuse-row") ?? name ?? null);
-				announce(name ? `Opened fuse ${target.fuse} in Electron` : "Fuse not found");
-			} else if (target.sourceMap) {
-				const button = Array.from(content.querySelectorAll<HTMLElement>(".el-path-btn")).find(
-					(node) => node.textContent === target.sourceMap
-				);
-				flash(button ?? null);
-				announce(button ? "Opened source map in Electron" : "Source map not found");
-			} else if (!target.path) {
-				flash(content.querySelector(".el-card--integrity"));
-				announce("Opened ASAR integrity in Electron");
-			} else {
-				content.querySelector<HTMLElement>(".fb-tree-row--selected")?.scrollIntoView({ block: "center" });
-				announce("Opened file in Electron");
-			}
 		});
 	}
+
+	// ── Cross-tab jump from a Security finding ──
+	const target = takePendingTarget(sessionId, "electron");
+	if (target?.kind !== "electron") {
+		show(getTabState<ElectronView>(sessionId, "electron", "view") ?? "files");
+		return;
+	}
+
+	if (target.path) {
+		openFile(target.path);
+		requestAnimationFrame(() => {
+			browser?.revealSelection();
+			announce("Opened file in Electron");
+		});
+		return;
+	}
+
+	show("package");
+	requestAnimationFrame(() => {
+		const [key, name] = target.fuse
+			? [target.fuse, `fuse ${target.fuse}`]
+			: target.sourceMap
+				? [target.sourceMap, "source map"]
+				: ["integrity", "ASAR integrity"];
+		const element = Array.from(content.querySelectorAll<HTMLElement>("[data-jump]")).find(
+			(node) => node.dataset.jump === key
+		);
+		if (element) revealJump(element);
+		announce(element ? `Opened ${name} in Electron` : `Could not find ${name}`);
+	});
 }

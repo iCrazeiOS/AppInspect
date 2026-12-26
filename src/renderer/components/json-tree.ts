@@ -4,9 +4,11 @@
 
 import { getTabState, setTabState } from "../tab-state";
 import { makeCopyable } from "../utils/clipboard";
+import { el } from "../utils/dom";
+import { caret } from "./elements";
 
 /** Persistence handle so a tree's expanded nodes survive a re-render. */
-export interface JsonTreeState {
+interface JsonTreeState {
 	sessionId: string;
 	tabId: string;
 	field?: string;
@@ -38,8 +40,7 @@ export class JsonTree {
 	}
 
 	mount(container: HTMLElement): void {
-		this.root = document.createElement("div");
-		this.root.className = "jt-root";
+		this.root = el("div", "jt-root");
 		container.appendChild(this.root);
 	}
 
@@ -74,124 +75,60 @@ export class JsonTree {
 	}
 
 	private buildNode(key: string, value: unknown, depth: number, path: string): HTMLElement {
-		const isExpandable = value !== null && typeof value === "object";
-
-		const wrapper = document.createElement("div");
-		wrapper.className = "jt-node";
+		const wrapper = el("div");
 		wrapper.style.paddingLeft = `${depth * 16}px`;
+		const line = el("div", "jt-line");
+		const toggle = el("span", "jt-toggle");
+		line.appendChild(toggle);
+		wrapper.appendChild(line);
+		let isMatch = false;
 
-		const line = document.createElement("div");
-		line.className = "jt-line";
-		let matched = false;
+		/** Append a key or value, marked when it matches the search. */
+		const append = (className: string, text: string, searched: string): void => {
+			const element = el("span", className, text);
+			if (this.matcher?.(searched)) {
+				element.classList.add("match");
+				isMatch = true;
+			}
+			line.appendChild(element);
+		};
 
-		if (isExpandable) {
-			const toggle = document.createElement("span");
-			toggle.className = "jt-toggle";
-			const expanded = this.overrides[path] ?? depth < JsonTree.MAX_AUTO_EXPAND_DEPTH;
-			toggle.textContent = expanded ? "\u25BC" : "\u25B6";
-			toggle.addEventListener("click", (e) => {
-				e.stopPropagation();
-				const children = wrapper.querySelector(".jt-children") as HTMLElement | null;
-				if (!children) return;
-				const isOpen = children.style.display !== "none";
-				children.style.display = isOpen ? "none" : "block";
-				toggle.textContent = isOpen ? "\u25B6" : "\u25BC";
-				this.overrides[path] = !isOpen;
+		if (key !== "root") {
+			this.nodeCount++;
+			append("jt-key", key, key);
+			line.appendChild(el("span", "jt-colon", ": "));
+		}
+
+		if (value !== null && typeof value === "object") {
+			line.appendChild(
+				el("span", "note", Array.isArray(value) ? `Array(${value.length})` : `{${Object.keys(value).length}}`)
+			);
+			const isExpanded = this.overrides[path] ?? depth < JsonTree.MAX_AUTO_EXPAND_DEPTH;
+			const children = el("div", isExpanded ? undefined : "hidden");
+			// Object.entries gives an array's indexes as its keys
+			for (const [childKey, child] of Object.entries(value)) {
+				children.appendChild(this.buildNode(childKey, child, depth + 1, `${path}\u0000${childKey}`));
+			}
+			wrapper.appendChild(children);
+
+			toggle.classList.add("jt-toggle--active");
+			toggle.textContent = caret(isExpanded);
+			toggle.addEventListener("click", () => {
+				const isOpen = !children.classList.toggle("hidden");
+				toggle.textContent = caret(isOpen);
+				this.overrides[path] = isOpen;
 				this.persistOverrides();
 			});
-			line.appendChild(toggle);
 		} else {
-			const spacer = document.createElement("span");
-			spacer.className = "jt-toggle-spacer";
-			line.appendChild(spacer);
-		}
-
-		// Key label
-		if (key !== "root") {
-			const keyEl = document.createElement("span");
-			keyEl.className = "jt-key";
-			keyEl.textContent = key;
-			this.nodeCount++;
-			if (this.matcher?.(key)) {
-				keyEl.classList.add("jt-highlight");
-				matched = true;
-			}
-			line.appendChild(keyEl);
-
-			const colon = document.createElement("span");
-			colon.className = "jt-colon";
-			colon.textContent = ": ";
-			line.appendChild(colon);
-		}
-
-		if (!isExpandable) {
-			const valEl = document.createElement("span");
-			valEl.className = this.getValueClass(value);
-			valEl.textContent = this.formatValue(value);
-			if (this.matcher?.(String(value))) {
-				valEl.classList.add("jt-highlight");
-				matched = true;
-			}
-			line.appendChild(valEl);
-
+			append(`jt-${value == null ? "null" : typeof value}`, this.formatValue(value), String(value));
 			makeCopyable(line, () => String(value));
-		} else {
-			// Show type summary
-			const summary = document.createElement("span");
-			summary.className = "jt-summary";
-			if (Array.isArray(value)) {
-				summary.textContent = `Array(${value.length})`;
-			} else {
-				summary.textContent = `{${Object.keys(value as object).length}}`;
-			}
-			line.appendChild(summary);
 		}
 
-		if (matched) this.matchCount++;
-		wrapper.appendChild(line);
-
-		// Children
-		if (isExpandable) {
-			const children = document.createElement("div");
-			children.className = "jt-children";
-			const expanded = this.overrides[path] ?? depth < JsonTree.MAX_AUTO_EXPAND_DEPTH;
-			children.style.display = expanded ? "block" : "none";
-
-			if (Array.isArray(value)) {
-				for (let i = 0; i < value.length; i++) {
-					children.appendChild(this.buildNode(String(i), value[i], depth + 1, `${path}\u0000${i}`));
-				}
-			} else {
-				const obj = value as Record<string, unknown>;
-				for (const k of Object.keys(obj)) {
-					children.appendChild(this.buildNode(k, obj[k], depth + 1, `${path}\u0000${k}`));
-				}
-			}
-
-			wrapper.appendChild(children);
-		}
-
+		if (isMatch) this.matchCount++;
 		return wrapper;
 	}
 
-	private getValueClass(value: unknown): string {
-		if (value === null || value === undefined) return "jt-val jt-null";
-		switch (typeof value) {
-			case "string":
-				return "jt-val jt-string";
-			case "number":
-				return "jt-val jt-number";
-			case "boolean":
-				return "jt-val jt-boolean";
-			default:
-				return "jt-val";
-		}
-	}
-
 	private formatValue(value: unknown): string {
-		if (value === null) return "null";
-		if (value === undefined) return "undefined";
-		if (typeof value === "string") return `"${value}"`;
-		return String(value);
+		return typeof value === "string" ? `"${value}"` : String(value);
 	}
 }

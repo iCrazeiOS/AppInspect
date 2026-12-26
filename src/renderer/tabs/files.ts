@@ -5,15 +5,13 @@
  */
 
 import type { FileEntry } from "../../shared/types";
-import { FileBrowser } from "../components";
+import { buildStats, copyItems, FileBrowser, selectFile } from "../components";
 import { announce, takePendingTarget } from "../navigation";
 import { getSearchState, saveSearchState } from "../search-state";
-import { getTabState, setTabState } from "../tab-state";
-import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import type { FileBadge } from "../utils/file-browser";
 import { treeTotals } from "../utils/file-browser";
-import { formatCount, formatSize } from "../utils/format";
+import { formatSize, plural } from "../utils/format";
 import { collectTreePaths, matchTreePath } from "../utils/security-references";
 
 function classifyFile(entry: FileEntry): FileBadge[] {
@@ -21,18 +19,18 @@ function classifyFile(entry: FileEntry): FileBadge[] {
 	const path = entry.path;
 
 	if (entry.isDirectory && name.endsWith(".framework")) {
-		return [{ tone: "framework", title: "Framework" }];
+		return [{ tone: "purple", title: "Framework" }];
 	}
-	if (name.endsWith(".plist")) return [{ tone: "plist", title: "Property list" }];
+	if (name.endsWith(".plist")) return [{ tone: "green", title: "Property list" }];
 	if (name.endsWith(".mobileprovision")) {
-		return [{ tone: "provision", title: "Provisioning profile" }];
+		return [{ tone: "orange", title: "Provisioning profile" }];
 	}
 
 	// Mach-O heuristic: no extension in .app root or inside Frameworks/
 	if (!entry.isDirectory && !name.includes(".")) {
 		const normalised = path.replaceAll("\\", "/");
 		if (/\.app\/[^/]*$/.test(normalised) || /Frameworks\//.test(normalised)) {
-			return [{ tone: "binary", title: "Mach-O binary" }];
+			return [{ tone: "accent", title: "Mach-O binary" }];
 		}
 	}
 
@@ -45,33 +43,18 @@ function folderLabel(platform: string): string {
 	return "Show in Explorer";
 }
 
-/** Ancestor paths of a tree path, preserving its native separator. */
-function treeAncestors(path: string): string[] {
-	const separator = path.includes("\\") ? "\\" : "/";
-	const segments = path.split(separator);
-	const ancestors: string[] = [];
-	for (let i = 1; i < segments.length; i++) {
-		const ancestor = segments.slice(0, i).join(separator);
-		if (ancestor) ancestors.push(ancestor);
-	}
-	return ancestors;
-}
-
-export function renderFiles(container: HTMLElement, data: unknown, sessionId: string = ""): void {
+export function renderFiles(container: HTMLElement, entries: FileEntry[], sessionId: string = ""): void {
 	container.innerHTML = "";
-	container.classList.add("fb-container");
 
-	const entries = Array.isArray(data) ? (data as FileEntry[]) : [];
 	const { count, totalSize } = treeTotals(entries);
 
-	const wrapper = el("div", "fb-wrapper");
-
-	const summary = el("div", "fb-summary");
-	const stat = el("div", "fb-stat");
-	stat.appendChild(el("span", "fb-stat-value", formatCount(count, "file")));
-	stat.appendChild(el("span", "fb-stat-label", formatSize(totalSize)));
-	summary.appendChild(stat);
-	wrapper.appendChild(summary);
+	const wrapper = el("div", "tab-view tab-view--fill");
+	wrapper.appendChild(
+		buildStats(
+			{ value: count, label: plural(count, "File") },
+			{ value: formatSize(totalSize), label: "Total size" }
+		)
+	);
 
 	// Strip the shared extraction-root prefix so the temp cache path never
 	// pollutes search results.
@@ -90,36 +73,30 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 	// FileBrowser reads `selected`/`expanded` at mount, so seed tab state first.
 	const target = takePendingTarget(sessionId, "files");
 	if (target?.kind === "file") {
-		const caseSensitive = getSearchState(sessionId, "files")?.caseSensitive;
 		const resolved = matchTreePath(collectTreePaths(entries), target.path);
 		if (resolved) {
-			const expanded = new Set<string>(getTabState<string[]>(sessionId, "files", "expanded") ?? []);
-			for (const ancestor of treeAncestors(resolved)) expanded.add(ancestor);
-			setTabState(sessionId, "files", "expanded", [...expanded]);
-			setTabState(sessionId, "files", "selected", resolved);
-			saveSearchState(sessionId, "files", "", false, caseSensitive);
+			selectFile(sessionId, "files", resolved);
 		} else {
 			// Fall back to filtering the tree by the file's base name.
-			saveSearchState(sessionId, "files", target.path.split("/").pop() ?? target.path, false, caseSensitive);
+			const name = target.path.split("/").pop() ?? target.path;
+			saveSearchState(sessionId, "files", name, false, getSearchState(sessionId, "files")?.caseSensitive);
 			announce("File not found; filtered the tree instead");
 		}
 	}
 
-	new FileBrowser<FileEntry>({
+	const browser = new FileBrowser<FileEntry>({
 		entries,
 		sessionId,
 		stateKey: "files",
 		widthKey: "files-tree",
-		preview: {
-			read: (path, maxBytes, includeImage) => window.api.readFilePreview(sessionId, path, maxBytes, includeImage)
-		},
+		readPreview: (path, maxBytes, includeImage) =>
+			window.api.readFilePreview(sessionId, path, maxBytes, includeImage),
 		searchPath,
 		badges: classifyFile,
 		contextMenu: async (entry) => {
 			const p = await platform;
 			const items = [
-				{ label: "Copy path", action: () => copyText(entry.path, "Copied path") },
-				{ label: "Copy name", action: () => copyText(entry.name, "Copied name") },
+				...copyItems(["path", entry.path], ["name", entry.name]),
 				{
 					label: folderLabel(p),
 					action: () => window.api.showItemInFolder(entry.path)
@@ -132,13 +109,9 @@ export function renderFiles(container: HTMLElement, data: unknown, sessionId: st
 		},
 		onOpen: (entry) => window.api.openFile(entry.path),
 		emptyMessage: "No files."
-	}).mount(wrapper);
-
+	});
+	browser.mount(wrapper);
 	container.appendChild(wrapper);
 
-	if (target?.kind === "file" && target.path) {
-		requestAnimationFrame(() => {
-			container.querySelector<HTMLElement>(".fb-tree-row--selected")?.scrollIntoView({ block: "center" });
-		});
-	}
+	if (target?.kind === "file") requestAnimationFrame(() => browser.revealSelection());
 }

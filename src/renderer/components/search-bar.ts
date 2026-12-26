@@ -4,15 +4,25 @@
  */
 
 import { compileSafeRegex, isPotentiallyUnsafeRegex } from "../../shared/safe-regex";
+import { el } from "../utils/dom";
+
+/** A small on/off button inside a search input. */
+export function buildSearchToggle(label: string, title: string, onClick: () => void): HTMLButtonElement {
+	const button = el("button", "sb-toggle", label);
+	button.type = "button";
+	button.title = title;
+	button.addEventListener("click", onClick);
+	return button;
+}
 
 export class SearchBar {
-	private onFilter: (term: string, isRegex: boolean, caseSensitive: boolean) => void;
-	private inputWrap: HTMLElement | null = null;
-	private input: HTMLInputElement | null = null;
-	private regexBtn: HTMLButtonElement | null = null;
-	private caseBtn: HTMLButtonElement | null = null;
-	private countEl: HTMLElement | null = null;
-	private errorEl: HTMLElement | null = null;
+	private readonly root = el("div", "sb-root");
+	private readonly inputWrap = el("div", "sb-input-wrap");
+	private readonly input = el("input", "sb-input");
+	private readonly caseBtn: HTMLButtonElement;
+	private readonly regexBtn: HTMLButtonElement;
+	private readonly errorEl = el("span", "sb-error");
+	private readonly countEl = el("span");
 	private timerId: ReturnType<typeof setTimeout> | null = null;
 	private regexMode = false;
 	private caseSensitive = false;
@@ -23,29 +33,9 @@ export class SearchBar {
 	private static DEBOUNCE_MS = 200;
 	private static DEBOUNCE_REGEX_MS = 400;
 
-	constructor(onFilter: (term: string, isRegex: boolean, caseSensitive: boolean) => void) {
-		this.onFilter = onFilter;
-	}
-
-	mount(container: HTMLElement): void {
-		const root = document.createElement("div");
-		root.className = "sb-root";
-
-		// Input wrapper
-		const inputWrap = document.createElement("div");
-		inputWrap.className = "sb-input-wrap";
-		this.inputWrap = inputWrap;
-
-		// Search icon
-		const icon = document.createElement("span");
-		icon.className = "sb-icon";
-		icon.textContent = "\u{1F50D}";
-		inputWrap.appendChild(icon);
-
-		// Input
-		const input = document.createElement("input");
+	constructor(private readonly onFilter: (term: string, isRegex: boolean, caseSensitive: boolean) => void) {
+		const { input } = this;
 		input.type = "text";
-		input.className = "sb-input";
 		input.placeholder = "Search\u2026";
 		input.spellcheck = false;
 		input.addEventListener("input", () => this.handleInput());
@@ -56,42 +46,24 @@ export class SearchBar {
 				this.onEscape?.();
 			}
 		});
-		this.input = input;
-		inputWrap.appendChild(input);
 
-		// Case-sensitive toggle
-		const caseBtn = document.createElement("button");
-		caseBtn.className = "sb-case-btn";
-		caseBtn.textContent = "Aa";
-		caseBtn.title = "Toggle case sensitivity (on = faster)";
-		caseBtn.addEventListener("click", () => this.toggleCase());
-		this.caseBtn = caseBtn;
-		inputWrap.appendChild(caseBtn);
+		this.caseBtn = buildSearchToggle("Aa", "Toggle case sensitivity (on = faster)", () => {
+			this.caseSensitive = !this.caseSensitive;
+			this.emitFilter();
+		});
+		this.regexBtn = buildSearchToggle(".*", "Toggle regex mode", () => {
+			this.regexMode = !this.regexMode;
+			this.emitFilter();
+		});
+		this.inputWrap.append(el("span", "sb-icon", "\u{1F50D}"), input, this.caseBtn, this.regexBtn);
 
-		// Regex toggle
-		const regexBtn = document.createElement("button");
-		regexBtn.className = "sb-regex-btn";
-		regexBtn.textContent = ".*";
-		regexBtn.title = "Toggle regex mode";
-		regexBtn.addEventListener("click", () => this.toggleRegex());
-		this.regexBtn = regexBtn;
-		inputWrap.appendChild(regexBtn);
+		const status = el("div", "sb-status");
+		status.append(this.errorEl, this.countEl);
+		this.root.append(this.inputWrap, status);
+	}
 
-		root.appendChild(inputWrap);
-
-		// Inline regex error message
-		const errorEl = document.createElement("span");
-		errorEl.className = "sb-error";
-		this.errorEl = errorEl;
-		root.appendChild(errorEl);
-
-		// Count display
-		const count = document.createElement("span");
-		count.className = "sb-count";
-		this.countEl = count;
-		root.appendChild(count);
-
-		container.appendChild(root);
+	mount(container: HTMLElement): void {
+		container.appendChild(this.root);
 	}
 
 	private handleInput(): void {
@@ -103,104 +75,55 @@ export class SearchBar {
 		}, delay);
 	}
 
-	private toggleRegex(): void {
-		this.regexMode = !this.regexMode;
-		if (this.regexBtn) {
-			this.regexBtn.classList.toggle("sb-regex-active", this.regexMode);
-		}
-		this.emitFilter();
-	}
-
-	private toggleCase(): void {
-		this.caseSensitive = !this.caseSensitive;
-		if (this.caseBtn) {
-			this.caseBtn.classList.toggle("sb-case-active", this.caseSensitive);
-		}
-		this.emitFilter();
-	}
-
 	private emitFilter(): void {
-		const term = this.input?.value ?? "";
+		this.caseBtn.classList.toggle("sb-toggle--active", this.caseSensitive);
+		this.regexBtn.classList.toggle("sb-toggle--active", this.regexMode);
 
-		// Validate regex if in regex mode
+		const term = this.input.value;
+		let error = "";
 		if (this.regexMode && term) {
-			if (isPotentiallyUnsafeRegex(term)) {
-				this.input?.classList.add("sb-invalid");
-				this.setError("Pattern too complex");
-				return;
-			}
-			if (compileSafeRegex(term) === null) {
-				this.input?.classList.add("sb-invalid");
-				this.setError("Invalid regex");
-				return;
-			}
-			this.input?.classList.remove("sb-invalid");
-			this.setError(null);
-		} else {
-			this.input?.classList.remove("sb-invalid");
-			this.setError(null);
+			if (isPotentiallyUnsafeRegex(term)) error = "Pattern too complex";
+			else if (compileSafeRegex(term) === null) error = "Invalid regex";
 		}
-
-		this.onFilter(term, this.regexMode, this.caseSensitive);
+		this.inputWrap.classList.toggle("sb-input-wrap--invalid", error !== "");
+		this.errorEl.textContent = error;
+		if (!error) this.onFilter(term, this.regexMode, this.caseSensitive);
 	}
 
-	private setError(msg: string | null): void {
-		if (this.errorEl) {
-			this.errorEl.textContent = msg ?? "";
-			this.errorEl.classList.toggle("sb-error-visible", msg !== null);
-		}
-	}
-
-	updateCount(shown: number, total: number, unit?: string): void {
-		if (this.countEl) {
-			if (shown === 0 && total > 0) {
-				this.countEl.textContent = "No matches";
-				this.countEl.classList.add("sb-count-empty");
-			} else {
-				const suffix = unit ? ` ${unit}` : "";
-				this.countEl.textContent = `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}${suffix}`;
-				this.countEl.classList.remove("sb-count-empty");
-			}
-		}
+	/** `unit` is the noun for `total`, e.g. "strings". */
+	updateCount(shown: number, total: number, unit: string): void {
+		const isEmpty = shown === 0 && total > 0;
+		this.countEl.textContent = isEmpty
+			? "No matches"
+			: `Showing ${shown.toLocaleString()} of ${total.toLocaleString()} ${unit}`;
+		this.countEl.classList.toggle("sb-error", isEmpty);
 	}
 
 	getValue(): string {
-		return this.input?.value ?? "";
-	}
-
-	isRegexMode(): boolean {
-		return this.regexMode;
-	}
-
-	isCaseSensitive(): boolean {
-		return this.caseSensitive;
+		return this.input.value;
 	}
 
 	/** Set the search term, regex mode, and case sensitivity programmatically (e.g. for state restore). */
-	setValue(term: string, isRegex: boolean, caseSensitive?: boolean): void {
-		if (this.input) this.input.value = term;
+	setValue(term: string, isRegex: boolean, caseSensitive = this.caseSensitive): void {
+		this.input.value = term;
 		this.regexMode = isRegex;
-		if (caseSensitive !== undefined) this.caseSensitive = caseSensitive;
-		if (this.regexBtn) {
-			this.regexBtn.classList.toggle("sb-regex-active", isRegex);
-		}
-		if (this.caseBtn) {
-			this.caseBtn.classList.toggle("sb-case-active", this.caseSensitive);
-		}
+		this.caseSensitive = caseSensitive;
 		// Emit filter immediately so the tab re-filters
 		this.emitFilter();
 	}
 
-	/** Append a custom toggle button inside the input wrapper (after regex btn). */
-	addToggle(btn: HTMLButtonElement): void {
-		if (this.inputWrap) {
-			btn.classList.add("sb-extra-toggle");
-			this.inputWrap.appendChild(btn);
-		}
+	/** Report the current search again, e.g. after what it applies to has changed. */
+	refresh(): void {
+		this.emitFilter();
+	}
+
+	/** Append a custom toggle button inside the input wrapper. */
+	addToggle(button: HTMLButtonElement): void {
+		this.inputWrap.appendChild(button);
 	}
 
 	/** Focus the search input element. */
 	focus(): void {
-		this.input?.focus();
+		this.input.focus();
 	}
 }

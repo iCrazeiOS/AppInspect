@@ -1,0 +1,130 @@
+/* Syntax colours, after GitHub's dark theme. */
+
+/* ── Syntax highlighting (Objective-C / Logos) ── */
+
+.hl-sign {
+  color: #ff7b72;
+  font-weight: 600;
+}
+
+.hl-keyword {
+  color: #ff7b72;
+}
+
+.hl-type {
+  color: #79c0ff;
+}
+
+.hl-selector {
+  color: #d2a8ff;
+}
+
+.hl-arg {
+  color: var(--orange);
+}
+
+.hl-string {
+  color: #a5d6ff;
+}
+
+.hl-number {
+  color: #79c0ff;
+}
+
+.hl-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.hl-punct {
+  color: var(--text-muted);
+}
+
+/* Highlight.js tokens, using GitHub's dark palette. */
+.code .hljs-doctag,
+.code .hljs-keyword,
+.code .hljs-meta .hljs-keyword,
+.code .hljs-template-tag,
+.code .hljs-template-variable,
+.code .hljs-type,
+.code .hljs-variable.language_ {
+  color: #ff7b72;
+}
+
+.code .hljs-title,
+.code .hljs-title.class_,
+.code .hljs-title.class_.inherited__,
+.code .hljs-title.function_ {
+  color: #d2a8ff;
+}
+
+.code .hljs-attr,
+.code .hljs-attribute,
+.code .hljs-literal,
+.code .hljs-meta,
+.code .hljs-number,
+.code .hljs-operator,
+.code .hljs-variable,
+.code .hljs-selector-attr,
+.code .hljs-selector-class,
+.code .hljs-selector-id {
+  color: #79c0ff;
+}
+
+.code .hljs-regexp,
+.code .hljs-string,
+.code .hljs-meta .hljs-string {
+  color: #a5d6ff;
+}
+
+.code .hljs-built_in,
+.code .hljs-symbol {
+  color: var(--orange);
+}
+
+.code .hljs-comment,
+.code .hljs-code,
+.code .hljs-formula {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.code .hljs-name,
+.code .hljs-quote,
+.code .hljs-selector-pseudo,
+.code .hljs-selector-tag {
+  color: #7ee787;
+}
+
+.code .hljs-subst {
+  color: #c9d1d9;
+}
+
+.code .hljs-section {
+  color: #1f6feb;
+  font-weight: 600;
+}
+
+.code .hljs-bullet {
+  color: #f2cc60;
+}
+
+.code .hljs-emphasis {
+  color: #c9d1d9;
+  font-style: italic;
+}
+
+.code .hljs-strong {
+  color: #c9d1d9;
+  font-weight: 600;
+}
+
+.code .hljs-addition {
+  color: #aff5b4;
+  background-color: #033a16;
+}
+
+.code .hljs-deletion {
+  color: #ffdcd7;
+  background-color: #67060c;
+}

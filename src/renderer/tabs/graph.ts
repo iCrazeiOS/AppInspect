@@ -7,6 +7,7 @@
  */
 
 import type { LibraryGraphData, LibraryGraphEdge, LibraryGraphNode } from "../../shared/types";
+import { buildButton, buildHint, buildLoading, FilterChips } from "../components";
 import { el } from "../utils/dom";
 import { buildTooltipFragment } from "./graph-tooltip";
 
@@ -346,7 +347,7 @@ class GraphRenderer {
 		this.svg.appendChild(this.viewport);
 
 		this.tooltip = document.createElement("div");
-		this.tooltip.className = "gr-tooltip hidden";
+		this.tooltip.className = "tooltip hidden";
 		container.appendChild(this.tooltip);
 		container.appendChild(this.svg);
 
@@ -680,140 +681,82 @@ class GraphRenderer {
 
 // ── Legend builder ──
 
-interface LegendResult {
-	element: HTMLElement;
-	dimmedKeys: Set<string>;
-}
+/** What the graph can show. The keys are those of nodes that a legend item hides. */
+const LEGEND: { color: string; label: string; keys: string[] }[] = [
+	{ color: "main", label: "Main binary", keys: ["binary:main"] },
+	{ color: "main", label: "Embedded apps", keys: ["binary:app"] },
+	{ color: "binary", label: "Frameworks", keys: ["binary:framework", "binary:extension"] },
+	{ color: "binary", label: "Object files", keys: ["binary:object"] },
+	{ color: "tweak", label: "Tweaks", keys: ["binary:tweak"] },
+	{ color: "framework", label: "System frameworks", keys: ["library:framework"] },
+	{ color: "system", label: "System libraries", keys: ["library:system"] },
+	{ color: "swift", label: "Swift libraries", keys: ["library:swift"] },
+	{ color: "embedded", label: "Embedded libraries", keys: ["library:embedded"] }
+];
 
-function buildLegend(data: LibraryGraphData, onToggle: () => void): LegendResult {
-	const legend = el("div", "gr-legend");
-	const dimmedKeys = new Set<string>();
-
-	// Only show categories that actually appear in the graph
-	const hasType = new Set<string>();
-	for (const n of data.nodes) {
-		if (n.type === "binary") hasType.add(`binary:${n.binaryType ?? "main"}`);
-		else hasType.add(`library:${n.category ?? "system"}`);
-	}
-	const hasWeak = data.edges.some((e) => e.weak);
-
-	// [dotClass, label, show condition, category keys to toggle]
-	const items: [string, string, () => boolean, string[]][] = [
-		["gr-legend-dot--binary-main", "Main binary", () => hasType.has("binary:main"), ["binary:main"]],
-		["gr-legend-dot--binary-main", "Embedded apps", () => hasType.has("binary:app"), ["binary:app"]],
-		[
-			"gr-legend-dot--binary-fw",
-			"Frameworks",
-			() => hasType.has("binary:framework") || hasType.has("binary:extension"),
-			["binary:framework", "binary:extension"]
-		],
-		["gr-legend-dot--binary-fw", "Object files", () => hasType.has("binary:object"), ["binary:object"]],
-		["gr-legend-dot--binary-tweak", "Tweaks", () => hasType.has("binary:tweak"), ["binary:tweak"]],
-		[
-			"gr-legend-dot--framework",
-			"System frameworks",
-			() => hasType.has("library:framework"),
-			["library:framework"]
-		],
-		["gr-legend-dot--system", "System libraries", () => hasType.has("library:system"), ["library:system"]],
-		["gr-legend-dot--swift", "Swift libraries", () => hasType.has("library:swift"), ["library:swift"]],
-		["gr-legend-dot--embedded", "Embedded libraries", () => hasType.has("library:embedded"), ["library:embedded"]],
-		["gr-legend-dot--weak", "Weak links", () => hasWeak, []]
-	];
-	for (const [cls, label, show, keys] of items) {
-		if (!show()) continue;
-		const item = el("div", "gr-legend-item");
-		const dot = el("span", `gr-legend-dot ${cls}`);
-		item.appendChild(dot);
-		item.appendChild(document.createTextNode(label));
-
-		// Make toggleable if it has category keys
-		if (keys.length > 0) {
-			item.classList.add("gr-legend-item--toggle");
-			item.addEventListener("click", () => {
-				const isActive = !item.classList.contains("gr-legend-item--off");
-				item.classList.toggle("gr-legend-item--off", isActive);
-				for (const k of keys) {
-					if (isActive) dimmedKeys.add(k);
-					else dimmedKeys.delete(k);
-				}
-				onToggle();
-			});
+/** Chips for the kinds of node in the graph, which hide and show them. */
+function buildLegend(data: LibraryGraphData, dimmedKeys: Set<string>, onToggle: () => void): HTMLElement {
+	const present = new Set(
+		data.nodes.map((node) =>
+			node.type === "binary" ? `binary:${node.binaryType ?? "main"}` : `library:${node.category ?? "system"}`
+		)
+	);
+	const items = LEGEND.filter(({ keys }) => keys.some((key) => present.has(key)));
+	const chips = new FilterChips(
+		items.map(({ color, label }) => ({ value: label, label, mark: "\u25CF", className: `gr-color--${color}` })),
+		(label) => !dimmedKeys.has(items.find((item) => item.label === label)!.keys[0]!),
+		(label) => {
+			for (const key of items.find((item) => item.label === label)!.keys) {
+				if (!dimmedKeys.delete(key)) dimmedKeys.add(key);
+			}
+			onToggle();
 		}
-
-		legend.appendChild(item);
-	}
-	return { element: legend, dimmedKeys };
+	);
+	if (data.edges.some((edge) => edge.weak)) chips.element.appendChild(el("span", "note", "Dashed: weak link"));
+	return chips.element;
 }
 
 // ── Public API ──
 
+/** Load the graph into a container. Returns its clean-up. */
 export function mountGraphView(container: HTMLElement, sessionId: string): () => void {
-	container.innerHTML = "";
-
-	const wrapper = el("div", "gr-wrapper");
-
-	const toolbar = el("div", "gr-toolbar");
-	const legendContainer = el("div", "gr-legend"); // placeholder until data loads
-	toolbar.appendChild(legendContainer);
-
-	const btnGroup = el("div", "gr-toolbar-btns");
-
-	const resetBtn = document.createElement("button");
-	resetBtn.className = "gr-toolbar-btn";
-	resetBtn.textContent = "Reset layout";
-	btnGroup.appendChild(resetBtn);
-
-	const fitBtn = document.createElement("button");
-	fitBtn.className = "gr-toolbar-btn";
-	fitBtn.textContent = "Fit to view";
-	btnGroup.appendChild(fitBtn);
-
-	toolbar.appendChild(btnGroup);
-	wrapper.appendChild(toolbar);
-
-	const canvas = el("div", "gr-canvas");
-	canvas.textContent = "Loading graph\u2026";
-	wrapper.appendChild(canvas);
-	container.appendChild(wrapper);
-
 	let renderer: GraphRenderer | null = null;
-	let disposed = false;
+	let isDisposed = false;
+	const dimmedKeys = new Set<string>();
 
-	let dimmedKeys: Set<string> | null = null;
+	const reset = buildButton("Reset layout", () => {
+		renderer?.resetLayout();
+		renderer?.setDimmed(dimmedKeys);
+	});
+	reset.classList.add("spacer");
+	const toolbar = el("div", "toolbar");
+	toolbar.append(
+		reset,
+		buildButton("Fit to view", () => renderer?.fitToView())
+	);
+	const canvas = el("div", "gr-canvas");
+	canvas.appendChild(buildLoading("Loading graph\u2026"));
+	container.replaceChildren(toolbar, canvas);
 
 	window.api
 		.getLibraryGraph(sessionId)
 		.then((data) => {
 			// Cleaned up while loading: don't build a renderer nobody will destroy.
-			if (disposed) return;
-			canvas.textContent = "";
-
-			if (!data.nodes.length) {
-				canvas.textContent = "No dependency data available.";
+			if (isDisposed) return;
+			if (data.nodes.length === 0) {
+				canvas.replaceChildren(buildHint("No dependency data available."));
 				return;
 			}
-
-			const legendResult = buildLegend(data, () => {
-				renderer?.setDimmed(legendResult.dimmedKeys);
-			});
-			dimmedKeys = legendResult.dimmedKeys;
-			legendContainer.replaceWith(legendResult.element);
-
+			toolbar.prepend(buildLegend(data, dimmedKeys, () => renderer?.setDimmed(dimmedKeys)));
+			canvas.replaceChildren();
 			renderer = new GraphRenderer(canvas, data);
 		})
 		.catch(() => {
-			if (!disposed) canvas.textContent = "Failed to load graph data.";
+			if (!isDisposed) canvas.replaceChildren(buildHint("Failed to load graph data."));
 		});
 
-	resetBtn.addEventListener("click", () => {
-		renderer?.resetLayout();
-		if (dimmedKeys) renderer?.setDimmed(dimmedKeys);
-	});
-	fitBtn.addEventListener("click", () => renderer?.fitToView());
-
 	return () => {
-		disposed = true;
+		isDisposed = true;
 		renderer?.destroy();
 	};
 }

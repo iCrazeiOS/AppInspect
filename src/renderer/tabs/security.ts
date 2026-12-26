@@ -4,11 +4,23 @@
 
 import type { SecuritySectionData } from "../../shared/ipc-types";
 import type { AnalysisResult, BinaryHardening, SecurityFinding } from "../../shared/types";
-import { SearchBar } from "../components";
+import {
+	buildBadge,
+	buildCard,
+	buildCheck,
+	buildHint,
+	buildTag,
+	FilterChips,
+	SearchBar,
+	type Tone,
+	toned
+} from "../components";
 import { type NavigationTarget, navigateTo } from "../navigation";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
 import { copyText, makeCopyable } from "../utils/clipboard";
+import { el } from "../utils/dom";
+import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 import {
 	resolveFindingTargets,
@@ -18,12 +30,15 @@ import {
 
 // ── Constants ──
 
-const SEVERITY_ORDER: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+type Severity = SecurityFinding["severity"];
 
-const SEVERITY_LABELS: Record<string, string> = {
-	critical: "CRITICAL",
-	warning: "WARNING",
-	info: "INFO"
+/** Most severe first. */
+const SEVERITIES: Severity[] = ["critical", "warning", "info"];
+
+const SEVERITY_STYLES: Record<Severity, { label: string; tone: Tone }> = {
+	critical: { label: "Critical", tone: "red" },
+	warning: { label: "Warning", tone: "yellow" },
+	info: { label: "Info", tone: "accent" }
 };
 
 const HARDENING_LABELS: { key: keyof BinaryHardening; label: string }[] = [
@@ -46,6 +61,10 @@ const TAB_LABELS: Record<string, string> = {
 	overview: "Overview"
 };
 
+function openLabel({ sectionTab }: NavigationTarget): string {
+	return `Open in ${TAB_LABELS[sectionTab] ?? sectionTab}`;
+}
+
 /**
  * Render one finding reference. Navigable references are real buttons so
  * Enter/Space work; a single click navigates and ⌥-click copies. Non-navigable
@@ -56,42 +75,86 @@ function buildReference(
 	label: string,
 	text: string,
 	target: NavigationTarget | null,
-	getCopy: () => string
+	copy: string
 ): HTMLElement {
-	const row = document.createElement("div");
-	row.className = "sec-finding-reference";
-
-	if (label) {
-		const labelEl = document.createElement("span");
-		labelEl.className = "sec-finding-function-label";
-		labelEl.textContent = label;
-		row.appendChild(labelEl);
-	}
+	const row = el("div", "tag-list");
+	if (label) row.appendChild(el("span", "note", label));
 
 	if (!target) {
-		const code = document.createElement("code");
-		code.className = "sec-finding-function-name";
-		code.textContent = text;
-		makeCopyable(code, getCopy);
-		row.appendChild(code);
+		const tag = buildTag(text);
+		makeCopyable(tag, () => copy);
+		row.appendChild(tag);
 		return row;
 	}
 
-	const link = document.createElement("button");
+	const link = el("button", toned("tag", "accent"), text);
 	link.type = "button";
-	link.className = "sec-finding-function-name sec-reference";
-	link.textContent = text;
-	link.title = `Open in ${TAB_LABELS[target.sectionTab] ?? target.sectionTab} \u00B7 \u2325-click to copy`;
+	link.title = `${openLabel(target)} \u00B7 \u2325-click to copy`;
 	// A button click fires for Enter/Space too, so keyboard users navigate.
 	link.addEventListener("click", (event) => {
-		if (event.altKey) {
-			copyText(getCopy(), "Copied to clipboard");
-			return;
-		}
-		navigateTo(sessionId, target);
+		if (event.altKey) copyText(copy);
+		else navigateTo(sessionId, target);
 	});
 	row.appendChild(link);
 	return row;
+}
+
+/** A finding's evidence: expandable if long, always copyable. */
+function buildEvidence(evidence: string): HTMLElement {
+	const root = el("div", "sec-evidence mono");
+	const collapsed = `${evidence.slice(0, EVIDENCE_COLLAPSED_LEN)}\u2026`;
+	const isLong = evidence.length > EVIDENCE_COLLAPSED_LEN;
+	const text = el("span", undefined, isLong ? collapsed : evidence);
+	makeCopyable(text, () => evidence);
+	root.appendChild(text);
+
+	if (isLong) {
+		let isExpanded = false;
+		const toggle = el("button", "sec-evidence-toggle link", "Show more");
+		toggle.type = "button";
+		toggle.addEventListener("click", () => {
+			isExpanded = !isExpanded;
+			text.textContent = isExpanded ? evidence : collapsed;
+			toggle.textContent = isExpanded ? "Show less" : "Show more";
+		});
+		root.appendChild(toggle);
+	}
+	return root;
+}
+
+function buildFinding(finding: SecurityFinding, sessionId: string, refCtx: SecurityReferenceContext): HTMLElement {
+	const { severity, category, vendor, message, evidence, functionName, source, location } = finding;
+	const card = el("div", "card sec-finding");
+	const targets = resolveFindingTargets(finding, refCtx);
+	const addReference = (label: string, text: string, target: NavigationTarget | null | undefined, copy = text) =>
+		card.appendChild(buildReference(sessionId, label, text, target ?? null, copy));
+
+	const top = el("div", "tag-list");
+	top.append(buildBadge(SEVERITY_STYLES[severity].label, SEVERITY_STYLES[severity].tone), buildTag(category));
+	if (vendor) top.appendChild(buildBadge("Vendor"));
+	card.append(top, el("div", "sec-message", message));
+
+	if (evidence) {
+		card.appendChild(buildEvidence(evidence));
+		// Weak/unsafe API symbols and Electron fuses are navigable from
+		// the evidence too, but the evidence text itself stays copyable.
+		if (targets.evidence) addReference("", openLabel(targets.evidence), targets.evidence, evidence);
+	}
+	if (functionName) addReference("Referenced in:", functionName, targets.functionName);
+	if (source) addReference("Source:", source, targets.source);
+	if (location) {
+		addReference(
+			"Location:",
+			targets.location ? location.replace(/^offset=/i, "") : location,
+			targets.location,
+			location
+		);
+	}
+
+	// Binary hardening findings live in the Overview card.
+	const hardeningTarget = resolveHardeningTarget(finding);
+	if (hardeningTarget) addReference("", openLabel(hardeningTarget), hardeningTarget, message);
+	return card;
 }
 
 // ── Render ──
@@ -105,304 +168,65 @@ export function renderSecurity(
 	container.innerHTML = "";
 
 	const refCtx: SecurityReferenceContext = {
-		binaries:
-			result?.overview?.ipa?.binaries?.map((binary) => ({
-				name: binary.name,
-				type: binary.type
-			})) ?? [],
+		binaries: result?.overview?.ipa?.binaries?.map(({ name, type }) => ({ name, type })) ?? [],
 		hasElectron: result?.electron != null,
 		fuseNames: result?.electron?.fuses?.map((fuse) => fuse.name) ?? []
 	};
 
-	// State
-	const savedFilters = getTabState<string[]>(sessionId, "security", "filters");
-	const activeFilters = new Set<string>(savedFilters ?? ["critical", "warning", "info"]);
-	let searchTerm = "";
-	let searchRegex = false;
-	let searchCase = false;
+	const activeSeverities = new Set(getTabState<Severity[]>(sessionId, "security", "filters") ?? SEVERITIES);
+	let matches: ((value: string) => boolean) | null = null;
 
-	// ── Root wrapper ──
-	const root = document.createElement("div");
-	root.className = "sec-root";
+	const checks = el("div", "sec-checks");
+	checks.append(...HARDENING_LABELS.map(({ key, label }) => buildCheck(label, hardening[key])));
 
-	// ── Summary badges ──
-	const summaryRow = document.createElement("div");
-	summaryRow.className = "sec-summary";
-	const counts = { critical: 0, warning: 0, info: 0 };
-	for (const f of findings) {
-		if (f.severity in counts) counts[f.severity as keyof typeof counts]++;
-	}
-	for (const sev of ["critical", "warning", "info"] as const) {
-		const badge = document.createElement("span");
-		badge.className = `sec-badge sec-badge--${sev}`;
-		badge.textContent = `${counts[sev]} ${SEVERITY_LABELS[sev]}`;
-		summaryRow.appendChild(badge);
-	}
-	root.appendChild(summaryRow);
-
-	// ── Binary hardening section ──
-	const hardeningSection = document.createElement("div");
-	hardeningSection.className = "sec-hardening";
-
-	const hardeningTitle = document.createElement("h3");
-	hardeningTitle.className = "sec-section-title";
-	hardeningTitle.textContent = "Binary hardening";
-	hardeningSection.appendChild(hardeningTitle);
-
-	const hardeningGrid = document.createElement("div");
-	hardeningGrid.className = "sec-hardening-grid";
-
-	for (const { key, label } of HARDENING_LABELS) {
-		const cell = document.createElement("div");
-		cell.className = "sec-hardening-cell";
-
-		const icon = document.createElement("span");
-		const enabled = hardening[key];
-		const state = enabled === null ? "na" : enabled ? "pass" : "fail";
-		icon.className = `sec-hardening-icon sec-hardening-${state}`;
-		icon.textContent = enabled === null ? "\u2013" : enabled ? "\u2713" : "\u2717";
-
-		const text = document.createElement("span");
-		text.className = "sec-hardening-label";
-		text.textContent = enabled === null ? `${label}: N/A` : label;
-
-		cell.appendChild(icon);
-		cell.appendChild(text);
-		hardeningGrid.appendChild(cell);
-	}
-	hardeningSection.appendChild(hardeningGrid);
-	root.appendChild(hardeningSection);
-
-	// ── Filter buttons ──
-	const filterRow = document.createElement("div");
-	filterRow.className = "sec-filters";
-
-	const filterLabel = document.createElement("span");
-	filterLabel.className = "sec-filter-label";
-	filterLabel.textContent = "Filter:";
-	filterRow.appendChild(filterLabel);
-
-	for (const sev of ["critical", "warning", "info"] as const) {
-		const btn = document.createElement("button");
-		btn.className = `sec-filter-btn sec-filter-btn--${sev}${
-			activeFilters.has(sev) ? " sec-filter-btn--active" : ""
-		}`;
-		btn.textContent = SEVERITY_LABELS[sev]!;
-		btn.addEventListener("click", () => {
-			if (activeFilters.has(sev)) {
-				activeFilters.delete(sev);
-				btn.classList.remove("sec-filter-btn--active");
-			} else {
-				activeFilters.add(sev);
-				btn.classList.add("sec-filter-btn--active");
-			}
-			setTabState(sessionId, "security", "filters", [...activeFilters]);
-			renderFindings();
-		});
-		filterRow.appendChild(btn);
-	}
-	root.appendChild(filterRow);
-
-	// ── Search bar ──
-	const searchWrap = document.createElement("div");
-	searchWrap.className = "sec-search";
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-		searchTerm = term;
-		searchRegex = isRegex;
-		searchCase = caseSensitive;
+		matches = compileSearchMatcher(term, isRegex, caseSensitive);
 		saveSearchState(sessionId, "security", term, isRegex, caseSensitive);
 		renderFindings();
 	});
-	root.appendChild(searchWrap);
 
-	// ── Findings list ──
-	const findingsList = document.createElement("div");
-	findingsList.className = "sec-findings";
-	root.appendChild(findingsList);
-
-	container.appendChild(root);
-
-	// Mount search bar after root is in the DOM
-	searchBar.mount(searchWrap);
-	registerSearchBar(sessionId, "security", searchBar);
-
-	// Restore saved search state
-	const savedState = getSearchState(sessionId, "security");
-	if (savedState?.term || savedState?.caseSensitive) {
-		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
-	}
-
-	// ── Filtering + rendering logic ──
-	function getFilteredFindings(): SecurityFinding[] {
-		let filtered = findings.filter((f) => activeFilters.has(f.severity));
-
-		// No term or an invalid pattern skips search filtering.
-		const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
-		if (matches) {
-			filtered = filtered.filter(
-				(f) =>
-					matches(f.message) ||
-					matches(f.category) ||
-					matches(f.evidence) ||
-					(f.location && matches(f.location)) ||
-					(f.functionName && matches(f.functionName)) ||
-					(f.source && matches(f.source))
-			);
+	const chips = new FilterChips(
+		SEVERITIES.map((severity) => ({
+			value: severity,
+			...SEVERITY_STYLES[severity],
+			count: findings.filter((finding) => finding.severity === severity).length
+		})),
+		(severity) => activeSeverities.has(severity),
+		(severity) => {
+			if (!activeSeverities.delete(severity)) activeSeverities.add(severity);
+			setTabState(sessionId, "security", "filters", [...activeSeverities]);
+			renderFindings();
 		}
+	);
 
-		// Sort: critical first, then warning, then info
-		filtered.sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
+	const list = el("div", "tab-view");
 
-		return filtered;
-	}
+	const wrapper = el("div", "tab-view");
+	wrapper.appendChild(buildCard("Binary hardening", checks));
+	searchBar.mount(wrapper);
+	registerSearchBar(sessionId, "security", searchBar);
+	wrapper.append(chips.element, list);
+	container.appendChild(wrapper);
 
 	function renderFindings(): void {
-		findingsList.innerHTML = "";
-		const filtered = getFilteredFindings();
-		searchBar.updateCount(filtered.length, findings.length);
-
-		if (filtered.length === 0) {
-			const empty = document.createElement("div");
-			empty.className = "sec-no-findings";
-			empty.textContent =
-				findings.length === 0 ? "No security findings." : "No findings match the current filters.";
-			findingsList.appendChild(empty);
-			return;
-		}
-
-		for (const finding of filtered) {
-			const card = document.createElement("div");
-			card.className = "sec-finding-card";
-			const targets = resolveFindingTargets(finding, refCtx);
-
-			// Top row: severity badge + category
-			const topRow = document.createElement("div");
-			topRow.className = "sec-finding-top";
-
-			const sevBadge = document.createElement("span");
-			sevBadge.className = `sec-badge sec-badge--${finding.severity}`;
-			sevBadge.textContent = SEVERITY_LABELS[finding.severity] ?? finding.severity;
-			topRow.appendChild(sevBadge);
-
-			const cat = document.createElement("span");
-			cat.className = "sec-finding-category";
-			cat.textContent = finding.category;
-			topRow.appendChild(cat);
-
-			if (finding.vendor) {
-				const vendor = document.createElement("span");
-				vendor.className = "sec-finding-vendor";
-				vendor.textContent = "VENDOR";
-				topRow.appendChild(vendor);
-			}
-
-			card.appendChild(topRow);
-
-			// Message
-			const msg = document.createElement("div");
-			msg.className = "sec-finding-message";
-			msg.textContent = finding.message;
-			card.appendChild(msg);
-
-			// Evidence (expandable if long, always copyable)
-			if (finding.evidence) {
-				const evi = document.createElement("div");
-				evi.className = "sec-finding-evidence";
-
-				const isLong = finding.evidence.length > EVIDENCE_COLLAPSED_LEN;
-				let expanded = !isLong;
-
-				const eviText = document.createElement("span");
-				eviText.className = "sec-finding-evidence-text";
-				eviText.textContent = isLong
-					? `${finding.evidence.slice(0, EVIDENCE_COLLAPSED_LEN)}\u2026`
-					: finding.evidence;
-				makeCopyable(eviText, () => finding.evidence);
-				evi.appendChild(eviText);
-
-				if (isLong) {
-					const expandBtn = document.createElement("button");
-					expandBtn.className = "sec-evidence-toggle";
-					expandBtn.textContent = "Show more";
-					expandBtn.addEventListener("click", () => {
-						expanded = !expanded;
-						eviText.textContent = expanded
-							? finding.evidence
-							: `${finding.evidence.slice(0, EVIDENCE_COLLAPSED_LEN)}\u2026`;
-						expandBtn.textContent = expanded ? "Show less" : "Show more";
-					});
-					evi.appendChild(expandBtn);
-				}
-
-				card.appendChild(evi);
-
-				// Weak/unsafe API symbols and Electron fuses are navigable from
-				// the evidence too, but the evidence text itself stays copyable.
-				if (targets.evidence) {
-					card.appendChild(
-						buildReference(
-							sessionId,
-							"",
-							`Open in ${TAB_LABELS[targets.evidence.sectionTab] ?? targets.evidence.sectionTab}`,
-							targets.evidence,
-							() => finding.evidence
-						)
-					);
-				}
-			}
-
-			// Function name
-			if (finding.functionName) {
-				card.appendChild(
-					buildReference(
-						sessionId,
-						"Referenced in: ",
-						finding.functionName,
-						targets.functionName ?? null,
-						() => finding.functionName!
+		const shown = SEVERITIES.filter((severity) => activeSeverities.has(severity))
+			.flatMap((severity) => findings.filter((finding) => finding.severity === severity))
+			.filter(
+				({ message, category, evidence, location, functionName, source }) =>
+					!matches ||
+					[message, category, evidence, location, functionName, source].some(
+						(text) => text && matches?.(text)
 					)
-				);
-			}
-
-			// Source
-			if (finding.source) {
-				card.appendChild(
-					buildReference(sessionId, "Source: ", finding.source, targets.source ?? null, () => finding.source!)
-				);
-			}
-
-			// Location
-			if (finding.location) {
-				if (targets.location) {
-					card.appendChild(
-						buildReference(
-							sessionId,
-							"Location: ",
-							finding.location.replace(/^offset=/i, ""),
-							targets.location,
-							() => finding.location!
-						)
-					);
-				} else {
-					const loc = document.createElement("div");
-					loc.className = "sec-finding-location";
-					loc.textContent = finding.location;
-					card.appendChild(loc);
-				}
-			}
-
-			// Binary hardening findings live in the Overview card.
-			const hardeningTarget = resolveHardeningTarget(finding);
-			if (hardeningTarget) {
-				card.appendChild(
-					buildReference(sessionId, "", "View in Overview", hardeningTarget, () => finding.message)
-				);
-			}
-
-			findingsList.appendChild(card);
-		}
+			);
+		searchBar.updateCount(shown.length, findings.length, plural(findings.length, "finding"));
+		list.replaceChildren(
+			...(shown.length > 0
+				? shown.map((finding) => buildFinding(finding, sessionId, refCtx))
+				: [buildHint(findings.length === 0 ? "No security findings." : "Nothing matches the current filters.")])
+		);
 	}
 
-	// Initial render
-	renderFindings();
+	const saved = getSearchState(sessionId, "security");
+	if (saved?.term || saved?.caseSensitive) searchBar.setValue(saved.term, saved.isRegex, saved.caseSensitive);
+	else renderFindings();
 }

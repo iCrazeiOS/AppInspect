@@ -1,0 +1,230 @@
+/* Objective-C and Swift tabs: the lists of types and what a type is made of. */
+
+/* ── Types ── */
+.type-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  padding: 0 var(--space-s);
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.type-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.type-row .note {
+  font-size: 11px;
+}
+
+.type-row--result {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+
+/* ── Lists that open under the types ── */
+.collapsible {
+  flex-shrink: 0;
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--border);
+}
+
+.collapsible-header {
+  width: 100%;
+  padding: 0 var(--space-s);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.collapsible-header:hover {
+  color: var(--text);
+}
+
+.collapsible-list {
+  max-height: 200px;
+  margin-top: var(--space-xs);
+  overflow: auto;
+}
+
+.collapsible-row {
+  width: max-content;
+  min-width: 100%;
+  padding: var(--space-xs) var(--space-s);
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ── What is selected ── */
+.detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-s);
+  min-height: 0;
+  padding: 0 var(--space-s);
+  overflow: auto;
+}
+
+.detail > * {
+  flex-shrink: 0;
+}
+
+.detail-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-s);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.detail > .heading {
+  margin-top: var(--space-s);
+}
+
+.detail-group {
+  align-self: flex-start;
+}
+
+.detail-group.heading:hover {
+  color: var(--text);
+}
+
+.detail-list {
+  /* As wide as the widest member, so that long signatures scroll instead of being cut short */
+  width: max-content;
+  min-width: 100%;
+  list-style: none;
+}
+
+.detail-row {
+  padding: var(--space-xs) var(--space-s);
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ── Inspector ── */
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-s);
+}
+
+.inspector-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.inspector-declaration {
+  max-height: 240px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspector-facts {
+  padding: var(--space-xs) 0;
+}
+
+.inspector-hook {
+  overflow-x: auto;
+}
+
+.inspector > .heading {
+  margin-top: var(--space-s);
+}
+
+/* ── Swift ── */
+.swift-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.swift-filters .toolbar {
+  flex-wrap: nowrap;
+}
+
+.swift-module {
+  flex: 1;
+  min-width: 0;
+}
+
+.swift-kind {
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font-weight: 700;
+}
+
+.swift-rows {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.swift-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-s);
+  width: 100%;
+  padding: var(--space-xs) var(--space-s);
+  text-align: left;
+}
+
+.swift-rows > * + * {
+  border-top: 1px solid var(--row-border);
+}
+
+.swift-row:hover {
+  background-color: var(--hover);
+}
+
+.swift-row .swift-kind {
+  align-self: center;
+}
+
+.swift-row-name,
+.swift-row-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.swift-row-type {
+  flex: 1.5;
+  color: var(--accent);
+}
+
+.swift-row--deleted .swift-row-name {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+summary.swift-row {
+  background-color: var(--surface);
+  cursor: pointer;
+}
+
+.swift-witness-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-s);
+  padding: var(--space-xs) var(--space-s);
+}

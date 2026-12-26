@@ -5,69 +5,42 @@
  * Supports stacking multiple toasts vertically.
  */
 
-export type ToastType = "error" | "warning" | "info" | "success";
+import { el } from "../utils/dom";
+import { type Tone, toned } from "./elements";
 
-type ToastElement = HTMLDivElement & { _timer?: ReturnType<typeof setTimeout> };
+type ToastType = "error" | "warning" | "info" | "success";
 
-let container: HTMLDivElement | null = null;
+const TOAST_STYLES: Record<ToastType, { icon: string; tone: Tone }> = {
+	error: { icon: "\u2716", tone: "red" },
+	warning: { icon: "\u26A0", tone: "yellow" },
+	info: { icon: "\u2139", tone: "accent" },
+	success: { icon: "\u2714", tone: "green" }
+};
 
-function ensureContainer(): HTMLDivElement {
-	if (container && document.body.contains(container)) return container;
-	container = document.createElement("div");
-	container.className = "toast-container";
-	document.body.appendChild(container);
-	return container;
-}
+const VISIBLE_MS = 5000;
+const SLIDE_MS = 300;
+
+let container: HTMLElement | null = null;
 
 export function showToast(message: string, type: ToastType = "error"): void {
-	const root = ensureContainer();
+	if (!container) {
+		container = el("div", "toast-container");
+		document.body.appendChild(container);
+	}
 
-	const toast = document.createElement("div");
-	toast.className = `toast toast--${type}`;
+	const { icon, tone } = TOAST_STYLES[type];
+	const toast = el("div", toned("toast", tone));
+	const close = el("button", "close-btn", "\u00D7");
+	toast.append(el("span", undefined, icon), el("span", "toast-message", message), close);
 
-	const icon = document.createElement("span");
-	icon.className = "toast-icon";
-	icon.textContent =
-		type === "error" ? "\u2716" : type === "warning" ? "\u26A0" : type === "success" ? "\u2714" : "\u2139";
+	const dismiss = (): void => {
+		clearTimeout(timer);
+		toast.classList.remove("toast--visible");
+		setTimeout(() => toast.remove(), SLIDE_MS);
+	};
+	const timer = setTimeout(dismiss, VISIBLE_MS);
+	close.addEventListener("click", dismiss);
 
-	const text = document.createElement("span");
-	text.className = "toast-message";
-	text.textContent = message;
-
-	const closeBtn = document.createElement("button");
-	closeBtn.className = "toast-close";
-	closeBtn.textContent = "\u00D7";
-	closeBtn.addEventListener("click", () => dismiss(toast));
-
-	toast.appendChild(icon);
-	toast.appendChild(text);
-	toast.appendChild(closeBtn);
-
-	root.appendChild(toast);
-
-	// Trigger slide-in on next frame
-	requestAnimationFrame(() => {
-		toast.classList.add("toast--visible");
-	});
-
-	// Auto-dismiss after 5 seconds
-	const timer = setTimeout(() => dismiss(toast), 5000);
-	(toast as ToastElement)._timer = timer;
-}
-
-function dismiss(toast: HTMLDivElement): void {
-	clearTimeout((toast as ToastElement)._timer);
-	toast.classList.remove("toast--visible");
-	toast.classList.add("toast--exit");
-	toast.addEventListener(
-		"transitionend",
-		() => {
-			toast.remove();
-		},
-		{ once: true }
-	);
-	// Fallback removal if transitionend doesn't fire
-	setTimeout(() => {
-		if (toast.parentNode) toast.remove();
-	}, 400);
+	container.appendChild(toast);
+	requestAnimationFrame(() => toast.classList.add("toast--visible"));
 }

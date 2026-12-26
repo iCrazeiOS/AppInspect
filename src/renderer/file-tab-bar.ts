@@ -5,6 +5,8 @@
  * Pure DOM — state lives in file-tabs.ts.
  */
 
+import { el } from "./utils/dom";
+
 const fileTabBar = document.getElementById("file-tab-bar")!;
 const fileTabList = document.getElementById("file-tab-list")!;
 
@@ -18,30 +20,17 @@ export function setFileTabCallbacks(switchCb: (sessionId: string) => void, close
 }
 
 export function addFileTab(sessionId: string, displayName: string): void {
-	const tab = document.createElement("div");
-	tab.className = "file-tab";
+	const tab = el("div", "file-tab");
 	tab.dataset.sessionId = sessionId;
 	tab.title = sessionId;
 
-	const loading = document.createElement("span");
-	loading.className = "file-tab-loading";
-	loading.style.display = "none";
-
-	const name = document.createElement("span");
-	name.className = "file-tab-name";
-	name.textContent = displayName;
-
-	const close = document.createElement("button");
-	close.className = "file-tab-close";
-	close.innerHTML = "&times;";
+	const close = el("button", "close-btn", "\u00D7");
+	close.title = "Close";
 	close.addEventListener("click", (e) => {
 		e.stopPropagation();
 		onClose?.(sessionId);
 	});
-
-	tab.appendChild(loading);
-	tab.appendChild(name);
-	tab.appendChild(close);
+	tab.append(el("span", "file-tab-loading dot tone-accent hidden"), el("span", "file-tab-name", displayName), close);
 
 	tab.addEventListener("click", () => onSwitch?.(sessionId));
 	tab.addEventListener("auxclick", (e) => {
@@ -53,8 +42,7 @@ export function addFileTab(sessionId: string, displayName: string): void {
 }
 
 export function removeFileTab(sessionId: string): void {
-	const el = fileTabList.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`);
-	el?.remove();
+	findTab(sessionId)?.remove();
 	updateVisibility();
 }
 
@@ -66,10 +54,11 @@ export function setActiveTab(sessionId: string | null): void {
 }
 
 export function setTabLoading(sessionId: string, loading: boolean): void {
-	const el = fileTabList.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`);
-	if (!el) return;
-	const dot = el.querySelector(".file-tab-loading") as HTMLElement | null;
-	if (dot) dot.style.display = loading ? "" : "none";
+	findTab(sessionId)?.querySelector(".file-tab-loading")?.classList.toggle("hidden", !loading);
+}
+
+function findTab(sessionId: string): Element | null {
+	return fileTabList.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`);
 }
 
 function updateVisibility(): void {

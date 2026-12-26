@@ -34,88 +34,56 @@
             </label>
             <label class="settings-option">
               <span>Max bundle scan size (MB)</span>
-              <input type="number" id="opt-max-bundle-size" class="settings-number" min="1" max="2000" step="10" />
+              <input type="number" id="opt-max-bundle-size" class="input settings-number" min="1" max="2000" step="10" />
             </label>
             <label class="settings-option">
               <span>Max single file size (MB)</span>
-              <input type="number" id="opt-max-file-size" class="settings-number" min="1" max="500" step="5" />
+              <input type="number" id="opt-max-file-size" class="input settings-number" min="1" max="500" step="5" />
             </label>
             <div class="settings-cache">
               <div class="settings-cache-info">
-                <span class="settings-cache-label">Cache</span>
-                <span id="cache-size" class="settings-cache-size">Calculating…</span>
+                <span>Cache</span>
+                <span id="cache-size" class="note">Calculating…</span>
               </div>
-              <button id="btn-clear-cache" class="btn-clear-cache" type="button">Clear cache</button>
+              <button id="btn-clear-cache" class="btn" type="button">Clear cache</button>
             </div>
           </div>
-          <button id="btn-open-ipa" class="btn-open-ipa">Open file</button>
-          <button id="btn-open-folder" class="btn-open-folder">Open folder</button>
+          <button id="btn-open-ipa" class="btn btn--primary btn--block">Open file</button>
+          <button id="btn-open-folder" class="btn btn--block">Open folder</button>
           <!-- Binary selector (hidden until multiple binaries) -->
           <div id="binary-selector" class="binary-selector hidden">
-            <label for="binary-dropdown-trigger" class="binary-label">Binary:</label>
+            <label for="binary-dropdown-trigger" class="heading">Binary</label>
             <select id="binary-dropdown" hidden></select>
           </div>
           <!-- Architecture selector (hidden until fat binary) -->
           <div id="arch-selector" class="binary-selector hidden">
-            <label for="arch-dropdown-trigger" class="binary-label">Arch:</label>
+            <label for="arch-dropdown-trigger" class="heading">Architecture</label>
             <select id="arch-dropdown" hidden></select>
           </div>
         </div>
         <nav class="sidebar-nav">
-          <button class="tab-btn active" data-tab="overview">
-            <span class="tab-label">Overview</span>
-          </button>
-          <button class="tab-btn" data-tab="strings">
-            <span class="tab-label">Strings</span>
-          </button>
-          <button class="tab-btn" data-tab="headers">
-            <span class="tab-label">Headers</span>
-          </button>
-          <button class="tab-btn" data-tab="hex">
-            <span class="tab-label">Hex</span>
-          </button>
-          <button class="tab-btn" data-tab="libraries">
-            <span class="tab-label">Libraries</span>
-          </button>
-          <button class="tab-btn" data-tab="symbols">
-            <span class="tab-label">Symbols</span>
-          </button>
-          <button class="tab-btn" data-tab="objc">
-            <span class="tab-label">Objective-C</span>
-          </button>
-          <button class="tab-btn" data-tab="swift">
-            <span class="tab-label">Swift</span>
-          </button>
-          <button class="tab-btn" data-tab="entitlements">
-            <span class="tab-label">Entitlements</span>
-          </button>
-          <button class="tab-btn" data-tab="infoplist" id="tab-btn-infoplist">
-            <span class="tab-label">Info.plist</span>
-          </button>
-          <button class="tab-btn hidden" data-tab="electron" id="tab-btn-electron">
-            <span class="tab-label">Electron</span>
-          </button>
-          <button class="tab-btn hidden" data-tab="hooks" id="tab-btn-hooks">
-            <span class="tab-label">Hooks</span>
-          </button>
-          <button class="tab-btn" data-tab="security">
-            <span class="tab-label">Security</span>
-          </button>
-          <button class="tab-btn" data-tab="files" id="tab-btn-files">
-            <span class="tab-label">Files</span>
-          </button>
-          <button class="tab-btn" data-tab="size">
-            <span class="tab-label">Size</span>
-          </button>
-          <button class="tab-btn" data-tab="compare">
-            <span class="tab-label">Compare</span>
-          </button>
+          <button class="tab-btn active" data-tab="overview">Overview</button>
+          <button class="tab-btn" data-tab="strings">Strings</button>
+          <button class="tab-btn" data-tab="headers">Headers</button>
+          <button class="tab-btn" data-tab="hex">Hex</button>
+          <button class="tab-btn" data-tab="libraries">Libraries</button>
+          <button class="tab-btn" data-tab="symbols">Symbols</button>
+          <button class="tab-btn" data-tab="objc">Objective-C</button>
+          <button class="tab-btn" data-tab="swift">Swift</button>
+          <button class="tab-btn" data-tab="entitlements">Entitlements</button>
+          <button class="tab-btn" data-tab="infoPlist">Info.plist</button>
+          <button class="tab-btn hidden" data-tab="electron">Electron</button>
+          <button class="tab-btn hidden" data-tab="hooks">Hooks</button>
+          <button class="tab-btn" data-tab="security">Security</button>
+          <button class="tab-btn" data-tab="files">Files</button>
+          <button class="tab-btn" data-tab="size">Size</button>
+          <button class="tab-btn" data-tab="compare">Compare</button>
         </nav>
         <div class="sidebar-footer hidden" id="sidebar-footer">
-          <button id="btn-export" class="btn-export" type="button" popovertarget="export-menu">Export</button>
-          <div id="export-menu" class="export-menu" popover role="group" aria-label="Sections to export">
+          <button id="btn-export" class="btn btn--accent btn--block" type="button" popovertarget="export-menu">Export</button>
+          <div id="export-menu" class="menu export-menu" popover role="group" aria-label="Sections to export">
             <div id="export-sections" class="export-sections"></div>
-            <button id="btn-export-json" class="btn-export" type="button">Export JSON</button>
+            <button id="btn-export-json" class="btn btn--accent btn--block" type="button">Export JSON</button>
           </div>
         </div>
       </aside>
@@ -128,9 +96,7 @@
         </div>
         <!-- Loading bar (progress track only) -->
         <div id="loading-bar" class="loading-bar hidden">
-          <div class="loading-bar-track">
-            <div class="loading-bar-fill"></div>
-          </div>
+          <div id="loading-bar-fill" class="loading-bar-fill"></div>
         </div>
 
         <!-- File tabs (multi-file) -->
@@ -141,33 +107,33 @@
 
         <!-- Initial analysis loading screen -->
         <div id="loading-screen" class="loading-screen hidden">
-          <div class="ld-root">
-            <div class="ld-spinner"></div>
-            <div id="loading-screen-phase" class="ld-phase">Starting analysis...</div>
-            <div id="loading-screen-percent" class="ld-percent">0%</div>
-            <div class="loading-screen-track">
-              <div id="loading-screen-fill" class="loading-screen-fill"></div>
+          <div class="loading">
+            <div class="spinner"></div>
+            <div id="loading-screen-phase">Starting analysis…</div>
+            <div id="loading-screen-percent" class="percent">0%</div>
+            <div class="progress-track">
+              <div id="loading-screen-fill" class="progress-fill"></div>
             </div>
           </div>
         </div>
 
         <!-- Empty state -->
-        <div id="empty-state" class="empty-state">
-          <p class="empty-text">Open or drop an IPA, .app bundle, DEB, Mach-O binary, static library, or folder to begin analysis</p>
-          <div class="empty-actions">
-            <button id="btn-open-ipa-empty" class="btn-open-ipa-alt">Open file</button>
-            <button id="btn-open-folder-empty" class="btn-open-ipa-alt">Open folder</button>
+        <div id="empty-state" class="empty start-screen">
+          <p class="empty-message">Open or drop an IPA, .app bundle, DEB, Mach-O binary, static library, or folder to begin analysis</p>
+          <div class="toolbar">
+            <button id="btn-open-ipa-empty" class="btn btn--accent">Open file</button>
+            <button id="btn-open-folder-empty" class="btn btn--accent">Open folder</button>
           </div>
         </div>
 
         <!-- Tab content panels -->
         <div id="tab-content" class="tab-content hidden">
           <div id="deferred-banner" class="deferred-banner hidden">
-            <div class="ld-spinner deferred-banner-spinner"></div>
-            <span id="deferred-banner-phase" class="deferred-banner-phase"></span>
-            <span id="deferred-banner-percent" class="deferred-banner-percent">0%</span>
-            <div class="deferred-banner-track">
-              <div id="deferred-banner-fill" class="deferred-banner-fill"></div>
+            <div class="spinner"></div>
+            <span id="deferred-banner-phase"></span>
+            <span id="deferred-banner-percent" class="percent">0%</span>
+            <div class="progress-track">
+              <div id="deferred-banner-fill" class="progress-fill"></div>
             </div>
           </div>
           <div id="tab-overview" class="tab-panel"></div>
@@ -179,7 +145,7 @@
           <div id="tab-objc" class="tab-panel hidden"></div>
           <div id="tab-swift" class="tab-panel hidden"></div>
           <div id="tab-entitlements" class="tab-panel hidden"></div>
-          <div id="tab-infoplist" class="tab-panel hidden"></div>
+          <div id="tab-infoPlist" class="tab-panel hidden"></div>
           <div id="tab-electron" class="tab-panel hidden"></div>
           <div id="tab-hooks" class="tab-panel hidden"></div>
           <div id="tab-security" class="tab-panel hidden"></div>

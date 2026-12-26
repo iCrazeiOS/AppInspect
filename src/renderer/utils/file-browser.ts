@@ -4,6 +4,7 @@
  */
 
 import { imageMimeType } from "../../shared/file-preview";
+import type { Tone } from "../components/elements";
 
 /** Minimal shape shared by `FileEntry` and `AsarEntry`. */
 export interface BrowserTreeNode {
@@ -50,19 +51,18 @@ export function sortTree<T extends BrowserTreeNode>(entries: T[], key: FileSortK
 export interface FileBadge {
 	/** When omitted the badge renders as a compact coloured dot. */
 	label?: string;
-	/** CSS suffix, e.g. "unpacked", "link", "exec", "binary", "plist". */
-	tone: string;
+	tone: Tone;
 	title?: string;
 }
 
-/** Ancestor paths of a file, e.g. "a/b/c.js" -> ["a", "a/b"]. */
+/** Ancestor paths of a file, e.g. "a/b/c.js" -> ["a", "a/b"]. Keeps the path's own separator. */
 export function ancestorPaths(path: string): string[] {
-	const segments = path.split("/");
-	const out: string[] = [];
-	for (let i = 1; i < segments.length; i++) {
-		out.push(segments.slice(0, i).join("/"));
-	}
-	return out;
+	const separator = path.includes("/") ? "/" : "\\";
+	const segments = path.split(separator);
+	return segments
+		.slice(1)
+		.map((_segment, i) => segments.slice(0, i + 1).join(separator))
+		.filter(Boolean);
 }
 
 /**

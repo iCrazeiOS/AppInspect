@@ -3,7 +3,7 @@
  */
 
 import type { LoadCommand } from "../../shared/types";
-import { EmptyState, HexViewer } from "../components";
+import { buildEmptyState, HexViewer } from "../components";
 import type { HexRegion } from "../components/hex-viewer";
 import { announce, takePendingTarget } from "../navigation";
 import { registerSearchBar } from "../search-state";
@@ -14,10 +14,7 @@ interface HexTabData {
 	loadCommands: LoadCommand[];
 }
 
-interface Region {
-	label: string;
-	offset: number;
-	size: number;
+interface Region extends HexRegion {
 	/** Named sub-regions for scroll position indicator (segments for whole-binary view) */
 	regions?: HexRegion[];
 }
@@ -107,35 +104,16 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 	container.innerHTML = "";
 	cleanupHexSession(sessionId);
 
-	if (!data?.loadCommands || data.loadCommands.length === 0) {
-		const empty = new EmptyState({
-			icon: "\u{1F50D}",
-			message: "No segments available for hex viewing."
-		});
-		empty.mount(container);
-		return;
-	}
-
-	const regions = buildRegions(data.loadCommands);
+	const regions = data ? buildRegions(data.loadCommands) : [];
 	if (regions.length === 0) {
-		const empty = new EmptyState({
-			icon: "\u{1F50D}",
-			message: "No segments or sections with data found."
-		});
-		empty.mount(container);
+		container.appendChild(
+			buildEmptyState({ icon: "\u{1F50D}", message: "No segments or sections with data found." })
+		);
 		return;
 	}
 
-	const wrapper = el("div", "hex-tab-wrapper");
-
-	// ── Hex viewer mount ──
-	const viewerMount = el("div", "hex-tab-viewer");
-	wrapper.appendChild(viewerMount);
-
+	const wrapper = el("div", "tab-view tab-view--fill");
 	container.appendChild(wrapper);
-
-	// Flat list for the dropdown picker
-	const pickerRegions = regions.map((r) => ({ label: r.label, offset: r.offset, size: r.size }));
 
 	// ── Open viewer for selected region ──
 	function openRegion(index: number): void {
@@ -147,13 +125,12 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 			sessionId,
 			regionOffset: region.offset,
 			regionSize: region.size,
-			label: region.label.trim(),
 			regions: region.regions,
-			allRegions: pickerRegions,
+			allRegions: regions,
 			currentRegionIndex: index,
 			onRegionChange: openRegion
 		});
-		viewer.mount(viewerMount);
+		viewer.mount(wrapper);
 		hexViewers.set(sessionId, viewer);
 		registerSearchBar(sessionId, "hex", { focus: () => hexViewers.get(sessionId)?.focusSearch() });
 		setTabState(sessionId, "hex", "region", index);

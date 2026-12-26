@@ -9,3 +9,10 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 	if (text !== undefined) e.textContent = text;
 	return e;
 }
+
+/** Scroll to an element reached from another tab and briefly highlight it. */
+export function revealJump(element: HTMLElement): void {
+	element.scrollIntoView({ block: "center" });
+	element.classList.add("jump");
+	setTimeout(() => element.classList.remove("jump"), 1600);
+}

@@ -1,16 +1,24 @@
-/** Shared right-click context menu for list and detail rows. */
+/** Shared right-click context menu. */
 
+import { copyText } from "../utils/clipboard";
+import { el } from "../utils/dom";
 import { lockScroll, unlockScroll } from "../utils/scroll-lock";
 
 export interface ContextMenuItem {
 	label: string;
+	title?: string;
 	action: () => void;
 }
 
-const MENU_CLASS = "context-menu";
-const ITEM_CLASS = "context-menu-item";
+/** An item for each text to copy, leaving out those there is no text for: ["name", "foo"] becomes "Copy name". */
+export function copyItems(...entries: [what: string, text: string | undefined][]): ContextMenuItem[] {
+	return entries.flatMap(([what, text]) =>
+		text ? [{ label: `Copy ${what}`, action: () => copyText(text, `Copied ${what}`) }] : []
+	);
+}
 
 let activeMenu: HTMLElement | null = null;
+let onActiveMenuClose: (() => void) | undefined;
 
 function onMouseDown(e: MouseEvent): void {
 	if (activeMenu && !activeMenu.contains(e.target as Node)) closeContextMenu();
@@ -29,41 +37,33 @@ export function closeContextMenu(): void {
 	document.removeEventListener("keydown", onKeyDown);
 	window.removeEventListener("blur", closeContextMenu);
 	window.removeEventListener("resize", closeContextMenu);
+	onActiveMenuClose?.();
+	onActiveMenuClose = undefined;
 }
 
-export function showContextMenu(event: MouseEvent, items: ContextMenuItem[]): void {
+export function showContextMenu(event: MouseEvent, items: ContextMenuItem[], onClose?: () => void): void {
 	event.preventDefault();
 	closeContextMenu();
 	if (items.length === 0) return;
 
-	const menu = document.createElement("div");
-	menu.className = MENU_CLASS;
-	menu.style.left = `${event.clientX}px`;
-	menu.style.top = `${event.clientY}px`;
-	for (const item of items) {
-		const menuItem = document.createElement("div");
-		menuItem.className = ITEM_CLASS;
-		menuItem.textContent = item.label;
-		menuItem.addEventListener("click", () => {
+	const menu = el("div", "menu context-menu");
+	for (const { label, title, action } of items) {
+		const item = el("button", "menu-item");
+		item.type = "button";
+		item.appendChild(el("span", "menu-item-label", label));
+		if (title) item.title = title;
+		item.addEventListener("click", () => {
 			closeContextMenu();
-			item.action();
+			action();
 		});
-		menu.appendChild(menuItem);
+		menu.appendChild(item);
 	}
 	document.body.appendChild(menu);
+	menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
+	menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4))}px`;
 	activeMenu = menu;
+	onActiveMenuClose = onClose;
 	lockScroll();
-
-	requestAnimationFrame(() => {
-		if (!menu.isConnected) return;
-		const rect = menu.getBoundingClientRect();
-		if (rect.right > window.innerWidth) {
-			menu.style.left = `${Math.max(4, window.innerWidth - rect.width - 4)}px`;
-		}
-		if (rect.bottom > window.innerHeight) {
-			menu.style.top = `${Math.max(4, window.innerHeight - rect.height - 4)}px`;
-		}
-	});
 
 	document.addEventListener("mousedown", onMouseDown);
 	document.addEventListener("keydown", onKeyDown);

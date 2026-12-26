@@ -5,9 +5,9 @@
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../../shared/arch";
 import { decodeLCName } from "../../shared/macho";
 import type { AnalysisResult, LoadCommand } from "../../shared/types";
-import { EmptyState } from "../components";
+import { buildCard, buildEmptyState, buildHint, buildKV, buildTag, buildTagList, caret } from "../components";
 import { el } from "../utils/dom";
-import { formatCount, formatSize, plural } from "../utils/format";
+import { countTitle, formatCount, formatSize } from "../utils/format";
 import { cpuSubtypeName, decodeCpuType, decodeFileType, hexStr } from "../utils/macho";
 
 type HeadersData = AnalysisResult["headers"];
@@ -65,23 +65,6 @@ function permStr(prot: number): string {
 	return r + w + x;
 }
 
-// ── Render helpers ──
-
-function buildSummaryRow(label: string, value: string): HTMLElement {
-	const row = el("div", "hdr-kv");
-	row.appendChild(el("span", "hdr-kv-label", label));
-	row.appendChild(el("span", "hdr-kv-value", value));
-	return row;
-}
-
-function buildFlagsList(flags: string[]): HTMLElement {
-	const wrap = el("div", "hdr-flags");
-	for (const f of flags) {
-		wrap.appendChild(el("span", "hdr-flag-tag", f));
-	}
-	return wrap;
-}
-
 // ── Load command detail extraction ──
 
 function lcDetail(lc: LoadCommand): string {
@@ -115,64 +98,64 @@ function lcDetail(lc: LoadCommand): string {
 	}
 }
 
-// ── Segments tree ──
+// ── Cards ──
 
-function buildSegmentTree(loadCommands: LoadCommand[]): HTMLElement {
-	const tree = el("div", "hdr-seg-tree");
+function buildLoadCommandsCard(loadCommands: LoadCommand[]): HTMLElement {
+	const head = el("tr");
+	for (const label of ["Type", "Size", "Details"]) head.appendChild(el("th", "heading", label));
+	const thead = el("thead");
+	thead.appendChild(head);
 
-	const segments = loadCommands.filter(
-		(lc): lc is Extract<LoadCommand, { type: "segment" }> => lc.type === "segment"
-	);
-
-	if (segments.length === 0) {
-		tree.appendChild(el("div", "hdr-seg-empty", "No segments found."));
-		return tree;
+	const tbody = el("tbody");
+	for (const lc of loadCommands) {
+		const row = el("tr");
+		row.append(
+			el("td", undefined, decodeLCName(lc.cmd)),
+			el("td", undefined, formatSize(lc.cmdsize)),
+			el("td", undefined, lcDetail(lc))
+		);
+		tbody.appendChild(row);
 	}
 
-	for (const seg of segments) {
-		const s = seg.segment;
-		const segNode = el("div", "hdr-seg-node");
+	const table = el("table", "hdr-table mono");
+	table.append(thead, tbody);
+	return buildCard(countTitle(loadCommands.length, "Load command"), table);
+}
 
-		const segHeader = el("div", "hdr-seg-header");
-		const toggle = el("span", "hdr-seg-toggle", "\u25B6");
-		segHeader.appendChild(toggle);
-		segHeader.appendChild(el("span", "hdr-seg-name", s.name || "(unnamed)"));
-		segHeader.appendChild(
+function buildSegmentsCard(loadCommands: LoadCommand[]): HTMLElement {
+	const segments = loadCommands.flatMap((lc) => (lc.type === "segment" ? [lc.segment] : []));
+	const nodes = segments.map((segment) => {
+		const node = el("div", "mono");
+		const toggle = el("span", "hdr-toggle", caret(false));
+		const header = el("div", "hdr-segment");
+		header.append(
+			toggle,
+			el("span", "hdr-segment-name", segment.name || "(unnamed)"),
 			el(
 				"span",
-				"hdr-seg-meta",
-				`${formatSize(s.filesize)} | offset ${hexStr(s.fileoff)} | ${permStr(s.initprot)}`
+				"note mono spacer",
+				`${formatSize(segment.filesize)} | offset ${hexStr(segment.fileoff)} | ${permStr(segment.initprot)}`
 			)
 		);
-		segNode.appendChild(segHeader);
 
-		const sectionsWrap = el("div", "hdr-seg-sections hidden");
-		if (s.sections && s.sections.length > 0) {
-			for (const sec of s.sections) {
-				const secRow = el("div", "hdr-sec-row");
-				secRow.appendChild(el("span", "hdr-sec-name", `${sec.segname},${sec.sectname}`));
-				secRow.appendChild(
-					el("span", "hdr-sec-detail", `${formatSize(Number(sec.size))} | offset ${hexStr(sec.offset)}`)
-				);
-				sectionsWrap.appendChild(secRow);
-			}
-		} else {
-			sectionsWrap.appendChild(el("div", "hdr-sec-empty", "No sections"));
+		const sections = el("div", "hdr-sections hidden");
+		for (const section of segment.sections ?? []) {
+			const row = el("div", "hdr-section");
+			row.append(
+				el("span", undefined, `${section.segname},${section.sectname}`),
+				el("span", "note mono", `${formatSize(Number(section.size))} | offset ${hexStr(section.offset)}`)
+			);
+			sections.appendChild(row);
 		}
-		segNode.appendChild(sectionsWrap);
+		if (!segment.sections?.length) sections.appendChild(el("div", "note", "No sections"));
 
-		// Toggle expand/collapse
-		segHeader.addEventListener("click", () => {
-			const isHidden = sectionsWrap.classList.contains("hidden");
-			sectionsWrap.classList.toggle("hidden", !isHidden);
-			toggle.textContent = isHidden ? "\u25BC" : "\u25B6";
+		header.addEventListener("click", () => {
+			toggle.textContent = caret(!sections.classList.toggle("hidden"));
 		});
-		segHeader.style.cursor = "pointer";
-
-		tree.appendChild(segNode);
-	}
-
-	return tree;
+		node.append(header, sections);
+		return node;
+	});
+	return buildCard("Segments & sections", ...(nodes.length > 0 ? nodes : [buildHint("No segments found.")]));
 }
 
 // ── Main render ──
@@ -181,70 +164,25 @@ export function renderHeaders(container: HTMLElement, data: HeadersData | null):
 	container.innerHTML = "";
 
 	if (!data) {
-		const empty = new EmptyState({
-			icon: "\u{1F4D1}",
-			message: "No header data available."
-		});
-		empty.mount(container);
+		container.appendChild(buildEmptyState({ icon: "\u{1F4D1}", message: "No header data available." }));
 		return;
 	}
 
-	const wrapper = el("div", "hdr-wrapper");
-
-	// ── Mach-O Header Summary ──
-	const summaryCard = el("div", "hdr-card");
-	summaryCard.appendChild(el("h3", "hdr-card-title", "Mach-O Header"));
-	const summaryBody = el("div", "hdr-card-body");
-
-	const hdr = data.machO;
-	summaryBody.appendChild(buildSummaryRow("Magic", hexStr(hdr.magic)));
-	summaryBody.appendChild(buildSummaryRow("CPU type", decodeCpuType(hdr.cputype)));
-	summaryBody.appendChild(buildSummaryRow("CPU subtype", decodeCpuSubtype(hdr.cputype, hdr.cpusubtype)));
-	summaryBody.appendChild(buildSummaryRow("File type", decodeFileType(hdr.filetype)));
-	summaryBody.appendChild(buildSummaryRow("Load commands", String(hdr.ncmds)));
-	summaryBody.appendChild(buildSummaryRow("Size of commands", formatCount(hdr.sizeofcmds, "byte")));
-
-	// Flags
-	const flagsRow = el("div", "hdr-kv");
-	flagsRow.appendChild(el("span", "hdr-kv-label", "Flags"));
-	flagsRow.appendChild(buildFlagsList(decodeFlags(hdr.flags)));
-	summaryBody.appendChild(flagsRow);
-
-	summaryCard.appendChild(summaryBody);
-	wrapper.appendChild(summaryCard);
-
-	// ── Load Commands table ──
-	const lcCard = el("div", "hdr-card");
-	lcCard.appendChild(
-		el("h3", "hdr-card-title", `${plural(data.loadCommands.length, "Load command")} (${data.loadCommands.length})`)
+	const { machO, loadCommands } = data;
+	const wrapper = el("div", "tab-view");
+	wrapper.append(
+		buildCard(
+			"Mach-O header",
+			buildKV("Magic", hexStr(machO.magic)),
+			buildKV("CPU type", decodeCpuType(machO.cputype)),
+			buildKV("CPU subtype", decodeCpuSubtype(machO.cputype, machO.cpusubtype)),
+			buildKV("File type", decodeFileType(machO.filetype)),
+			buildKV("Load commands", String(machO.ncmds)),
+			buildKV("Size of commands", formatCount(machO.sizeofcmds, "byte")),
+			buildKV("Flags", buildTagList(...decodeFlags(machO.flags).map((flag) => buildTag(flag, "accent"))))
+		),
+		buildLoadCommandsCard(loadCommands),
+		buildSegmentsCard(loadCommands)
 	);
-
-	const lcTable = el("table", "hdr-lc-table");
-	const thead = el("thead");
-	const trHead = el("tr");
-	for (const hd of ["Type", "Size", "Details"]) {
-		trHead.appendChild(el("th", "hdr-lc-th", hd));
-	}
-	thead.appendChild(trHead);
-	lcTable.appendChild(thead);
-
-	const tbody = el("tbody");
-	for (const lc of data.loadCommands) {
-		const tr = el("tr", "hdr-lc-row");
-		tr.appendChild(el("td", "hdr-lc-td", decodeLCName(lc.cmd)));
-		tr.appendChild(el("td", "hdr-lc-td", formatSize(lc.cmdsize)));
-		tr.appendChild(el("td", "hdr-lc-td hdr-lc-detail", lcDetail(lc)));
-		tbody.appendChild(tr);
-	}
-	lcTable.appendChild(tbody);
-	lcCard.appendChild(lcTable);
-	wrapper.appendChild(lcCard);
-
-	// ── Segments / Sections tree ──
-	const segCard = el("div", "hdr-card");
-	segCard.appendChild(el("h3", "hdr-card-title", "Segments & Sections"));
-	segCard.appendChild(buildSegmentTree(data.loadCommands));
-	wrapper.appendChild(segCard);
-
 	container.appendChild(wrapper);
 }

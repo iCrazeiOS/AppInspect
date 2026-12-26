@@ -2,40 +2,46 @@
  * Virtualized list of rows of any content, all of one height. For tables of plain text, see DataTable.
  */
 
+import { el } from "../utils/dom";
+
 interface VirtualListOptions<T> {
-	rowHeight: number;
+	role: "tree" | "listbox";
+	/** Let the list scroll sideways to rows wider than it, instead of cutting them short. */
+	isWide?: boolean;
 	renderRow: (row: T) => HTMLElement;
 	/** Enter, or a click. */
 	onActivate?: (row: T, index: number) => void;
+	/** The keyboard moved the selection. */
+	onMove?: (row: T) => void;
 	/** The second click of a double click, after both have activated the row. */
 	onDoubleClick?: (row: T, target: HTMLElement) => void;
 	/** Keys the list does not use itself, while a row is selected. */
 	onKey?: (key: string, row: T, index: number) => boolean;
 }
 
+export const ROW_HEIGHT = 28;
 const BUFFER = 20;
 
 let nextListId = 0;
 
 export class VirtualList<T> {
 	/** The scroll container. */
-	readonly element: HTMLElement;
-	private readonly spacer = document.createElement("div");
-	private readonly rowContainer = document.createElement("div");
+	readonly element = el("div", "vl-scroll");
+	private readonly spacer = el("div");
+	private readonly rowContainer = el("div", "vl-rows");
+	private readonly placeholder = el("div", "vl-placeholder hidden");
 	private readonly id = `vl-${nextListId++}`;
 	private rows: readonly T[] = [];
+	private rowHeight = ROW_HEIGHT;
 	private selectedIndex = -1;
 	private rafId = 0;
 
 	constructor(private readonly options: VirtualListOptions<T>) {
-		this.element = document.createElement("div");
-		this.element.className = "vl-scroll";
 		this.element.tabIndex = 0;
-		this.element.setAttribute("role", "tree");
-		this.spacer.className = "vl-spacer";
-		this.rowContainer.className = "vl-rows";
+		this.element.setAttribute("role", options.role);
+		this.rowContainer.classList.toggle("vl-rows--wide", options.isWide === true);
 		this.rowContainer.setAttribute("role", "presentation");
-		this.element.append(this.spacer, this.rowContainer);
+		this.element.append(this.spacer, this.rowContainer, this.placeholder);
 		this.element.addEventListener("scroll", () => this.scheduleRender(), { passive: true });
 		this.element.addEventListener("keydown", (event) => this.handleKey(event));
 		this.element.addEventListener("click", (event) => this.handleClick(event));
@@ -44,29 +50,63 @@ export class VirtualList<T> {
 	}
 
 	/** Replace the rows. The selection stays at its index unless the list goes back to the top. */
-	setRows(rows: readonly T[], toTop: boolean): void {
+	setRows(rows: readonly T[], toTop: boolean, rowHeight = ROW_HEIGHT): void {
 		this.rows = rows;
+		this.rowHeight = rowHeight;
 		if (toTop) this.selectedIndex = -1;
 		else this.selectedIndex = Math.min(this.selectedIndex, rows.length - 1);
-		this.spacer.style.height = `${rows.length * this.options.rowHeight}px`;
+		this.spacer.style.height = `${rows.length * rowHeight}px`;
 		if (toTop) this.element.scrollTop = 0;
 		this.render();
+	}
+
+	/** Show a message over the list, or with null the rows. */
+	setPlaceholder(content: HTMLElement | null): void {
+		this.placeholder.classList.toggle("hidden", content === null);
+		this.placeholder.replaceChildren(...(content ? [content] : []));
 	}
 
 	focus(): void {
 		this.element.focus();
 	}
 
-	select(index: number): void {
-		if (index < 0 || index >= this.rows.length) return;
+	/** Select a row and scroll to it, or with -1 clear the selection. */
+	select(index: number, isRevealed = true): void {
+		if (index < -1 || index >= this.rows.length) return;
 		this.selectedIndex = index;
-		const top = index * this.options.rowHeight;
-		const bottom = top + this.options.rowHeight;
-		if (top < this.element.scrollTop) this.element.scrollTop = top;
-		else if (bottom > this.element.scrollTop + this.element.clientHeight) {
-			this.element.scrollTop = bottom - this.element.clientHeight;
+		if (index >= 0 && isRevealed) {
+			const top = index * this.rowHeight;
+			const bottom = top + this.rowHeight;
+			if (top < this.element.scrollTop) this.element.scrollTop = top;
+			else if (bottom > this.element.scrollTop + this.element.clientHeight) {
+				this.element.scrollTop = bottom - this.element.clientHeight;
+			}
 		}
 		this.render();
+	}
+
+	/** Draw the rows in view again, after what they show has changed. */
+	render(): void {
+		const { rowHeight } = this;
+		const start = Math.max(0, Math.floor(this.element.scrollTop / rowHeight) - BUFFER);
+		const end = Math.min(this.rows.length, start + Math.ceil(this.element.clientHeight / rowHeight) + BUFFER * 2);
+		this.rowContainer.style.transform = `translateY(${start * rowHeight}px)`;
+		const elements: HTMLElement[] = [];
+		for (let index = start; index < end; index++) {
+			const element = this.options.renderRow(this.rows[index]!);
+			element.classList.add("vl-row");
+			element.style.height = `${rowHeight}px`;
+			element.dataset.index = String(index);
+			element.id = `${this.id}-${index}`;
+			if (this.options.role === "listbox") element.setAttribute("role", "option");
+			element.classList.toggle("vl-row--selected", index === this.selectedIndex);
+			element.setAttribute("aria-selected", String(index === this.selectedIndex));
+			elements.push(element);
+		}
+		this.rowContainer.replaceChildren(...elements);
+		const isRendered = this.selectedIndex >= start && this.selectedIndex < end;
+		if (isRendered) this.element.setAttribute("aria-activedescendant", `${this.id}-${this.selectedIndex}`);
+		else this.element.removeAttribute("aria-activedescendant");
 	}
 
 	private handleClick(event: MouseEvent): void {
@@ -84,19 +124,23 @@ export class VirtualList<T> {
 	private handleKey(event: KeyboardEvent): void {
 		if (event.metaKey || event.ctrlKey || event.altKey || this.rows.length === 0) return;
 		const last = this.rows.length - 1;
-		const page = Math.max(1, Math.floor(this.element.clientHeight / this.options.rowHeight));
+		const page = Math.max(1, Math.floor(this.element.clientHeight / this.rowHeight));
 		const current = this.selectedIndex;
 		const moves: Record<string, () => number> = {
 			ArrowDown: () => (current >= last ? 0 : current + 1),
 			ArrowUp: () => (current <= 0 ? last : current - 1),
-			PageDown: () => Math.min(last, current + page),
+			PageDown: () => Math.min(last, Math.max(0, current) + page),
 			PageUp: () => Math.max(0, current - page),
 			Home: () => 0,
 			End: () => last
 		};
 		const row = this.rows[current];
-		if (moves[event.key]) this.select(moves[event.key]!());
-		else if (row !== undefined && event.key === "Enter") this.options.onActivate?.(row, current);
+		const move = moves[event.key];
+		if (move) {
+			const next = move();
+			this.select(next);
+			this.options.onMove?.(this.rows[next]!);
+		} else if (row !== undefined && event.key === "Enter") this.options.onActivate?.(row, current);
 		else if (row === undefined || !this.options.onKey?.(event.key, row, current)) return;
 		event.preventDefault();
 	}
@@ -107,27 +151,5 @@ export class VirtualList<T> {
 			this.rafId = 0;
 			this.render();
 		});
-	}
-
-	private render(): void {
-		const { rowHeight, renderRow } = this.options;
-		const start = Math.max(0, Math.floor(this.element.scrollTop / rowHeight) - BUFFER);
-		const end = Math.min(this.rows.length, start + Math.ceil(this.element.clientHeight / rowHeight) + BUFFER * 2);
-		this.rowContainer.style.transform = `translateY(${start * rowHeight}px)`;
-		const elements: HTMLElement[] = [];
-		for (let index = start; index < end; index++) {
-			const element = renderRow(this.rows[index]!);
-			element.classList.add("vl-row");
-			element.style.height = `${rowHeight}px`;
-			element.dataset.index = String(index);
-			element.id = `${this.id}-${index}`;
-			element.classList.toggle("vl-row--selected", index === this.selectedIndex);
-			element.setAttribute("aria-selected", String(index === this.selectedIndex));
-			elements.push(element);
-		}
-		this.rowContainer.replaceChildren(...elements);
-		const isRendered = this.selectedIndex >= start && this.selectedIndex < end;
-		if (isRendered) this.element.setAttribute("aria-activedescendant", `${this.id}-${this.selectedIndex}`);
-		else this.element.removeAttribute("aria-activedescendant");
 	}
 }

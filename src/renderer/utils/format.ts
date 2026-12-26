@@ -1,4 +1,27 @@
+import { plural } from "../../shared/format";
+
 export { formatCount, formatSize, plural } from "../../shared/format";
+
+/** Heading for a list, e.g. "Protocols (1,204)". */
+export function countTitle(count: number, singular: string, pluralForm?: string): string {
+	return `${plural(count, singular, pluralForm)} (${count.toLocaleString()})`;
+}
+
+const BINARY_TYPES: Record<string, string> = {
+	main: "Main",
+	app: "App",
+	framework: "Framework",
+	object: "Object"
+};
+
+export function binaryTypeLabel(type: string): string {
+	return BINARY_TYPES[type] ?? "Extension";
+}
+
+/** A binary with its type, e.g. "Foo  [Framework]". */
+export function binaryLabel(name: string, type: string): string {
+	return `${name}  [${binaryTypeLabel(type)}]`;
+}
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

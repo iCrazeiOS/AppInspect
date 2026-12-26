@@ -1,0 +1,358 @@
+/* Search bar, lists, tables, trees and the split view. */
+
+/* ── Search bar (sb-) ── */
+.sb-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.sb-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-s);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  transition: border-color 150ms ease;
+}
+
+.toolbar > .sb-input-wrap {
+  flex: 1;
+}
+
+.sb-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.sb-input-wrap--invalid,
+.sb-input-wrap--invalid:focus-within {
+  border-color: var(--red);
+}
+
+.sb-icon {
+  font-size: 13px;
+  opacity: 0.5;
+}
+
+.sb-input {
+  flex: 1;
+  min-width: 40px;
+  height: 100%;
+  padding: 0 var(--space-xs);
+  border: none;
+  background: none;
+  font-size: 13px;
+}
+
+.sb-input::placeholder,
+.input::placeholder {
+  color: var(--text-muted);
+}
+
+.sb-toggle {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 var(--space-xs);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.sb-toggle:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.sb-toggle--active,
+.sb-toggle--active:hover {
+  color: var(--accent);
+  background-color: var(--selected);
+  border-color: var(--accent);
+}
+
+.sb-status {
+  display: flex;
+  gap: var(--space-s);
+  padding: 0 var(--space-s);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sb-error {
+  color: var(--red);
+}
+
+/* Text that a search found */
+.match {
+  background-color: var(--match);
+  border-radius: 2px;
+}
+
+/* ── Virtual list (vl-) ── */
+.vl-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.vl-scroll:has(.vl-rows--wide) {
+  overflow-x: auto;
+}
+
+.vl-rows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+/* As wide as the widest row, so that long names scroll instead of being cut short */
+.vl-rows--wide {
+  width: max-content;
+  min-width: 100%;
+}
+
+.vl-placeholder {
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg);
+}
+
+.vl-row:hover,
+.collapsible-row:hover,
+.detail-row:hover,
+.fb-tree-row:hover {
+  background-color: var(--hover);
+}
+
+.vl-row--selected,
+.vl-row--selected:hover,
+.collapsible-row--selected,
+.collapsible-row--selected:hover,
+.detail-row--selected,
+.detail-row--selected:hover,
+.fb-tree-row--selected,
+.fb-tree-row--selected:hover {
+  background-color: var(--selected);
+}
+
+/* ── Data table (dt-) ── */
+.dt-root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dt-header {
+  display: flex;
+  flex-shrink: 0;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--border);
+  /* Rows make room for the scrollbar */
+  padding-right: 8px;
+}
+
+.dt-hcell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  height: 28px;
+  padding: 0 var(--space-m);
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dt-hcell:hover {
+  color: var(--text);
+}
+
+.dt-sort {
+  color: var(--accent);
+  font-size: 9px;
+}
+
+.dt-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.dt-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  right: 2px;
+  width: 1px;
+  height: 50%;
+}
+
+.dt-resize-handle:hover::after,
+.dt-resizing::after {
+  background-color: var(--accent);
+}
+
+.dt-root .vl-scroll {
+  overflow-y: scroll;
+}
+
+.dt-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--row-border);
+}
+
+.dt-cell {
+  padding: 0 var(--space-m);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* ── JSON tree (jt-) ── */
+.jt-root {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  user-select: text;
+}
+
+.jt-line {
+  display: flex;
+  align-items: baseline;
+  padding: 1px var(--space-xs);
+  border-radius: 4px;
+}
+
+.jt-line:hover {
+  background-color: var(--hover);
+}
+
+.jt-toggle {
+  flex-shrink: 0;
+  width: 16px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.jt-toggle--active {
+  cursor: pointer;
+}
+
+.jt-toggle--active:hover {
+  color: var(--accent);
+}
+
+.jt-key {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.jt-colon {
+  color: var(--text-muted);
+  /* Flex items drop trailing spaces; keep the space after the colon. */
+  white-space: pre;
+}
+
+.jt-string,
+.jt-number,
+.jt-boolean,
+.jt-null {
+  word-break: break-all;
+}
+
+.jt-string {
+  color: #7ee787;
+}
+
+.jt-number {
+  color: #79c0ff;
+}
+
+.jt-boolean {
+  color: var(--orange);
+}
+
+.jt-null {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* ── Split view: list | content | inspector ── */
+.split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto hidden;
+}
+
+.split-side,
+.split-main,
+.split-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-s);
+}
+
+.split-side,
+.split-inspector {
+  width: 340px;
+  min-width: 240px;
+}
+
+.split-main {
+  flex: 1;
+  min-width: 300px;
+}
+
+.split-inspector {
+  overflow-y: auto;
+}
+
+.split-handle {
+  position: relative;
+  z-index: 3;
+  flex-shrink: 0;
+  width: 5px;
+  /* Overlap the panels, so that the line is easy to grab */
+  margin: 0 -2px;
+  cursor: col-resize;
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 2px;
+  width: 1px;
+  height: 100%;
+  background-color: var(--border);
+  transition: background-color 150ms;
+}
+
+.split-handle:hover::after,
+.split-handle--active::after {
+  background-color: var(--accent);
+}

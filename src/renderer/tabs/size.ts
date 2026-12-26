@@ -5,7 +5,7 @@
  */
 
 import type { SizeBreakdown, SizeModule, SizeModuleKind } from "../../shared/types";
-import { EmptyState } from "../components";
+import { buildButton, buildEmptyState, buildLoading, buildStats, buildTag, caret, Segmented } from "../components";
 import { showToast } from "../components/toast";
 import { getFileTab } from "../file-tabs";
 import { getTabState, setTabState } from "../tab-state";
@@ -17,13 +17,12 @@ import { renderTreemapPng } from "./size-treemap-export";
 /** Module rows shown before "Show all" — long tails are mostly tiny C prefix groups. */
 const INITIAL_MODULE_ROWS = 50;
 
-const KIND_LABELS: Record<SizeModuleKind, string> = {
+const KIND_LABELS: Record<Exclude<SizeModuleKind, "unattributed">, string> = {
 	swift: "Swift",
 	objc: "ObjC",
 	cpp: "C++",
 	c: "C",
-	kotlin: "Kotlin",
-	unattributed: "—"
+	kotlin: "Kotlin"
 };
 
 type View = "modules" | "sections" | "blocks";
@@ -66,7 +65,7 @@ function buildModuleDetails(mod: SizeModule): HTMLElement {
 		details.appendChild(
 			el(
 				"p",
-				"sz-note",
+				"note",
 				"Section bytes no symbol covers: string and constant pools, stubs, metadata, and " +
 					"stripped code whose neighbours belong to different modules."
 			)
@@ -74,7 +73,7 @@ function buildModuleDetails(mod: SizeModule): HTMLElement {
 		return details;
 	}
 
-	const facts = el("div", "sz-facts");
+	const facts = el("div", "sz-facts note");
 	facts.appendChild(el("span", "", `Code ${formatSize(mod.codeSize)}`));
 	facts.appendChild(el("span", "", `Data ${formatSize(mod.size - mod.codeSize)}`));
 	if (mod.inferredSize > 0) {
@@ -84,11 +83,11 @@ function buildModuleDetails(mod: SizeModule): HTMLElement {
 	details.appendChild(facts);
 
 	if (mod.topFunctions.length > 0) {
-		details.appendChild(el("div", "sz-subhead", "Largest functions"));
+		details.appendChild(el("div", "heading", "Largest functions"));
 		const list = el("div", "sz-symbols");
 		for (const fn of mod.topFunctions) {
 			const row = el("div", "sz-symbol");
-			const name = el("span", "sz-symbol-name", fn.name);
+			const name = el("span", "sz-name", fn.name);
 			name.title = fn.name;
 			row.appendChild(name);
 			row.appendChild(el("span", "sz-value", formatSize(fn.size)));
@@ -112,13 +111,13 @@ function renderModules(container: HTMLElement, data: SizeBreakdown, sessionId: s
 		list.innerHTML = "";
 		const rows = showAll ? data.modules : data.modules.slice(0, INITIAL_MODULE_ROWS);
 		for (const mod of rows) {
-			const item = el("div", "sz-item");
+			const item = el("div");
 			const label = el("button", "sz-label sz-label--toggle");
 			label.setAttribute("aria-expanded", String(expanded.has(mod.name)));
-			label.appendChild(el("span", "sz-caret", expanded.has(mod.name) ? "▾" : "▸"));
+			label.appendChild(el("span", "sz-caret", caret(expanded.has(mod.name))));
 			label.appendChild(el("span", "sz-name", mod.name));
 			if (mod.kind !== "unattributed") {
-				label.appendChild(el("span", "sz-kind", KIND_LABELS[mod.kind]));
+				label.appendChild(buildTag(KIND_LABELS[mod.kind]));
 			}
 			label.addEventListener("click", () => {
 				if (expanded.has(mod.name)) expanded.delete(mod.name);
@@ -132,13 +131,13 @@ function renderModules(container: HTMLElement, data: SizeBreakdown, sessionId: s
 		}
 
 		if (!showAll && data.modules.length > INITIAL_MODULE_ROWS) {
-			const more = el("button", "sz-show-all", `Show all ${formatCount(data.modules.length, "module")}`);
-			more.addEventListener("click", () => {
-				showAll = true;
-				setTabState(sessionId, "size", "showAll", true);
-				draw();
-			});
-			list.appendChild(more);
+			list.appendChild(
+				buildButton(`Show all ${formatCount(data.modules.length, "module")}`, () => {
+					showAll = true;
+					setTabState(sessionId, "size", "showAll", true);
+					draw();
+				})
+			);
 		}
 	};
 	draw();
@@ -167,8 +166,8 @@ function renderSections(container: HTMLElement, data: SizeBreakdown): void {
 }
 
 async function renderBlocks(container: HTMLElement, sessionId: string): Promise<void> {
-	const stage = el("div", "sz-treemap");
-	stage.appendChild(el("p", "sz-note", "Measuring bundle\u2026"));
+	const stage = el("div", "sz-treemap fill");
+	stage.appendChild(buildLoading("Measuring bundle\u2026"));
 	container.appendChild(stage);
 	try {
 		const tree = await window.api.getSizeTree(sessionId);
@@ -199,82 +198,67 @@ async function renderBlocks(container: HTMLElement, sessionId: string): Promise<
 		);
 	} catch (err) {
 		stage.innerHTML = "";
-		stage.appendChild(el("p", "sz-note", `Could not read bundle: ${err instanceof Error ? err.message : err}`));
+		stage.appendChild(el("p", "note", `Could not read bundle: ${err instanceof Error ? err.message : err}`));
 	}
 }
 
 export function renderSize(container: HTMLElement, data: SizeBreakdown | null, sessionId = ""): void {
-	disposeTreemaps.get(sessionId)?.();
-	disposeTreemaps.delete(sessionId);
+	cleanupSizeSession(sessionId);
 	container.innerHTML = "";
 
 	if (!data || data.binarySize === 0) {
-		const empty = new EmptyState({
-			icon: "\u{1F4CF}",
-			message: "No size data available for this binary."
-		});
-		empty.mount(container);
+		container.appendChild(
+			buildEmptyState({ icon: "\u{1F4CF}", message: "No size data available for this binary." })
+		);
 		return;
 	}
 
-	const wrapper = el("div", "sz-wrapper");
-
-	// ── Summary ──
-	const summary = el("div", "sz-summary");
-	const stat = (label: string, value: string) => {
-		const s = el("div", "sz-stat");
-		s.appendChild(el("span", "sz-stat-value", value));
-		s.appendChild(el("span", "sz-stat-label", label));
-		return s;
+	const wrapper = el("div", "tab-view");
+	const content = el("div");
+	const show = (view: View): void => {
+		setTabState(sessionId, "size", "view", view);
+		cleanupSizeSession(sessionId);
+		content.innerHTML = "";
+		// The treemap fills the panel; the lists are as long as they need to be
+		wrapper.classList.toggle("tab-view--fill", view === "blocks");
+		content.classList.toggle("fill", view === "blocks");
+		if (view === "modules") renderModules(content, data, sessionId);
+		else if (view === "sections") renderSections(content, data);
+		else void renderBlocks(content, sessionId);
 	};
-	const moduleCount = data.modules.filter((m) => m.kind !== "unattributed").length;
-	summary.appendChild(stat("Binary size", formatSize(data.binarySize)));
-	summary.appendChild(stat("Attributed to modules", percent(data.attributedSize, data.sectionSize)));
-	summary.appendChild(stat(plural(moduleCount, "Module"), String(moduleCount)));
-	wrapper.appendChild(summary);
 
-	wrapper.appendChild(
+	const initial = getTabState<View>(sessionId, "size", "view") ?? "modules";
+	const views = new Segmented<View>(
+		[
+			{ value: "modules", label: "Modules" },
+			{ value: "sections", label: "Sections" },
+			{ value: "blocks", label: "Blocks" }
+		],
+		initial,
+		show
+	);
+	const toolbar = el("div", "toolbar");
+	toolbar.appendChild(views.element);
+
+	const moduleCount = data.modules.filter((m) => m.kind !== "unattributed").length;
+	wrapper.append(
+		buildStats(
+			{ value: formatSize(data.binarySize), label: "Binary size" },
+			{ value: percent(data.attributedSize, data.sectionSize), label: "Attributed to modules" },
+			{ value: moduleCount, label: plural(moduleCount, "Module") }
+		),
 		el(
 			"p",
-			"sz-note",
+			"note",
 			"Sizes are for the selected architecture slice. Module attribution is a heuristic built " +
 				"from the symbol table, export trie, ObjC method lists and function starts; stripped " +
 				"code that sits between two functions of the same module is counted as inferred."
-		)
+		),
+		toolbar,
+		content
 	);
-
-	// ── View toggle ──
-	let view = getTabState<View>(sessionId, "size", "view") ?? "modules";
-	const toggle = el("div", "lib-view-toggle");
-	const modulesBtn = el("button", "lib-toggle-btn", "Modules");
-	const sectionsBtn = el("button", "lib-toggle-btn", "Sections");
-	const blocksBtn = el("button", "lib-toggle-btn", "Blocks");
-	toggle.appendChild(modulesBtn);
-	toggle.appendChild(sectionsBtn);
-	toggle.appendChild(blocksBtn);
-	wrapper.appendChild(toggle);
-
-	const content = el("div", "sz-content");
-	wrapper.appendChild(content);
 	container.appendChild(wrapper);
-
-	const show = (next: View) => {
-		view = next;
-		setTabState(sessionId, "size", "view", next);
-		modulesBtn.classList.toggle("lib-toggle-btn--active", next === "modules");
-		sectionsBtn.classList.toggle("lib-toggle-btn--active", next === "sections");
-		blocksBtn.classList.toggle("lib-toggle-btn--active", next === "blocks");
-		disposeTreemaps.get(sessionId)?.();
-		disposeTreemaps.delete(sessionId);
-		content.innerHTML = "";
-		if (next === "modules") renderModules(content, data, sessionId);
-		else if (next === "sections") renderSections(content, data);
-		else void renderBlocks(content, sessionId);
-	};
-	modulesBtn.addEventListener("click", () => show("modules"));
-	sectionsBtn.addEventListener("click", () => show("sections"));
-	blocksBtn.addEventListener("click", () => show("blocks"));
-	show(view);
+	show(initial);
 }
 
 /** Dispose the mounted treemap for a session (call when closing a file tab). */

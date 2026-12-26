@@ -1,33 +1,18 @@
 /**
- * Libraries tab renderer — DataTable with search, grouping summary,
- * and a list/graph view toggle.
+ * Libraries tab renderer — linked libraries as a searchable list or a graph.
  */
 
 import type { LinkedLibrary } from "../../shared/types";
-import type { Column } from "../components";
-import { DataTable, EmptyState, SearchBar } from "../components";
-import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
-import {
-	addAllBinariesToggle,
-	binaryTypeBadge,
-	createCrossBinaryHint,
-	createCrossBinaryState,
-	doCrossBinarySearch,
-	updateCrossBinaryHint
-} from "../utils/cross-binary-search";
+import { buildEmptyState, buildStats, SearchTable, Segmented } from "../components";
+import { getTabState, setTabState } from "../tab-state";
 import { el } from "../utils/dom";
-import { plural } from "../utils/format";
-import { compileSearchMatcher } from "../utils/search-matcher";
+import { binaryLabel, plural } from "../utils/format";
 import { mountGraphView } from "./graph";
 
-// ── View preference & cached graph (persists across re-renders within a session) ──
+type View = "list" | "graph";
 
-const viewPreference = new Map<string, "list" | "graph">();
-
-/** Cached graph DOM + cleanup so binary switches don't rebuild the layout. */
-const graphCache = new Map<string, { wrapper: HTMLElement; cleanup: () => void }>();
-
-// ── Helpers ──
+/** Mounted graphs, kept so that switching view or binary doesn't rebuild the layout. */
+const graphs = new Map<string, { element: HTMLElement; cleanup: () => void }>();
 
 function classifyLibrary(name: string): "system" | "swift" | "embedded" {
 	if (name.startsWith("/usr/lib/swift") || name.includes("libswift")) return "swift";
@@ -35,18 +20,46 @@ function classifyLibrary(name: string): "system" | "swift" | "embedded" {
 	return "embedded";
 }
 
-const COLUMNS: Column[] = [
-	{ key: "name", label: "Name" },
-	{ key: "currentVersion", label: "Version", width: "120px" },
-	{ key: "type", label: "Type", width: "80px" }
-];
+function buildList(data: LinkedLibrary[], binaryCount: number, sessionId: string): HTMLElement {
+	return new SearchTable({
+		sessionId,
+		section: "libraries",
+		binaryCount,
+		nouns: ["library", "libraries"],
+		view: {
+			columns: [
+				{ key: "name", label: "Library name" },
+				{ key: "currentVersion", label: "Version", width: "120px" },
+				{ key: "type", label: "Type", width: "80px" }
+			],
+			storageKey: "cols:libraries",
+			rows: data.map((lib) => ({
+				name: lib.name.includes("@rpath") ? `\u26A0 ${lib.name}` : lib.name,
+				currentVersion: lib.currentVersion ?? "",
+				type: lib.weak ? "weak" : "strong"
+			})),
+			searchKeys: ["name"]
+		},
+		crossView: {
+			columns: [
+				{ key: "name", label: "Library name" },
+				{ key: "binary", label: "Binary", width: "280px" }
+			],
+			toRow: ({ match, binaryName, binaryType }) => ({
+				name: match,
+				binary: binaryLabel(binaryName, binaryType)
+			})
+		}
+	}).element;
+}
 
-const CROSS_BINARY_COLUMNS: Column[] = [
-	{ key: "name", label: "Library name" },
-	{ key: "binary", label: "Binary", width: "280px" }
-];
-
-// ── Main render ──
+function getGraph(sessionId: string): HTMLElement {
+	const cached = graphs.get(sessionId);
+	if (cached) return cached.element;
+	const element = el("div", "fill");
+	graphs.set(sessionId, { element, cleanup: mountGraphView(element, sessionId) });
+	return element;
+}
 
 export function renderLibraries(
 	container: HTMLElement,
@@ -57,230 +70,47 @@ export function renderLibraries(
 	container.innerHTML = "";
 
 	if (!data || data.length === 0) {
-		const empty = new EmptyState({
-			icon: "\u{1F4DA}",
-			message: "No linked libraries found."
-		});
-		empty.mount(container);
+		container.appendChild(buildEmptyState({ icon: "\u{1F4DA}", message: "No linked libraries found." }));
 		return;
 	}
 
-	// ── Outer wrapper with view toggle ──
-	const outerWrapper = el("div", "lib-outer-wrapper");
+	const counts = { system: 0, swift: 0, embedded: 0 };
+	for (const lib of data) counts[classifyLibrary(lib.name)]++;
 
-	// ── View toggle row ──
-	const toggleRow = el("div", "lib-view-toggle");
+	const content = el("div", "fill");
+	const show = (view: View): void => {
+		setTabState(sessionId, "libraries", "view", view);
+		content.replaceChildren(view === "graph" ? getGraph(sessionId) : buildList(data, binaryCount, sessionId));
+	};
+	const initial = getTabState<View>(sessionId, "libraries", "view") ?? "list";
+	const views = new Segmented<View>(
+		[
+			{ value: "list", label: "List" },
+			{ value: "graph", label: "Graph" }
+		],
+		initial,
+		show
+	);
+	const toolbar = el("div", "toolbar");
+	toolbar.appendChild(views.element);
 
-	const listBtn = document.createElement("button");
-	listBtn.className = "lib-toggle-btn lib-toggle-btn--active";
-	listBtn.textContent = "List";
-
-	const graphBtn = document.createElement("button");
-	graphBtn.className = "lib-toggle-btn";
-	graphBtn.textContent = "Graph";
-
-	const totalLabel = el("span", "lib-total-label", `Total: ${data.length}`);
-
-	toggleRow.appendChild(listBtn);
-	toggleRow.appendChild(graphBtn);
-	toggleRow.appendChild(totalLabel);
-	outerWrapper.appendChild(toggleRow);
-
-	// ── Content area (swapped between list and graph) ──
-	const contentArea = el("div", "lib-content-area");
-	outerWrapper.appendChild(contentArea);
-	container.appendChild(outerWrapper);
-
-	// Track current view
-	let currentView: "list" | "graph" = "list";
-
-	function showListView(): void {
-		if (currentView === "list") return;
-		currentView = "list";
-		viewPreference.set(sessionId, "list");
-		listBtn.classList.add("lib-toggle-btn--active");
-		graphBtn.classList.remove("lib-toggle-btn--active");
-		// Detach graph DOM (keep cached) and show list
-		contentArea.innerHTML = "";
-		buildListView(contentArea);
-	}
-
-	function showGraphView(): void {
-		if (currentView === "graph") return;
-		currentView = "graph";
-		viewPreference.set(sessionId, "graph");
-		graphBtn.classList.add("lib-toggle-btn--active");
-		listBtn.classList.remove("lib-toggle-btn--active");
-		contentArea.innerHTML = "";
-
-		// Reuse cached graph if available, otherwise create new
-		const cached = graphCache.get(sessionId);
-		if (cached) {
-			contentArea.appendChild(cached.wrapper);
-		} else {
-			const wrapper = el("div", "lib-graph-mount");
-			contentArea.appendChild(wrapper);
-			const cleanup = mountGraphView(wrapper, sessionId);
-			graphCache.set(sessionId, { wrapper, cleanup });
-		}
-	}
-
-	listBtn.addEventListener("click", showListView);
-	graphBtn.addEventListener("click", showGraphView);
-
-	// ── Build list view (default) ──
-
-	function buildListView(target: HTMLElement): void {
-		const wrapper = el("div", "lib-wrapper");
-
-		// ── Group summary ──
-		let systemCount = 0;
-		let swiftCount = 0;
-		let embeddedCount = 0;
-		for (const lib of data!) {
-			const cat = classifyLibrary(lib.name);
-			if (cat === "system") systemCount++;
-			else if (cat === "swift") swiftCount++;
-			else embeddedCount++;
-		}
-
-		const summary = el("div", "lib-summary");
-		summary.appendChild(buildCountBadge(plural(systemCount, "System framework"), systemCount));
-		summary.appendChild(buildCountBadge("Swift runtime", swiftCount));
-		summary.appendChild(buildCountBadge("Embedded", embeddedCount));
-		wrapper.appendChild(summary);
-
-		// ── Cross-binary state ──
-		const xbin = createCrossBinaryState();
-
-		// ── Search bar ──
-		const searchContainer = el("div", "lib-search");
-		wrapper.appendChild(searchContainer);
-
-		let searchTerm = "";
-		let searchRegex = false;
-		let searchCase = false;
-
-		const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-			if (xbin.active) {
-				doCrossBinarySearch(
-					sessionId,
-					term,
-					"libraries",
-					xbin,
-					applyCrossBinaryResults,
-					isRegex,
-					caseSensitive
-				);
-				return;
-			}
-			searchTerm = term;
-			searchRegex = isRegex;
-			searchCase = caseSensitive;
-			saveSearchState(sessionId, "libraries", term, isRegex, caseSensitive);
-			applyLocalFilter();
-		});
-		searchBar.mount(searchContainer);
-		registerSearchBar(sessionId, "libraries", searchBar);
-		searchBar.onEscape = () => table.focus();
-
-		addAllBinariesToggle(searchBar, binaryCount, xbin, () => {
-			if (!xbin.active) {
-				// Switching back to local mode — restore original columns/data
-				table.setColumns(COLUMNS);
-				table.setStorageKey("cols:libraries");
-				table.setData(rows);
-				applyLocalFilter();
-			}
-			const t = searchBar.getValue();
-			searchBar.setValue(t, searchBar.isRegexMode(), searchBar.isCaseSensitive());
-		});
-
-		// ── Data Table ──
-		const tableContainer = el("div", "lib-table");
-		wrapper.appendChild(tableContainer);
-		target.appendChild(wrapper);
-
-		const table = new DataTable(COLUMNS);
-		table.setStorageKey("cols:libraries");
-		table.mount(tableContainer);
-
-		// ── Cross-binary "show all" hint ──
-		const xbinHint = createCrossBinaryHint(tableContainer);
-
-		function applyCrossBinaryResults(): void {
-			const xrows = xbin.results.map((r) => ({
-				name: r.match,
-				binary: `${r.binaryName}  [${binaryTypeBadge(r.binaryType)}]`
-			}));
-			table.setColumns(CROSS_BINARY_COLUMNS);
-			table.setStorageKey("cols:libraries:xbin");
-			table.setData(xrows);
-			table.setFilter(null);
-			updateCount();
-		}
-
-		// Convert to table rows
-		const rows = data!.map((lib) => ({
-			name: lib.name.includes("@rpath") ? `\u26A0 ${lib.name}` : lib.name,
-			currentVersion: lib.currentVersion ?? "",
-			type: lib.weak ? "weak" : "strong"
-		}));
-
-		table.setData(rows);
-
-		function updateCount(): void {
-			const shown = table.filteredCount;
-			const total = table.totalCount;
-			searchBar.updateCount(shown, total, plural(total, "library", "libraries"));
-			updateCrossBinaryHint(
-				sessionId,
-				xbinHint,
-				xbin,
-				searchBar.getValue(),
-				"libraries",
-				applyCrossBinaryResults
-			);
-		}
-
-		function applyLocalFilter(): void {
-			const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
-			// An invalid pattern keeps the current filter.
-			if (searchTerm && !matches) return;
-			table.setFilter(matches ? (row) => matches(String(row.name ?? "")) : null);
-			updateCount();
-		}
-
-		updateCount();
-
-		// Restore saved search state
-		const savedState = getSearchState(sessionId, "libraries");
-		if (savedState?.term || savedState?.caseSensitive) {
-			searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
-		}
-	}
-
-	// Restore previous view preference, default to list
-	if (viewPreference.get(sessionId) === "graph") {
-		showGraphView();
-	} else {
-		buildListView(contentArea);
-	}
+	const wrapper = el("div", "tab-view tab-view--fill");
+	wrapper.append(
+		buildStats(
+			{ value: data.length, label: plural(data.length, "Library", "Libraries") },
+			{ value: counts.system, label: plural(counts.system, "System framework") },
+			{ value: counts.swift, label: "Swift runtime" },
+			{ value: counts.embedded, label: "Embedded" }
+		),
+		toolbar,
+		content
+	);
+	container.appendChild(wrapper);
+	show(initial);
 }
 
-/** Clean up cached graph state for a session (call when closing a file tab). */
+/** Clean up the graph of a session (call when closing a file tab). */
 export function cleanupLibrariesSession(sessionId: string): void {
-	const cached = graphCache.get(sessionId);
-	if (cached) {
-		cached.cleanup();
-		graphCache.delete(sessionId);
-	}
-	viewPreference.delete(sessionId);
-}
-
-function buildCountBadge(label: string, count: number): HTMLElement {
-	const badge = el("div", "lib-count-badge");
-	badge.appendChild(el("span", "lib-count-num", String(count)));
-	badge.appendChild(el("span", "lib-count-label", label));
-	return badge;
+	graphs.get(sessionId)?.cleanup();
+	graphs.delete(sessionId);
 }

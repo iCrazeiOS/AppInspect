@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { CrossBinarySearchResult } from "../../../shared/ipc-types";
-import { cancelCrossBinarySearch, createCrossBinaryState, doCrossBinarySearch } from "../cross-binary-search";
+import { CrossBinarySearch } from "../cross-binary-search";
 
 const SEARCH_DEBOUNCE_MS = 400;
 const match: CrossBinarySearchResult = { binaryIndex: 1, binaryName: "Foo", binaryType: "framework", match: "Bar" };
@@ -13,16 +13,16 @@ function stubSearch(search: () => Promise<CrossBinarySearchResult[]>): void {
 	Object.assign(globalThis, { window: { api: { searchAllBinaries: search } } });
 }
 
-describe("cancelCrossBinarySearch", () => {
+describe("turning a search of every binary off", () => {
 	it("stops a queued search from running", async () => {
 		let searches = 0;
 		stubSearch(async () => {
 			searches++;
 			return [match];
 		});
-		const state = createCrossBinaryState();
-		doCrossBinarySearch("s", "Bar", "symbols", state, () => {});
-		cancelCrossBinarySearch(state);
+		const cross = new CrossBinarySearch("s", "symbols", 2, () => {});
+		cross.search("Bar", false, false);
+		cross.setActive(false);
 		await Bun.sleep(SEARCH_DEBOUNCE_MS + 50);
 		expect(searches).toBe(0);
 	});
@@ -37,16 +37,15 @@ describe("cancelCrossBinarySearch", () => {
 				});
 			});
 		});
-		const state = createCrossBinaryState();
 		let updates = 0;
-		doCrossBinarySearch("s", "Bar", "symbols", state, () => updates++);
+		const cross = new CrossBinarySearch("s", "symbols", 2, () => updates++);
+		cross.search("Bar", false, false);
 		await started;
 		const before = updates;
-		cancelCrossBinarySearch(state);
+		cross.setActive(false);
 		resolve([match]);
 		await Bun.sleep(0);
 		expect(updates).toBe(before);
-		expect(state.results).toEqual([]);
-		expect(state.loading).toBe(false);
+		expect(cross.results).toEqual([]);
 	});
 });

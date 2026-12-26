@@ -3,23 +3,25 @@
  */
 
 import type { PlistValue } from "../../shared/types";
-import { EmptyState, JsonTree, SearchBar } from "../components";
+import { buildCard, buildEmptyState, buildKV, buildTag, buildTagList, JsonTree, SearchBar } from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { makeCopyable } from "../utils/clipboard";
+import { el } from "../utils/dom";
+import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 
 interface PlistFact {
 	label: string;
 	value: string;
-	mono?: boolean;
 }
 
 interface PlistChipGroup {
 	label: string;
 	items: string[];
-	tone?: "default" | "warn" | "ok";
+	/** Tooltips, by item. */
 	titles?: string[];
-	copyable?: boolean;
+	/** Settings that weaken security. */
+	isWarning?: boolean;
 }
 
 interface PlistSummary {
@@ -54,18 +56,18 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 	const facts: PlistFact[] = [];
 	const chips: PlistChipGroup[] = [];
 
-	const fact = (label: string, value: unknown, mono = false): void => {
-		if (typeof value === "string" && value) facts.push({ label, value, mono });
+	const fact = (label: string, value: unknown): void => {
+		if (typeof value === "string" && value) facts.push({ label, value });
 	};
 
-	fact("Bundle ID", plist.CFBundleIdentifier, true);
+	fact("Bundle ID", plist.CFBundleIdentifier);
 	fact("Display name", plist.CFBundleDisplayName ?? plist.CFBundleName);
 	fact("Version", plist.CFBundleShortVersionString);
 	fact("Build", plist.CFBundleVersion);
-	fact("Executable", plist.CFBundleExecutable, true);
+	fact("Executable", plist.CFBundleExecutable);
 	fact("Minimum OS", plist.MinimumOSVersion ?? plist.LSMinimumSystemVersion);
-	fact("SDK", plist.DTSDKName, true);
-	fact("Platform", plist.DTPlatformName, true);
+	fact("SDK", plist.DTSDKName);
+	fact("Platform", plist.DTPlatformName);
 
 	const families: string[] = [];
 	const deviceFamily = Array.isArray(plist.UIDeviceFamily) ? plist.UIDeviceFamily : [];
@@ -85,7 +87,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 		facts.push({ label: "Supported platforms", value: platforms.join(", ") });
 	}
 
-	fact("Primary language", plist.CFBundleDevelopmentRegion, true);
+	fact("Primary language", plist.CFBundleDevelopmentRegion);
 
 	const urlSchemes: string[] = [];
 	for (const entry of Array.isArray(plist.CFBundleURLTypes) ? plist.CFBundleURLTypes : []) {
@@ -121,7 +123,7 @@ function buildSummary(plist: Record<string, unknown>): PlistSummary {
 		}
 		if (ats.NSAllowsLocalNetworking === true) atsItems.push("Allows Local Networking");
 		if (atsItems.length > 0) {
-			chips.push({ label: "ATS", items: atsItems, tone: "warn", copyable: true });
+			chips.push({ label: "ATS", items: atsItems, isWarning: true });
 		}
 	}
 
@@ -151,98 +153,49 @@ export function renderPlist(container: HTMLElement, plist: Record<string, PlistV
 	container.innerHTML = "";
 
 	if (Object.keys(plist).length === 0) {
-		const empty = new EmptyState({
-			icon: "\u2699",
-			message: "No Info.plist data available."
-		});
-		empty.mount(container);
+		container.appendChild(buildEmptyState({ icon: "\u2699", message: "No Info.plist data available." }));
 		return;
 	}
 
-	// Key-facts summary
-	const summary = buildSummary(plist);
+	const wrapper = el("div", "tab-view");
+	container.appendChild(wrapper);
 
-	if (summary.facts.length > 0 || summary.chips.length > 0) {
-		const quickSection = document.createElement("div");
-		quickSection.className = "plist-quick";
-
-		if (summary.facts.length > 0) {
-			const factsEl = document.createElement("div");
-			factsEl.className = "plist-facts";
-
-			for (const item of summary.facts) {
-				const row = document.createElement("div");
-				row.className = "plist-fact";
-
-				const label = document.createElement("span");
-				label.className = "plist-fact-label";
-				label.textContent = item.label;
-
-				const value = document.createElement("span");
-				value.className = item.mono ? "plist-fact-value plist-fact-value--mono" : "plist-fact-value";
-				value.textContent = item.value;
-				makeCopyable(value, () => item.value);
-
-				row.appendChild(label);
-				row.appendChild(value);
-				factsEl.appendChild(row);
-			}
-
-			quickSection.appendChild(factsEl);
-		}
-
-		for (const group of summary.chips) {
-			const groupEl = document.createElement("div");
-			groupEl.className = "plist-chip-group";
-
-			const groupLabel = document.createElement("span");
-			groupLabel.className = "plist-chip-label";
-			groupLabel.textContent = group.label;
-			groupEl.appendChild(groupLabel);
-
-			group.items.forEach((text, index) => {
-				const chip = document.createElement("span");
-				chip.className = "plist-chip";
-				if (group.tone === "warn") chip.classList.add("plist-chip--warn");
-				chip.textContent = text;
-				if (group.copyable) {
-					makeCopyable(chip, () => text);
-				} else {
-					chip.title = group.titles?.[index] ?? text;
-				}
-				groupEl.appendChild(chip);
-			});
-
-			quickSection.appendChild(groupEl);
-		}
-
-		container.appendChild(quickSection);
+	const { facts, chips } = buildSummary(plist);
+	const cards = el("div", "card-grid");
+	if (facts.length > 0) {
+		cards.appendChild(buildCard("Bundle", ...facts.map(({ label, value }) => buildKV(label, value))));
 	}
+	if (chips.length > 0) {
+		const groups = chips.map(({ label, items, titles, isWarning }) => {
+			const tags = items.map((text, index) => {
+				const tag = buildTag(text, isWarning ? "yellow" : "accent");
+				if (titles) tag.title = titles[index]!;
+				else makeCopyable(tag, () => text);
+				return tag;
+			});
+			return buildKV(label, buildTagList(...tags));
+		});
+		cards.appendChild(buildCard("Capabilities", ...groups));
+	}
+	if (cards.childElementCount > 0) wrapper.appendChild(cards);
 
-	// Search bar
-	const searchWrap = document.createElement("div");
-	searchWrap.className = "plist-search";
-	container.appendChild(searchWrap);
-
-	const treeContainer = document.createElement("div");
-	treeContainer.className = "plist-tree";
-	container.appendChild(treeContainer);
-
-	const tree = new JsonTree({ sessionId, tabId: "infoplist" });
-	tree.mount(treeContainer);
-	tree.setData(plist);
-
+	const tree = new JsonTree({ sessionId, tabId: "infoPlist" });
 	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-		saveSearchState(sessionId, "infoplist", term, isRegex, caseSensitive);
+		saveSearchState(sessionId, "infoPlist", term, isRegex, caseSensitive);
 		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
 		const matchCount = tree.filter(matches);
-		searchBar.updateCount(matches ? matchCount : tree.totalNodes, tree.totalNodes);
+		showCount(matches ? matchCount : tree.totalNodes);
 	});
-	searchBar.mount(searchWrap);
-	registerSearchBar(sessionId, "infoplist", searchBar);
+	const showCount = (shown: number): void =>
+		searchBar.updateCount(shown, tree.totalNodes, plural(tree.totalNodes, "entry", "entries"));
 
-	// Restore saved search state
-	const savedState = getSearchState(sessionId, "infoplist");
+	searchBar.mount(wrapper);
+	registerSearchBar(sessionId, "infoPlist", searchBar);
+	tree.mount(wrapper);
+	tree.setData(plist);
+	showCount(tree.totalNodes);
+
+	const savedState = getSearchState(sessionId, "infoPlist");
 	if (savedState?.term || savedState?.caseSensitive) {
 		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
 	}

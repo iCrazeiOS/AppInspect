@@ -16,30 +16,26 @@ import type {
 	SwiftTypeKind,
 	SwiftWitnessEntry
 } from "../../shared/types";
-import type { ContextMenuItem } from "../components";
-import { closeContextMenu, Dropdown, SearchBar, showContextMenu } from "../components";
-import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
-import { copyText } from "../utils/clipboard";
 import {
-	addAllBinariesToggle,
-	binaryTypeBadge,
-	buildShowAllLink,
-	createCrossBinaryState,
-	doCrossBinarySearch,
-	exitCrossBinaryMode,
-	mountEmptyBinaryState,
-	showAllAcrossBinaries
-} from "../utils/cross-binary-search";
-import { formatCount, formatSize, plural } from "../utils/format";
-import { initPanelResize } from "../utils/panel-resize";
-import { compileSearchMatcher } from "../utils/search-matcher";
-
-const ROW_HEIGHT = 28;
-const CROSS_ROW_HEIGHT = 44; // taller rows for cross-binary results
-const BUFFER = 20;
-
-/** Result queued by a cross-binary click on a different binary. */
-let pendingSwiftSelect: CrossBinarySearchResult | null = null;
+	buildButton,
+	buildEmptyState,
+	buildHint,
+	buildStats,
+	buildTag,
+	CollapsibleList,
+	type ContextMenuItem,
+	closeContextMenu,
+	copyItems,
+	Dropdown,
+	FilterChips,
+	SplitView,
+	showContextMenu,
+	type Tone,
+	TypeList
+} from "../components";
+import { copyText } from "../utils/clipboard";
+import { el } from "../utils/dom";
+import { countTitle, formatCount, formatSize, plural } from "../utils/format";
 
 /** The type a search result stands for. Its address decides between types that share a name. */
 export function findSwiftType(types: SwiftType[], result: CrossBinarySearchResult): SwiftType | undefined {
@@ -47,10 +43,11 @@ export function findSwiftType(types: SwiftType[], result: CrossBinarySearchResul
 	return named.find((type) => type.descriptorAddress === result.descriptorAddress) ?? named[0];
 }
 
-const KIND_BADGE: Record<SwiftTypeKind, string> = {
-	class: "C",
-	struct: "S",
-	enum: "E"
+const KIND_TAGS: Record<SwiftTypeKind | "protocol", { letter: string; tone: Tone }> = {
+	class: { letter: "C", tone: "accent" },
+	struct: { letter: "S", tone: "green" },
+	enum: { letter: "E", tone: "yellow" },
+	protocol: { letter: "P", tone: "purple" }
 };
 
 const REQUIREMENT_KIND_LABEL: Record<string, string> = {
@@ -61,11 +58,11 @@ const REQUIREMENT_KIND_LABEL: Record<string, string> = {
 
 type KindFilter = SwiftTypeKind | "all";
 
-const KIND_FILTERS: Array<{ id: KindFilter; label: string }> = [
-	{ id: "all", label: "All" },
-	{ id: "class", label: "Classes" },
-	{ id: "struct", label: "Structs" },
-	{ id: "enum", label: "Enums" }
+const KIND_FILTERS: { value: KindFilter; label: string }[] = [
+	{ value: "all", label: "All" },
+	{ value: "class", label: "Classes" },
+	{ value: "struct", label: "Structs" },
+	{ value: "enum", label: "Enums" }
 ];
 
 const HIDE_MODULE_PREFIX_KEY = "appinspect:swift:hide-module-prefix";
@@ -84,1457 +81,656 @@ function saveHideModulePrefix(value: boolean): void {
 	} catch {}
 }
 
-function countByKind(types: SwiftType[], kind: SwiftTypeKind): number {
-	return types.reduce((total, type) => total + (type.kind === kind ? 1 : 0), 0);
+// ── Names and menus ──
+
+function shortMemberName(owner: string, name: string): string {
+	const prefix = `${owner}.`;
+	return name.startsWith(prefix) ? name.slice(prefix.length) : name;
 }
+
+function kindLabel(kind: string): string {
+	return REQUIREMENT_KIND_LABEL[kind] ?? kind;
+}
+
+/** A field as it would be declared. */
+function fieldDeclaration({ name, type }: SwiftField): string {
+	return type ? `${name}: ${type}` : name;
+}
+
+/** Copies the name without its owner's, and the full name when that is different. */
+function copyNameItems(owner: string, name: string | undefined): ContextMenuItem[] {
+	const shortName = name && shortMemberName(owner, name);
+	return copyItems(["name", shortName], ["full name", name === shortName ? undefined : name]);
+}
+
+function witnessDisplayName(entry: SwiftWitnessEntry, protocolName: string): string {
+	const name = entry.name;
+	if (!name) return entry.symbol ?? (entry.mangledName ? "(mangled type name)" : "(no symbol)");
+	if (entry.kind === "base-protocol" && name.startsWith("protocol witness table for ")) {
+		// "protocol witness table for T : P in M" -> "P"
+		const rest = name.slice("protocol witness table for ".length);
+		const colon = rest.lastIndexOf(" : ");
+		const qualified = colon === -1 ? rest : rest.slice(colon + 3);
+		const end = qualified.indexOf(" in ");
+		return end === -1 ? qualified : qualified.slice(0, end);
+	}
+	if (name.startsWith("protocol witness for ")) {
+		const rest = name.slice("protocol witness for ".length);
+		const end = rest.indexOf(" in conformance ");
+		const qualified = end === -1 ? rest : rest.slice(0, end);
+		const prefix = `${protocolName}.`;
+		return qualified.startsWith(prefix) ? qualified.slice(prefix.length) : qualified;
+	}
+	return name;
+}
+
+// ── Rows ──
+
+function buildKindTag(kind: SwiftTypeKind | "protocol"): HTMLElement {
+	const { letter, tone } = KIND_TAGS[kind];
+	const tag = buildTag(letter, tone);
+	tag.classList.add("swift-kind");
+	return tag;
+}
+
+/** An address that a click copies. */
+function buildAddress(address: string, title = "Copy address"): HTMLElement {
+	const button = el("button", "link", address);
+	button.type = "button";
+	button.title = title;
+	button.addEventListener("click", () => copyText(address, "Copied address"));
+	return button;
+}
+
+interface RowOptions {
+	/** Position in its table. */
+	index?: string;
+	address?: HTMLElement;
+	name: string;
+	type?: string;
+	tags?: (string | false | undefined)[];
+	/** Lines of the tooltip. */
+	tooltip: (string | undefined)[];
+	/** Copied with a double click. */
+	copy?: string;
+	menu?: ContextMenuItem[];
+}
+
+function buildRow({ index, address, name, type, tags = [], tooltip, copy, menu }: RowOptions): HTMLElement {
+	const row = el("div", "swift-row mono");
+	if (index !== undefined) row.appendChild(el("span", "note", index));
+	if (address) row.appendChild(address);
+	row.appendChild(el("span", "swift-row-name", name));
+	if (type !== undefined) row.appendChild(el("span", "swift-row-type", type));
+	row.append(...tags.flatMap((tag) => (tag ? [buildTag(tag)] : [])));
+	row.title = tooltip.filter(Boolean).join("\n");
+	if (copy) row.addEventListener("dblclick", () => copyText(copy));
+	if (menu) row.addEventListener("contextmenu", (event) => showContextMenu(event, menu));
+	return row;
+}
+
+function buildFieldRow(field: SwiftField): HTMLElement {
+	const { name, type, offset, indirect } = field;
+	const row = buildRow({
+		name,
+		type: type ?? "",
+		tags: [indirect && "indirect"],
+		tooltip: [fieldDeclaration(field)],
+		copy: fieldDeclaration(field),
+		menu: copyItems(
+			["name", name],
+			["type", type],
+			["declaration", type && fieldDeclaration(field)],
+			["offset", offset?.toString()]
+		)
+	});
+	if (offset !== undefined) {
+		const offsetEl = el("span", "note", `+${offset}`);
+		offsetEl.title = `Offset ${formatCount(offset, "byte")}`;
+		row.appendChild(offsetEl);
+	}
+	return row;
+}
+
+function buildMethodRow(type: SwiftType, method: SwiftMethod): HTMLElement {
+	const { name, address, symbol, slot, kind } = method;
+	return buildRow({
+		address: buildAddress(address),
+		name: shortMemberName(type.fullName, name),
+		tags: [
+			slot !== undefined && `vtable ${slot}`,
+			kind !== "method" && kind,
+			method.static && "static",
+			method.async && "async",
+			method.dynamic && "dynamic"
+		],
+		tooltip: [name, address, symbol],
+		copy: `${address}  ${name}`,
+		menu: [...copyNameItems(type.fullName, name), ...copyItems(["address", address], ["symbol", symbol])]
+	});
+}
+
+function buildRequirementRow(protocol: SwiftProtocol, requirement: SwiftProtocolRequirement): HTMLElement {
+	const { index, name, kind, symbol, defaultImplementation: address } = requirement;
+	const label = name ?? `requirement ${index}`;
+	return buildRow({
+		index: `[${index}]`,
+		address: address ? buildAddress(address, "Default implementation \u2014 click to copy") : undefined,
+		name: shortMemberName(protocol.fullName, label),
+		tags: [kindLabel(kind), requirement.instance && "instance", requirement.async && "async"],
+		tooltip: [label, address, symbol],
+		copy: [address, name].filter(Boolean).join("  "),
+		menu: [...copyNameItems(protocol.fullName, name), ...copyItems(["address", address], ["symbol", symbol])]
+	});
+}
+
+function buildWitnessRow(entry: SwiftWitnessEntry, protocolName: string): HTMLElement {
+	const { index, address, name, symbol, kind, mangledName, relative } = entry;
+	return buildRow({
+		index: `[${index}]`,
+		address: address ? buildAddress(address) : el("span", "note", "external"),
+		name: witnessDisplayName(entry, protocolName),
+		tags: [kind && kindLabel(kind), mangledName && "mangled name", relative && "relative"],
+		tooltip: [name ?? "(unnamed)", address ?? "external", symbol],
+		copy: [address, symbol ?? name].filter(Boolean).join("  "),
+		menu: copyItems(["name", name], ["address", address], ["symbol", symbol])
+	});
+}
+
+/** One row for a run of witnesses the optimizer replaced with swift_deletedMethodError. */
+function buildDeletedRow(run: SwiftWitnessEntry[]): HTMLElement {
+	const first = run[0]!.index;
+	const last = run[run.length - 1]!.index;
+	const kindCounts = new Map<string, number>();
+	for (const { kind } of run) {
+		const label = kind ? kindLabel(kind) : "unknown";
+		kindCounts.set(label, (kindCounts.get(label) ?? 0) + 1);
+	}
+	const row = buildRow({
+		index: first === last ? `[${first}]` : `[${first}\u2013${last}]`,
+		name: run.length === 1 ? "Removed by the optimizer" : `${run.length} witnesses removed by the optimizer`,
+		tags: [...kindCounts].map(([label, count]) => (count === 1 ? label : `${label} \u00D7${count}`)),
+		tooltip: [
+			"Dead witness elimination removed these implementations because nothing in this image " +
+				"calls them through the protocol. Each slot is bound to swift_deletedMethodError, " +
+				"which traps if called."
+		]
+	});
+	row.classList.add("swift-row--deleted");
+	return row;
+}
+
+function buildWitnessRows(entries: SwiftWitnessEntry[], protocolName: string): HTMLElement[] {
+	const rows: HTMLElement[] = [];
+	let run: SwiftWitnessEntry[] = [];
+	const flush = (): void => {
+		if (run.length > 0) rows.push(buildDeletedRow(run));
+		run = [];
+	};
+	for (const entry of entries) {
+		if (run.length > 0 && !(entry.deleted && run[run.length - 1]!.index === entry.index - 1)) flush();
+		if (entry.deleted) run.push(entry);
+		else rows.push(buildWitnessRow(entry, protocolName));
+	}
+	flush();
+	return rows;
+}
+
+function buildWitnessTable(conformance: SwiftConformance): HTMLElement[] {
+	const { protocolName, witnessTable: table, conditionalRequirements } = conformance;
+	if (!table) return [];
+
+	const root = el("details", "swift-rows");
+	root.open = !table.lazy;
+	const summary = el("summary", "swift-row mono");
+	summary.append(
+		el("span", "swift-row-name", protocolName),
+		el("span", "note", table.address ?? (table.lazy ? "lazy" : "no table"))
+	);
+	summary.addEventListener("contextmenu", (event) =>
+		showContextMenu(
+			event,
+			copyItems(
+				["protocol name", protocolName],
+				["table address", table.address],
+				["accessor address", table.accessorAddress]
+			)
+		)
+	);
+
+	const info = el("div", "swift-witness-info note");
+	if (table.lazy) {
+		info.textContent = table.accessorAddress
+			? `Runtime-instantiated; lazy accessor at ${table.accessorAddress}.`
+			: "Runtime-instantiated; no accessor symbol in this image.";
+		info.title = table.accessorName ?? "";
+	} else {
+		info.textContent = table.name ?? "Statically materialised witness table.";
+		info.title = table.name ? [table.address, table.name].filter(Boolean).join("\n") : "";
+	}
+
+	const deleted = table.entries.filter((entry) => entry.deleted).length;
+	const flags = [
+		conformance.retroactive && "retroactive",
+		conformance.synthesized && "synthesized",
+		conditionalRequirements &&
+			`${conditionalRequirements} conditional ${plural(conditionalRequirements, "requirement")}`,
+		conformance.resilientWitnesses && "resilient",
+		conformance.genericWitnessTable && "generic",
+		conformance.typeReferenceKind,
+		deleted > 0 && `${deleted} of ${table.entries.length} removed`
+	].flatMap((flag) => (flag ? [buildTag(flag)] : []));
+	info.append(...flags);
+
+	root.append(summary, info);
+	if (table.entries.length > 0) root.append(...buildWitnessRows(table.entries, protocolName));
+	else {
+		root.appendChild(
+			el(
+				"div",
+				"swift-witness-info note",
+				table.lazy ? "No statically materialised entries." : "No witness entries were decoded."
+			)
+		);
+	}
+	return [root];
+}
+
+/** A heading with rows under it, or `emptyText` when there are none. */
+function buildSection(title: string, rows: HTMLElement[], emptyText = ""): HTMLElement[] {
+	if (rows.length === 0 && !emptyText) return [];
+	const heading = el("h4", "heading", title);
+	if (rows.length === 0) return [heading, el("p", "note", emptyText)];
+	const list = el("div", "swift-rows");
+	list.append(...rows);
+	return [heading, list];
+}
+
+// ── Main render ──
 
 export function renderSwift(
 	container: HTMLElement,
-	metadata: SwiftMetadata | null,
+	data: SwiftMetadata,
 	sessionId: string,
 	binary?: BinaryInfo,
 	binaryCount: number = 1,
-	browseAllBinaries = false
+	isBrowsingOthers = false
 ): void {
 	closeContextMenu();
 	container.innerHTML = "";
-	container.classList.add("cls-container", "swift-container");
 
-	const data: SwiftMetadata = metadata ?? {
-		types: [],
-		protocols: [],
-		conformances: [],
-		present: false,
-		unresolvedConformances: 0
-	};
-	const isEmpty = data.types.length === 0 && data.protocols.length === 0;
-	if (isEmpty && !(browseAllBinaries && binaryCount > 1)) {
-		mountEmptyBinaryState(container, {
-			icon: "\u{1F9E9}",
-			message: data.present
-				? "Swift metadata sections are present in this binary, but no types or protocols were decoded."
-				: "No Swift types or protocols in this binary.",
-			binaryCount,
-			label: "Swift types",
-			onBrowseAll: () => renderSwift(container, metadata, sessionId, binary, binaryCount, true)
-		});
-		pendingSwiftSelect = null;
+	const { types, protocols, conformances } = data;
+	const isEmpty = types.length === 0 && protocols.length === 0;
+	if (isEmpty && !isBrowsingOthers) {
+		container.appendChild(
+			buildEmptyState({
+				icon: "\u{1F9E9}",
+				message: data.present
+					? "Swift metadata sections are present in this binary, but no types or protocols were decoded."
+					: "No Swift types or protocols in this binary.",
+				...(binaryCount > 1 && {
+					action: {
+						label: `Browse Swift types in all ${formatCount(binaryCount, "binary", "binaries")}`,
+						onClick: () => renderSwift(container, data, sessionId, binary, binaryCount, true)
+					}
+				})
+			})
+		);
 		return;
 	}
 
-	const allTypes = data.types;
-	const allConformances = data.conformances;
-	// Folder binaries are named by relative path, so compare only the basename.
-	const binaryBaseName = binary?.name.split(/[\\/]/).pop() ?? "";
-	const mainModuleName =
-		binary?.type === "main" || binary?.type === "app"
-			? binaryBaseName.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "")
-			: "";
 	// Private and local types can share a full name, so conformances are matched by descriptor
-	const typeByAddress = new Map(allTypes.map((type) => [type.descriptorAddress, type]));
-	const protocolByAddress = new Map(data.protocols.map((protocol) => [protocol.descriptorAddress, protocol]));
-
-	const typesByModule = new Map<string, number>();
-	for (const type of allTypes) {
-		const module = type.module || "";
-		typesByModule.set(module, (typesByModule.get(module) ?? 0) + 1);
-	}
-	const modules = [...typesByModule.keys()].sort((a, b) => {
-		if (a === "") return 1;
-		if (b === "") return -1;
-		return a.localeCompare(b);
-	});
+	const typeByAddress = new Map(types.map((type) => [type.descriptorAddress, type]));
+	const protocolByAddress = new Map(protocols.map((protocol) => [protocol.descriptorAddress, protocol]));
 
 	let kindFilter: KindFilter = "all";
 	let moduleFilter = "";
-	let hideModulePrefix = loadHideModulePrefix();
-	let filteredTypes = allTypes;
-	let selectedType: SwiftType | null = null;
-	let selectedProtocol: SwiftProtocol | null = null;
-	let selectedIndex = -1;
-	const xbin = createCrossBinaryState();
+	let isPrefixHidden = loadHideModulePrefix();
+	let isAllBinaries = false;
 
-	// ── Stats ──
-	const statsBar = document.createElement("div");
-	statsBar.className = "cls-stats-bar";
-	const stats = document.createElement("div");
-	stats.className = "cls-stats";
-	const external = data.unresolvedConformances;
-	stats.textContent = isEmpty
-		? `Swift types from all ${formatCount(binaryCount, "binary", "binaries")} \u00B7 this binary defines none`
-		: `${formatCount(allTypes.length, "type")} \u00B7 ` +
-			`${formatCount(countByKind(allTypes, "class"), "class", "classes")} \u00B7 ` +
-			`${formatCount(countByKind(allTypes, "struct"), "struct")} \u00B7 ` +
-			`${formatCount(countByKind(allTypes, "enum"), "enum")} \u00B7 ` +
-			`${formatCount(data.protocols.length, "protocol")} \u00B7 ` +
-			`${formatCount(allConformances.length, "conformance")}`;
-	if (external > 0) {
-		stats.title = `${formatCount(external, "additional conformance record")} ${
-			external === 1 ? "references" : "reference"
-		} protocols in other images and cannot be resolved offline.`;
+	// ── Header ──
+	const wrapper = el("div", "tab-view tab-view--fill");
+	if (isEmpty) {
+		wrapper.appendChild(el("p", "note", "Swift types of every binary. This one defines none."));
+	} else {
+		const kindStat = (kind: SwiftTypeKind, singular: string, pluralForm?: string) => {
+			const value = types.filter((type) => type.kind === kind).length;
+			return { value, label: plural(value, singular, pluralForm) };
+		};
+		const external = data.unresolvedConformances;
+		wrapper.appendChild(
+			buildStats(
+				{ value: types.length, label: plural(types.length, "Type") },
+				kindStat("class", "Class", "Classes"),
+				kindStat("struct", "Struct"),
+				kindStat("enum", "Enum"),
+				{ value: protocols.length, label: plural(protocols.length, "Protocol") },
+				{
+					value: conformances.length,
+					label: plural(conformances.length, "Conformance"),
+					title:
+						external > 0
+							? `${formatCount(external, "additional conformance record")} ${
+									external === 1 ? "references" : "reference"
+								} protocols in other images and cannot be resolved offline.`
+							: undefined
+				}
+			)
+		);
 	}
-	statsBar.appendChild(stats);
-	container.appendChild(statsBar);
-
-	// ── Panels ──
-	const wrapper = document.createElement("div");
-	wrapper.className = "cls-panels";
+	const split = new SplitView({ storageKey: "panels:swift:left" });
+	wrapper.appendChild(split.element);
 	container.appendChild(wrapper);
 
-	const leftPanel = document.createElement("div");
-	leftPanel.className = "cls-left";
-	wrapper.appendChild(leftPanel);
-
-	const leftHandle = document.createElement("div");
-	leftHandle.className = "cls-resize-handle";
-	wrapper.appendChild(leftHandle);
-
-	const rightPanel = document.createElement("div");
-	rightPanel.className = "cls-right";
-	wrapper.appendChild(rightPanel);
-
-	/** Minimum width the detail panel is allowed to shrink to. */
-	const MIN_DETAIL = 360;
-
-	function leftPanelMax(): number {
-		// ~10px accounts for the resize handles
-		return Math.max(180, wrapper.getBoundingClientRect().width - MIN_DETAIL - 10);
-	}
-
-	initPanelResize(leftHandle, () => leftPanel, {
-		side: "left",
-		max: leftPanelMax,
-		storageKey: "panels:swift:left",
-		activeClass: "cls-resize-handle--active"
-	});
-
-	// Re-clamp the list when the container resizes (e.g. window resize)
-	new ResizeObserver(() => {
-		const max = leftPanelMax();
-		if (leftPanel.getBoundingClientRect().width > max) {
-			leftPanel.style.width = `${max}px`;
-		}
-	}).observe(wrapper);
-
-	// ── Search ──
-	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-		if (xbin.active) {
-			doCrossBinarySearch(
-				sessionId,
-				term,
-				"swift",
-				xbin,
-				() => {
-					searchBar.updateCount(xbin.results.length, xbin.results.length);
-					renderList();
-				},
-				isRegex,
-				caseSensitive
-			);
-			return;
-		}
-		filterTerm = term;
-		filterRegex = isRegex;
-		filterCase = caseSensitive;
-		saveSearchState(sessionId, "swift", term, isRegex, caseSensitive);
-		applyFilters();
-	});
-	searchBar.mount(leftPanel);
-	registerSearchBar(sessionId, "swift", searchBar);
-
-	// Browsing from the empty state: open with every binary's types listed
-	if (isEmpty) xbin.active = true;
-	addAllBinariesToggle(searchBar, binaryCount, xbin, (active) => {
-		// Nothing of its own to fall back to: return to the empty state
-		if (!active && isEmpty) {
-			renderSwift(container, metadata, sessionId, binary, binaryCount);
-			return;
-		}
-		updateFilterBarDisabled();
-		if (!active) selectedIndex = selectedType ? filteredTypes.indexOf(selectedType) : -1;
-		else selectedIndex = -1;
-		searchBar.setValue(searchBar.getValue(), searchBar.isRegexMode(), searchBar.isCaseSensitive());
-	});
-
 	// ── Filters ──
-	const filterBar = document.createElement("div");
-	filterBar.className = "swift-filter-bar";
-	leftPanel.appendChild(filterBar);
+	const kindChips = new FilterChips<KindFilter>(
+		KIND_FILTERS,
+		(kind) => kind === kindFilter,
+		(kind) => {
+			kindFilter = kind;
+			typeList.refresh();
+		}
+	);
 
-	const kindButtons: HTMLButtonElement[] = [];
-	for (const filter of KIND_FILTERS) {
-		const button = document.createElement("button");
-		button.className = "swift-filter-btn";
-		button.textContent = filter.label;
-		button.classList.toggle("swift-filter-btn--active", filter.id === "all");
-		button.addEventListener("click", () => {
-			kindFilter = filter.id;
-			for (const btn of kindButtons) {
-				btn.classList.toggle("swift-filter-btn--active", btn === button);
-			}
-			applyFilters();
-		});
-		kindButtons.push(button);
-		filterBar.appendChild(button);
-	}
-
-	const moduleDropdownRoot = document.createElement("div");
-	moduleDropdownRoot.className = "swift-module-dropdown";
-	const moduleSelect = document.createElement("select");
-	moduleSelect.hidden = true;
-	moduleSelect.setAttribute("aria-label", "Filter by Swift module");
-	const allOption = document.createElement("option");
-	allOption.value = "";
-	allOption.textContent = "All modules";
-	moduleSelect.appendChild(allOption);
-	for (const module of modules) {
-		const option = document.createElement("option");
-		option.value = module;
-		const label = module || "(no module)";
-		const isMain = mainModuleName !== "" && module.toLowerCase() === mainModuleName.toLowerCase();
-		option.textContent = `${label}${isMain ? "\u00A0\u00A0[Main]" : ""}`;
-		option.dataset.meta = String(typesByModule.get(module) ?? 0);
-		moduleSelect.appendChild(option);
-	}
-	moduleDropdownRoot.appendChild(moduleSelect);
+	const moduleSelect = buildModuleSelect(types, binary);
+	const moduleRoot = el("div", "swift-module");
+	moduleRoot.appendChild(moduleSelect);
 	const moduleDropdown = new Dropdown(moduleSelect);
-	const prefixToggle = document.createElement("button");
-	prefixToggle.type = "button";
-	prefixToggle.className = "swift-filter-btn swift-prefix-toggle";
-	prefixToggle.addEventListener("click", () => {
-		if (!moduleFilter) return;
-		hideModulePrefix = !hideModulePrefix;
-		saveHideModulePrefix(hideModulePrefix);
-		updatePrefixToggle();
-		renderVisibleRows();
+	moduleSelect.addEventListener("change", () => {
+		moduleFilter = moduleSelect.value;
+		updateFilters();
+		typeList.refresh();
 	});
 
-	function updatePrefixToggle(): void {
-		const hidePrefix = hideModulePrefix && moduleFilter !== "";
-		prefixToggle.disabled = xbin.active || moduleFilter === "";
-		prefixToggle.textContent = "Hide prefix";
-		prefixToggle.classList.toggle("swift-filter-btn--active", hidePrefix);
-		prefixToggle.title = hidePrefix
+	const prefixToggle = buildButton("Hide prefix", () => {
+		isPrefixHidden = !isPrefixHidden;
+		saveHideModulePrefix(isPrefixHidden);
+		updateFilters();
+		typeList.render();
+	});
+	const moduleFilters = el("div", "toolbar");
+	moduleFilters.append(moduleRoot, prefixToggle);
+	const filters = el("div", "swift-filters");
+	filters.append(kindChips.element, moduleFilters);
+
+	/** Bring the filters up to date with what they can apply to. */
+	function updateFilters(): void {
+		const isActive = isPrefixHidden && moduleFilter !== "";
+		kindChips.disabled = isAllBinaries;
+		moduleDropdown.disabled = isAllBinaries;
+		prefixToggle.disabled = isAllBinaries || moduleFilter === "";
+		prefixToggle.classList.toggle("btn--accent", isActive);
+		prefixToggle.title = isActive
 			? "Show the selected module name in type names"
 			: moduleFilter
 				? "Hide the selected module name from type names"
 				: "Select a module to hide its name prefix";
 	}
 
-	function updateFilterBarDisabled(): void {
-		for (const btn of kindButtons) btn.disabled = xbin.active;
-		moduleDropdown.disabled = xbin.active;
-		updatePrefixToggle();
-	}
-
-	moduleSelect.addEventListener("change", () => {
-		moduleFilter = moduleSelect.value;
-		updatePrefixToggle();
-		applyFilters();
-	});
-	const moduleGroup = document.createElement("div");
-	moduleGroup.className = "swift-module-group";
-	moduleGroup.appendChild(prefixToggle);
-	moduleGroup.appendChild(moduleDropdownRoot);
-	filterBar.appendChild(moduleGroup);
-	updatePrefixToggle();
-
-	// ── Type list ──
-	const scrollContainer = document.createElement("div");
-	scrollContainer.className = "cls-scroll";
-	scrollContainer.tabIndex = 0;
-	leftPanel.appendChild(scrollContainer);
-
-	const spacer = document.createElement("div");
-	spacer.className = "cls-spacer";
-	scrollContainer.appendChild(spacer);
-
-	const rowContainer = document.createElement("div");
-	rowContainer.className = "cls-rows swift-rows";
-	scrollContainer.appendChild(rowContainer);
-
-	let filterTerm = "";
-	let filterRegex = false;
-	let filterCase = false;
-
-	function listTypeName(fullName: string): string {
-		if (!hideModulePrefix || !moduleFilter) return fullName;
-		const prefix = `${moduleFilter}.`;
-		return fullName.startsWith(prefix) ? fullName.slice(prefix.length) : fullName;
-	}
-
-	function shortMemberName(owner: string, name: string): string {
-		const prefix = `${owner}.`;
-		return name.startsWith(prefix) ? name.slice(prefix.length) : name;
-	}
-
-	function typeMenuItems(type: SwiftType): ContextMenuItem[] {
-		return [{ label: "Copy type name", action: () => copyText(type.fullName, "Copied type name") }];
-	}
-
-	function protocolMenuItems(protocol: SwiftProtocol): ContextMenuItem[] {
-		return [{ label: "Copy protocol name", action: () => copyText(protocol.fullName, "Copied protocol name") }];
-	}
-
-	function fieldMenuItems(field: SwiftField): ContextMenuItem[] {
-		const fieldType = field.type;
-		const items: ContextMenuItem[] = [
-			{ label: "Copy name", action: () => copyText(field.name, "Copied field name") }
-		];
-		if (fieldType) {
-			const declaration = `${field.name}: ${fieldType}`;
-			items.push(
-				{ label: "Copy type", action: () => copyText(fieldType, "Copied type") },
-				{ label: "Copy declaration", action: () => copyText(declaration, "Copied declaration") }
-			);
+	// ── Lists ──
+	function buildTypeRow(type: SwiftType): HTMLElement {
+		const row = el("div");
+		const isHidden = isPrefixHidden && moduleFilter !== "";
+		row.append(
+			buildKindTag(type.kind),
+			el("span", "type-row-name", isHidden ? shortMemberName(moduleFilter, type.fullName) : type.fullName)
+		);
+		if (type.fieldCount > 0) {
+			const isEnum = type.kind === "enum";
+			const fields = isEnum
+				? formatCount(type.fieldCount, "case")
+				: formatCount(type.fieldCount, "property", "properties");
+			row.appendChild(el("span", "note", fields));
 		}
-		if (field.offset !== undefined) {
-			const offset = field.offset;
-			items.push({ label: "Copy offset", action: () => copyText(String(offset), "Copied offset") });
-		}
-		return items;
-	}
-
-	function methodMenuItems(owner: string, method: SwiftMethod): ContextMenuItem[] {
-		const shortName = shortMemberName(owner, method.name);
-		const items: ContextMenuItem[] = [
-			{ label: "Copy name", action: () => copyText(shortName, "Copied method name") }
-		];
-		if (method.name !== shortName) {
-			items.push({ label: "Copy full name", action: () => copyText(method.name, "Copied full name") });
-		}
-		items.push({ label: "Copy address", action: () => copyText(method.address, "Copied address") });
-		const symbol = method.symbol;
-		if (symbol) {
-			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
-		}
-		return items;
-	}
-
-	function requirementMenuItems(protocol: SwiftProtocol, requirement: SwiftProtocolRequirement): ContextMenuItem[] {
-		const items: ContextMenuItem[] = [];
-		const name = requirement.name;
-		if (name) {
-			const shortName = shortMemberName(protocol.fullName, name);
-			items.push({ label: "Copy name", action: () => copyText(shortName, "Copied requirement name") });
-			if (name !== shortName) {
-				items.push({ label: "Copy full name", action: () => copyText(name, "Copied full name") });
-			}
-		}
-		const address = requirement.defaultImplementation;
-		if (address) {
-			items.push({ label: "Copy address", action: () => copyText(address, "Copied address") });
-		}
-		const symbol = requirement.symbol;
-		if (symbol) {
-			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
-		}
-		return items;
-	}
-
-	function witnessMenuItems(entry: SwiftWitnessEntry): ContextMenuItem[] {
-		const items: ContextMenuItem[] = [];
-		const name = entry.name;
-		if (name) {
-			items.push({ label: "Copy name", action: () => copyText(name, "Copied witness name") });
-		}
-		const address = entry.address;
-		if (address) {
-			items.push({ label: "Copy address", action: () => copyText(address, "Copied address") });
-		}
-		const symbol = entry.symbol;
-		if (symbol) {
-			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
-		}
-		return items;
-	}
-
-	function conformanceMenuItems(conformance: SwiftConformance): ContextMenuItem[] {
-		const items: ContextMenuItem[] = [
-			{ label: "Copy type name", action: () => copyText(conformance.typeName, "Copied type name") }
-		];
-		const address = conformance.witnessTable?.address;
-		if (address) {
-			items.push({ label: "Copy witness table address", action: () => copyText(address, "Copied address") });
-		}
-		return items;
-	}
-
-	function witnessTableMenuItems(conformance: SwiftConformance): ContextMenuItem[] {
-		const table = conformance.witnessTable;
-		const items: ContextMenuItem[] = [
-			{
-				label: "Copy protocol name",
-				action: () => copyText(conformance.protocolName, "Copied protocol name")
-			}
-		];
-		if (table?.address) {
-			const address = table.address;
-			items.push({ label: "Copy table address", action: () => copyText(address, "Copied address") });
-		}
-		if (table?.accessorAddress) {
-			const address = table.accessorAddress;
-			items.push({ label: "Copy accessor address", action: () => copyText(address, "Copied address") });
-		}
-		return items;
-	}
-
-	function witnessDisplayName(entry: SwiftWitnessEntry, protocolName: string): string {
-		const name = entry.name;
-		if (!name) return entry.symbol ?? (entry.mangledName ? "(mangled type name)" : "(no symbol)");
-		if (entry.kind === "base-protocol" && name.startsWith("protocol witness table for ")) {
-			// "protocol witness table for T : P in M" -> "P"
-			const rest = name.slice("protocol witness table for ".length);
-			const colon = rest.lastIndexOf(" : ");
-			const qualified = colon === -1 ? rest : rest.slice(colon + 3);
-			const end = qualified.indexOf(" in ");
-			return end === -1 ? qualified : qualified.slice(0, end);
-		}
-		if (name.startsWith("protocol witness for ")) {
-			const rest = name.slice("protocol witness for ".length);
-			const end = rest.indexOf(" in conformance ");
-			const qualified = end === -1 ? rest : rest.slice(0, end);
-			const prefix = `${protocolName}.`;
-			return qualified.startsWith(prefix) ? qualified.slice(prefix.length) : qualified;
-		}
-		return name;
-	}
-
-	function appendBadge(row: HTMLElement, text: string, className = "swift-member-badge"): void {
-		const badge = document.createElement("span");
-		badge.className = className;
-		badge.textContent = text;
-		row.appendChild(badge);
-	}
-
-	function methodRow(type: SwiftType, method: SwiftMethod): HTMLElement {
-		const row = document.createElement("div");
-		row.className = "swift-method-row";
-
-		const address = document.createElement("span");
-		address.className = "swift-method-address";
-		address.textContent = method.address;
-		address.title = "Copy address";
-		address.addEventListener("click", () => copyText(method.address, "Copied address"));
-		row.appendChild(address);
-
-		const name = document.createElement("span");
-		name.className = "swift-method-name";
-		name.textContent = shortMemberName(type.fullName, method.name);
-		row.appendChild(name);
-
-		if (method.slot !== undefined) appendBadge(row, `vtable ${method.slot}`);
-		if (method.kind && method.kind !== "method") {
-			appendBadge(row, method.kind);
-		}
-		if (method.static) appendBadge(row, "static");
-		if (method.async) appendBadge(row, "async");
-		if (method.dynamic) appendBadge(row, "dynamic");
-
-		const tooltipParts = [method.name, method.address];
-		if (method.symbol) tooltipParts.push(method.symbol);
-		row.title = tooltipParts.join("\n");
-		row.addEventListener("dblclick", () => {
-			copyText(`${method.address}  ${method.name}`, "Copied method");
-		});
-		row.addEventListener("contextmenu", (event) => {
-			showContextMenu(event, methodMenuItems(type.fullName, method));
-		});
 		return row;
 	}
 
-	function witnessEntryRow(entry: SwiftWitnessEntry, protocolName: string): HTMLElement {
-		const row = document.createElement("div");
-		row.className = "swift-witness-row";
-
-		const index = document.createElement("span");
-		index.className = "swift-witness-index";
-		index.textContent = `[${entry.index}]`;
-		row.appendChild(index);
-
-		if (entry.address) {
-			const address = document.createElement("span");
-			address.className = "swift-method-address";
-			address.textContent = entry.address;
-			address.title = "Copy address";
-			address.addEventListener("click", () => copyText(entry.address!, "Copied address"));
-			row.appendChild(address);
-		} else {
-			const external = document.createElement("span");
-			external.className = "swift-method-address";
-			external.textContent = "external";
-			row.appendChild(external);
-		}
-
-		const name = document.createElement("span");
-		name.className = "swift-method-name";
-		name.textContent = witnessDisplayName(entry, protocolName);
-		row.appendChild(name);
-
-		if (entry.kind) appendBadge(row, REQUIREMENT_KIND_LABEL[entry.kind] ?? entry.kind);
-		if (entry.mangledName) appendBadge(row, "mangled name");
-		if (entry.relative) appendBadge(row, "relative");
-
-		const tooltipParts = [entry.name ?? "(unnamed)", entry.address ?? "external"];
-		if (entry.symbol) tooltipParts.push(entry.symbol);
-		row.title = tooltipParts.join("\n");
-		row.addEventListener("dblclick", () => {
-			copyText([entry.address, entry.symbol ?? entry.name].filter(Boolean).join("  "), "Copied witness");
-		});
-		row.addEventListener("contextmenu", (event) => {
-			showContextMenu(event, witnessMenuItems(entry));
-		});
-		return row;
-	}
-
-	/** One row for a run of witnesses the optimizer replaced with swift_deletedMethodError. */
-	function deletedWitnessRow(run: SwiftWitnessEntry[]): HTMLElement {
-		const row = document.createElement("div");
-		row.className = "swift-witness-row swift-witness-row--deleted";
-
-		const first = run[0]!.index;
-		const last = run[run.length - 1]!.index;
-		const index = document.createElement("span");
-		index.className = "swift-witness-index";
-		index.textContent = first === last ? `[${first}]` : `[${first}\u2013${last}]`;
-		row.appendChild(index);
-
-		const name = document.createElement("span");
-		name.className = "swift-method-name";
-		name.textContent =
-			run.length === 1 ? "Removed by the optimizer" : `${run.length} witnesses removed by the optimizer`;
-		row.appendChild(name);
-
-		const kindCounts = new Map<string, number>();
-		for (const entry of run) {
-			const label = entry.kind ? (REQUIREMENT_KIND_LABEL[entry.kind] ?? entry.kind) : "unknown";
-			kindCounts.set(label, (kindCounts.get(label) ?? 0) + 1);
-		}
-		for (const [label, count] of kindCounts) {
-			appendBadge(row, count === 1 ? label : `${label} \u00D7${count}`);
-		}
-
-		row.title =
-			"Dead witness elimination removed these implementations because nothing in this image " +
-			"calls them through the protocol. Each slot is bound to swift_deletedMethodError, " +
-			"which traps if called.";
-		return row;
-	}
-
-	function appendWitnessEntries(list: HTMLElement, entries: SwiftWitnessEntry[], protocolName: string): void {
-		let run: SwiftWitnessEntry[] = [];
-		const flush = (): void => {
-			if (run.length > 0) list.appendChild(deletedWitnessRow(run));
-			run = [];
-		};
-		for (const entry of entries) {
-			if (entry.deleted && (run.length === 0 || run[run.length - 1]!.index === entry.index - 1)) {
-				run.push(entry);
-				continue;
-			}
-			flush();
-			if (entry.deleted) run.push(entry);
-			else list.appendChild(witnessEntryRow(entry, protocolName));
-		}
-		flush();
-	}
-
-	function requirementsSection(protocol: SwiftProtocol): void {
-		const requirements = protocol.requirements ?? [];
-		if (requirements.length === 0) return;
-
-		const title = document.createElement("div");
-		title.className = "swift-section-title";
-		title.textContent = `${plural(requirements.length, "Requirement")} (${requirements.length})`;
-		detailScroll.appendChild(title);
-
-		const list = document.createElement("div");
-		list.className = "swift-method-list";
-		for (const requirement of requirements) {
-			list.appendChild(requirementRow(protocol, requirement));
-		}
-		detailScroll.appendChild(list);
-	}
-
-	function requirementRow(protocol: SwiftProtocol, requirement: SwiftProtocolRequirement): HTMLElement {
-		const row = document.createElement("div");
-		row.className = "swift-method-row";
-
-		const index = document.createElement("span");
-		index.className = "swift-witness-index";
-		index.textContent = `[${requirement.index}]`;
-		row.appendChild(index);
-
-		const name = document.createElement("span");
-		name.className = "swift-method-name";
-		name.textContent = requirement.name
-			? shortMemberName(protocol.fullName, requirement.name)
-			: `requirement ${requirement.index}`;
-		row.appendChild(name);
-
-		appendBadge(row, REQUIREMENT_KIND_LABEL[requirement.kind] ?? requirement.kind);
-		if (requirement.instance) appendBadge(row, "instance");
-		if (requirement.async) appendBadge(row, "async");
-
-		if (requirement.defaultImplementation) {
-			const address = document.createElement("span");
-			address.className = "swift-method-address";
-			address.textContent = requirement.defaultImplementation;
-			address.title = "Default implementation — click to copy";
-			address.addEventListener("click", () => copyText(requirement.defaultImplementation!, "Copied address"));
-			row.appendChild(address);
-		}
-
-		const tooltipParts = [requirement.name ?? `requirement ${requirement.index}`];
-		if (requirement.defaultImplementation) tooltipParts.push(requirement.defaultImplementation);
-		if (requirement.symbol) tooltipParts.push(requirement.symbol);
-		row.title = tooltipParts.join("\n");
-		row.addEventListener("contextmenu", (event) => {
-			showContextMenu(event, requirementMenuItems(protocol, requirement));
-		});
-		return row;
-	}
-
-	function methodsSection(type: SwiftType): void {
-		const methods = type.methods ?? [];
-		if (methods.length === 0) return;
-
-		const title = document.createElement("div");
-		title.className = "swift-section-title";
-		title.textContent = `${plural(methods.length, "Method")} (${methods.length})`;
-		detailScroll.appendChild(title);
-
-		const list = document.createElement("div");
-		list.className = "swift-method-list";
-		for (const method of methods) list.appendChild(methodRow(type, method));
-		detailScroll.appendChild(list);
-	}
-
-	function witnessTablesSection(typeConformances: SwiftConformance[]): void {
-		const conformances = typeConformances.filter((conformance) => conformance.witnessTable);
-		if (conformances.length === 0) return;
-
-		const title = document.createElement("div");
-		title.className = "swift-section-title";
-		title.textContent = `${plural(conformances.length, "Witness table")} (${conformances.length})`;
-		detailScroll.appendChild(title);
-
-		for (const conformance of conformances) {
-			const table = conformance.witnessTable!;
-			const block = document.createElement("details");
-			block.className = "swift-witness-block";
-			block.open = !table.lazy;
-
-			const summary = document.createElement("summary");
-			summary.className = "swift-witness-summary";
-			summary.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, witnessTableMenuItems(conformance));
-			});
-			const summaryName = document.createElement("span");
-			summaryName.className = "swift-witness-protocol";
-			summaryName.textContent = conformance.protocolName;
-			summary.appendChild(summaryName);
-
-			const summaryMeta = document.createElement("span");
-			summaryMeta.className = "swift-witness-meta";
-			if (table.address) summaryMeta.textContent = table.address;
-			else if (table.lazy) summaryMeta.textContent = "lazy";
-			else summaryMeta.textContent = "no table";
-			summary.appendChild(summaryMeta);
-			block.appendChild(summary);
-
-			const info = document.createElement("div");
-			info.className = "swift-witness-info";
-			if (table.lazy) {
-				info.textContent = table.accessorAddress
-					? `Runtime-instantiated; lazy accessor at ${table.accessorAddress}.`
-					: "Runtime-instantiated; no accessor symbol in this image.";
-				if (table.accessorName) info.title = table.accessorName;
-			} else if (table.name) {
-				info.textContent = table.name;
-				info.title = table.address ? `${table.address}\n${table.name}` : table.name;
-			} else {
-				info.textContent = "Statically materialised witness table.";
-			}
-			block.appendChild(info);
-
-			const flagParts: string[] = [];
-			if (conformance.retroactive) flagParts.push("retroactive");
-			if (conformance.synthesized) flagParts.push("synthesized");
-			if (conformance.conditionalRequirements) {
-				flagParts.push(
-					`${conformance.conditionalRequirements} conditional ${plural(
-						conformance.conditionalRequirements,
-						"requirement"
-					)}`
-				);
-			}
-			if (conformance.resilientWitnesses) flagParts.push("resilient");
-			if (conformance.genericWitnessTable) flagParts.push("generic");
-			if (conformance.typeReferenceKind) flagParts.push(conformance.typeReferenceKind);
-			const deleted = table.entries.filter((entry) => entry.deleted).length;
-			if (deleted > 0) flagParts.push(`${deleted} of ${table.entries.length} removed`);
-			if (flagParts.length > 0) {
-				const flags = document.createElement("div");
-				flags.className = "swift-witness-flags";
-				for (const part of flagParts) appendBadge(flags, part);
-				block.appendChild(flags);
-			}
-
-			const entries = document.createElement("div");
-			entries.className = "swift-witness-list";
-			if (table.entries.length === 0) {
-				const empty = document.createElement("div");
-				empty.className = "swift-empty-line";
-				empty.textContent = table.lazy
-					? "No statically materialised entries."
-					: "No witness entries were decoded.";
-				entries.appendChild(empty);
-			} else {
-				appendWitnessEntries(entries, table.entries, conformance.protocolName);
-			}
-			block.appendChild(entries);
-			detailScroll.appendChild(block);
-		}
-	}
-
-	function applyFilters(): void {
-		const matcher = compileSearchMatcher(filterTerm, filterRegex, filterCase);
-		filteredTypes = allTypes.filter((type) => {
+	const typeList = new TypeList<SwiftType>(split.side, {
+		sessionId,
+		section: "swift",
+		binaryCount,
+		nouns: ["type", "types"],
+		items: types,
+		nameOf: (type) => type.fullName,
+		renderRow: buildTypeRow,
+		isShown: (type, matches) => {
 			if (kindFilter !== "all" && type.kind !== kindFilter) return false;
 			if (moduleFilter && type.module !== moduleFilter) return false;
-			if (!matcher) return true;
-			if (matcher(type.fullName)) return true;
-			return (
-				type.methods?.some(
-					(method) => matcher(method.name) || (method.symbol !== undefined && matcher(method.symbol))
-				) ?? false
-			);
-		});
-		searchBar.updateCount(filteredTypes.length, allTypes.length);
-		if (selectedType) {
-			const index = filteredTypes.indexOf(selectedType);
-			if (index === -1) {
-				selectedType = null;
-				selectedIndex = -1;
-			} else {
-				selectedIndex = index;
-			}
-		}
-		renderList();
-		renderDetail();
-	}
-
-	function renderList(): void {
-		const rowHeight = xbin.active ? CROSS_ROW_HEIGHT : ROW_HEIGHT;
-		const total = xbin.active ? xbin.results.length : filteredTypes.length;
-		spacer.style.height = `${total * rowHeight}px`;
-		renderVisibleRows();
-	}
-
-	function renderCrossBinaryRows(): void {
-		if (xbin.loading) {
-			rowContainer.innerHTML = "";
-			rowContainer.style.transform = "";
-			const loading = document.createElement("div");
-			loading.className = "cls-cross-loading";
-			loading.textContent = "Indexing binaries\u2026";
-			rowContainer.appendChild(loading);
-			return;
-		}
-
-		if (xbin.results.length === 0) {
-			rowContainer.innerHTML = "";
-			rowContainer.style.transform = "";
-			const hint = document.createElement("div");
-			hint.className = "cls-cross-loading";
-			if (searchBar.getValue()) {
-				hint.textContent = "No Swift types found across binaries.";
-			} else if (xbin.exhausted) {
-				// Swept every binary and found none — a dead end, not a prompt to search again.
-				hint.textContent = `No Swift types in any of the ${formatCount(binaryCount, "binary", "binaries")}.`;
-			} else {
-				hint.textContent = "Type a Swift type name to search across all binaries.";
-				const showAll = buildShowAllLink(sessionId, "Swift types", "swift", xbin, () => {
-					searchBar.updateCount(xbin.results.length, xbin.results.length);
-					renderList();
-				});
-				hint.appendChild(document.createElement("br"));
-				hint.appendChild(showAll);
-			}
-			rowContainer.appendChild(hint);
-			return;
-		}
-
-		const scrollTop = scrollContainer.scrollTop;
-		const viewportHeight = scrollContainer.clientHeight;
-		const total = xbin.results.length;
-		const startIndex = Math.max(0, Math.floor(scrollTop / CROSS_ROW_HEIGHT) - BUFFER);
-		const visibleCount = Math.ceil(viewportHeight / CROSS_ROW_HEIGHT);
-		const endIndex = Math.min(total, startIndex + visibleCount + BUFFER * 2);
-
-		rowContainer.style.transform = `translateY(${startIndex * CROSS_ROW_HEIGHT}px)`;
-
-		const fragment = document.createDocumentFragment();
-		for (let i = startIndex; i < endIndex; i++) {
-			const result = xbin.results[i];
-			if (!result) continue;
-
-			const row = document.createElement("div");
-			row.className = "cls-row cls-cross-row";
-			if (i === selectedIndex) row.classList.add("cls-row-active");
-			row.style.height = `${CROSS_ROW_HEIGHT}px`;
-			row.title = `${result.match} in ${result.binaryName}`;
-
-			const nameSpan = document.createElement("span");
-			nameSpan.className = "cls-cross-name";
-			nameSpan.textContent = result.match;
-			row.appendChild(nameSpan);
-
-			const binSpan = document.createElement("span");
-			binSpan.className = "cls-cross-binary";
-			binSpan.textContent = `${result.binaryName}  [${binaryTypeBadge(result.binaryType)}]`;
-			row.appendChild(binSpan);
-
-			row.addEventListener("click", () => activateCrossResult(i));
-			row.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, [
-					{ label: "Copy type name", action: () => copyText(result.match, "Copied type name") }
-				]);
-			});
-			fragment.appendChild(row);
-		}
-		rowContainer.innerHTML = "";
-		rowContainer.appendChild(fragment);
-	}
-
-	function activateCrossResult(index: number): void {
-		const result = xbin.results[index];
-		if (!result) return;
-		const dropdown = document.getElementById("binary-dropdown") as HTMLSelectElement | null;
-		const sameBinary = !dropdown || dropdown.value === String(result.binaryIndex);
-
-		if (sameBinary) {
-			const type = findSwiftType(allTypes, result);
-			if (!type) return;
-			selectAndRevealType(type);
-		} else if (dropdown) {
-			pendingSwiftSelect = result;
-			dropdown.value = String(result.binaryIndex);
-			dropdown.dispatchEvent(new Event("change", { bubbles: true }));
-		}
-	}
-
-	function renderVisibleRows(): void {
-		if (xbin.active) {
-			renderCrossBinaryRows();
-			return;
-		}
-
-		const scrollTop = scrollContainer.scrollTop;
-		const viewportHeight = scrollContainer.clientHeight;
-		const total = filteredTypes.length;
-		const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - BUFFER);
-		const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT);
-		const endIndex = Math.min(total, startIndex + visibleCount + BUFFER * 2);
-
-		rowContainer.style.transform = `translateY(${startIndex * ROW_HEIGHT}px)`;
-
-		const fragment = document.createDocumentFragment();
-		for (let i = startIndex; i < endIndex; i++) {
-			const type = filteredTypes[i];
-			if (!type) continue;
-
-			const row = document.createElement("div");
-			row.className = "cls-row swift-row";
-			if (selectedType === type) row.classList.add("cls-row-active");
-			row.style.height = `${ROW_HEIGHT}px`;
-			row.title = type.fullName;
-
-			const badge = document.createElement("span");
-			badge.className = `swift-kind-badge swift-kind-${type.kind}`;
-			badge.textContent = KIND_BADGE[type.kind];
-			row.appendChild(badge);
-
-			const name = document.createElement("span");
-			name.className = "swift-row-name";
-			name.textContent = listTypeName(type.fullName);
-			row.appendChild(name);
-
-			const meta = document.createElement("span");
-			meta.className = "swift-row-meta";
-			if (type.fieldCount > 0) {
-				const isEnum = type.kind === "enum";
-				meta.textContent = isEnum
-					? formatCount(type.fieldCount, "case")
-					: formatCount(type.fieldCount, "property", "properties");
-				meta.title = isEnum
-					? formatCount(type.fieldCount, "enum case")
-					: formatCount(type.fieldCount, "stored property", "stored properties");
-			}
-			row.appendChild(meta);
-
-			row.addEventListener("click", () => {
-				selectedIndex = i;
-				selectType(type);
-			});
-			row.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, typeMenuItems(type));
-			});
-
-			fragment.appendChild(row);
-		}
-		rowContainer.innerHTML = "";
-		rowContainer.appendChild(fragment);
-	}
-
-	let rafId = 0;
-	scrollContainer.addEventListener(
-		"scroll",
-		() => {
-			if (rafId) return;
-			rafId = requestAnimationFrame(() => {
-				rafId = 0;
-				renderVisibleRows();
-			});
+			if (!matches || matches(type.fullName)) return true;
+			return type.methods?.some(({ name, symbol }) => matches(name) || (!!symbol && matches(symbol))) ?? false;
 		},
-		{ passive: true }
-	);
+		findResult: (result) => findSwiftType(types, result),
+		onSelect: (type) => {
+			protocolList.select(null);
+			showDetail(buildTypeDetail(type));
+		},
+		filters,
+		resetFilters: () => {
+			kindFilter = "all";
+			moduleFilter = "";
+			kindChips.refresh();
+			moduleDropdown.value = "";
+		},
+		onScopeChange: (isAll) => {
+			isAllBinaries = isAll;
+			updateFilters();
+		},
+		onLeaveOtherBinaries: isEmpty ? () => renderSwift(container, data, sessionId, binary, binaryCount) : undefined
+	});
 
-	// ── Detail panel ──
-	const detailHeader = document.createElement("div");
-	detailHeader.className = "cls-detail-header";
-	rightPanel.appendChild(detailHeader);
+	const protocolList = new CollapsibleList<SwiftProtocol>({
+		title: countTitle(protocols.length, "Protocol"),
+		items: protocols,
+		nameOf: (protocol) => protocol.fullName,
+		tooltipOf: ({ fullName, conformingTypes }) =>
+			`${fullName} \u2014 ${formatCount(conformingTypes.length, "conforming type")}`,
+		menuOf: (protocol) => copyItems(["protocol name", protocol.fullName]),
+		onSelect: openProtocol
+	});
+	if (protocols.length > 0) split.side.appendChild(protocolList.element);
 
-	const detailScroll = document.createElement("div");
-	detailScroll.className = "cls-method-scroll swift-detail-scroll";
-	rightPanel.appendChild(detailScroll);
+	function openProtocol(protocol: SwiftProtocol): void {
+		typeList.highlight(null);
+		protocolList.select(protocol);
+		showDetail(buildProtocolDetail(protocol));
+	}
 
-	function renderDetail(): void {
-		detailHeader.innerHTML = "";
-		detailScroll.innerHTML = "";
+	// ── Detail ──
+	const detail = el("div", "detail");
+	split.main.appendChild(detail);
 
-		if (selectedProtocol) {
-			renderProtocolDetail(selectedProtocol);
-			return;
-		}
+	function showDetail(elements: HTMLElement[]): void {
+		detail.replaceChildren(...elements);
+		detail.scrollTop = 0;
+	}
 
-		if (!selectedType) {
-			const hint = document.createElement("div");
-			hint.className = "cls-detail-hint";
-			hint.textContent = "Select a Swift type to inspect its stored properties and conformances";
-			detailScroll.appendChild(hint);
-			return;
-		}
+	function buildHeading(kind: SwiftTypeKind | "protocol", name: string, facts: string[]): HTMLElement[] {
+		const heading = el("h3", "detail-name mono");
+		heading.append(buildKindTag(kind), name);
+		const menu = copyItems([kind === "protocol" ? "protocol name" : "type name", name]);
+		heading.addEventListener("contextmenu", (event) => showContextMenu(event, menu));
+		return [heading, el("div", "note", facts.join(" \u00B7 "))];
+	}
 
-		const type = selectedType;
-
-		const heading = document.createElement("h3");
-		heading.className = "cls-detail-name swift-detail-name";
-		const badge = document.createElement("span");
-		badge.className = `swift-kind-badge swift-kind-${type.kind}`;
-		badge.textContent = KIND_BADGE[type.kind];
-		heading.appendChild(badge);
-		heading.appendChild(document.createTextNode(type.fullName));
-		heading.addEventListener("contextmenu", (event) => {
-			showContextMenu(event, typeMenuItems(type));
+	/** Addresses in the binary, which a click copies. */
+	function buildAddresses(addresses: Record<string, string | undefined>): HTMLElement[] {
+		const items = Object.entries(addresses).flatMap(([what, address]) => {
+			if (!address) return [];
+			const item = el("span", "note mono", `${what} `);
+			item.appendChild(buildAddress(address, `Copy ${what} address`));
+			return [item];
 		});
-		detailHeader.appendChild(heading);
+		if (items.length === 0) return [];
+		const row = el("div", "toolbar");
+		row.append(...items);
+		return [row];
+	}
 
-		const meta = document.createElement("div");
-		meta.className = "cls-detail-count";
-		const parts = [type.kind, type.module || "(no module)"];
-		if (type.generic) parts.push("generic");
-		if (type.instanceSize !== undefined) parts.push(`${formatSize(type.instanceSize)} instance`);
-		if (type.classSize !== undefined) parts.push(`${formatSize(type.classSize)} class object`);
-		meta.textContent = parts.join(" \u00B7 ");
-		detailHeader.appendChild(meta);
-
-		if (type.descriptorAddress || type.metadataAddress) {
-			const addresses = document.createElement("div");
-			addresses.className = "swift-detail-addresses";
-			if (type.descriptorAddress) {
-				const descriptor = document.createElement("span");
-				descriptor.textContent = `descriptor ${type.descriptorAddress}`;
-				descriptor.title = "Copy descriptor address";
-				descriptor.addEventListener("click", () => copyText(type.descriptorAddress!, "Copied address"));
-				addresses.appendChild(descriptor);
+	/** Names after a label, which open what they name when it is in this binary. */
+	function buildLinks(label: string, what: string, links: { name: string; onClick?: () => void }[]): HTMLElement[] {
+		if (links.length === 0) return [];
+		const row = el("div", "tag-list");
+		row.appendChild(el("span", "note", label));
+		for (const { name, onClick } of links) {
+			const tag = buildTag(name, "accent");
+			if (onClick) {
+				tag.classList.add("tag--clickable");
+				tag.title = `View ${name}`;
+				tag.addEventListener("click", onClick);
 			}
-			if (type.metadataAddress) {
-				const metadata = document.createElement("span");
-				metadata.textContent = `metadata ${type.metadataAddress}`;
-				metadata.title = "Copy metadata address";
-				metadata.addEventListener("click", () => copyText(type.metadataAddress!, "Copied address"));
-				addresses.appendChild(metadata);
-			}
-			detailHeader.appendChild(addresses);
+			tag.addEventListener("contextmenu", (event) => showContextMenu(event, copyItems([`${what} name`, name])));
+			row.appendChild(tag);
 		}
+		return [row];
+	}
 
-		const superclass = type.superclass;
-		if (superclass) {
-			const superLine = document.createElement("div");
-			superLine.className = "cls-detail-protos";
-			const label = document.createElement("span");
-			label.className = "cls-detail-protos-label";
-			label.textContent = "Inherits:";
-			superLine.appendChild(label);
-			const superclassType =
-				allTypes.find((candidate) => candidate.fullName === superclass) ??
-				allTypes.find(
-					(candidate) =>
-						candidate.kind === "class" && candidate.name === superclass && candidate.module === type.module
-				);
-			const badge = document.createElement("span");
-			badge.className = "cls-proto-badge";
-			badge.textContent = superclass;
-			if (superclassType) {
-				badge.title = `Select ${superclass}`;
-				badge.addEventListener("click", () => selectAndRevealType(superclassType));
-			}
-			badge.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, [
-					{
-						label: "Copy superclass name",
-						action: () => copyText(superclass, "Copied superclass name")
-					}
-				]);
-			});
-			superLine.appendChild(badge);
-			detailHeader.appendChild(superLine);
-		}
+	/** A row for a type, which opens it when it is in this binary. */
+	function buildTypeLink(type: SwiftType | undefined, name: string, menu: ContextMenuItem[], note = ""): HTMLElement {
+		const row: HTMLElement = el(type ? "button" : "div", "swift-row mono");
+		if (type) row.appendChild(buildKindTag(type.kind));
+		row.appendChild(el("span", "swift-row-name", name));
+		if (note) row.appendChild(el("span", "note", note));
+		if (type) row.addEventListener("click", () => typeList.reveal(type));
+		row.addEventListener("contextmenu", (event) => showContextMenu(event, menu));
+		return row;
+	}
 
-		const conformances = allConformances.filter((c) => c.typeDescriptorAddress === type.descriptorAddress);
-		if (conformances.length > 0) {
-			const protoLine = document.createElement("div");
-			protoLine.className = "cls-detail-protos";
-			const label = document.createElement("span");
-			label.className = "cls-detail-protos-label";
-			label.textContent = "Conforms to:";
-			protoLine.appendChild(label);
-			for (const { protocolName, protocolDescriptorAddress } of conformances) {
-				const protoBadge = document.createElement("span");
-				protoBadge.className = "cls-proto-badge";
-				protoBadge.textContent = protocolName;
-				protoBadge.title = `View ${protocolName}`;
-				protoBadge.addEventListener("click", () => {
-					const protocol = protocolDescriptorAddress && protocolByAddress.get(protocolDescriptorAddress);
-					if (protocol) selectProtocol(protocol);
-				});
-				protoBadge.addEventListener("contextmenu", (event) => {
-					showContextMenu(event, [
-						{
-							label: "Copy protocol name",
-							action: () => copyText(protocolName, "Copied protocol name")
-						}
-					]);
-				});
-				protoLine.appendChild(protoBadge);
-			}
-			detailHeader.appendChild(protoLine);
-		}
+	function buildTypeDetail(type: SwiftType): HTMLElement[] {
+		const { fullName, superclass, fields, methods = [], descriptorAddress } = type;
+		const facts = [type.kind, type.module || "(no module)"];
+		if (type.generic) facts.push("generic");
+		if (type.instanceSize !== undefined) facts.push(`${formatSize(type.instanceSize)} instance`);
+		if (type.classSize !== undefined) facts.push(`${formatSize(type.classSize)} class object`);
 
-		const fieldsTitle = document.createElement("div");
-		fieldsTitle.className = "swift-section-title";
-		fieldsTitle.textContent =
-			type.kind === "enum"
-				? `${plural(type.fields.length, "Case")} (${type.fields.length})`
-				: `${plural(type.fields.length, "Stored property", "Stored properties")} (${type.fields.length})`;
-		detailScroll.appendChild(fieldsTitle);
-
-		if (type.fields.length === 0) {
-			const none = document.createElement("div");
-			none.className = "swift-empty-line";
-			none.textContent = type.kind === "enum" ? "No enum cases." : "No stored properties.";
-			detailScroll.appendChild(none);
-		} else {
-			const list = document.createElement("div");
-			list.className = "swift-field-list";
-			for (const field of type.fields) {
-				const row = document.createElement("div");
-				row.className = "swift-field-row";
-				const fieldName = document.createElement("span");
-				fieldName.className = "swift-field-name";
-				fieldName.textContent = field.name;
-				row.appendChild(fieldName);
-
-				const fieldType = document.createElement("span");
-				fieldType.className = "swift-field-type";
-				fieldType.textContent = field.type ?? "";
-				row.appendChild(fieldType);
-
-				if (field.offset !== undefined) {
-					const offset = document.createElement("span");
-					offset.className = "swift-field-offset";
-					offset.textContent = `+${field.offset}`;
-					offset.title = `Offset ${formatCount(field.offset, "byte")}`;
-					row.appendChild(offset);
-				}
-
-				if (field.indirect) {
-					const indirect = document.createElement("span");
-					indirect.className = "swift-field-indirect";
-					indirect.textContent = "indirect";
-					row.appendChild(indirect);
-				}
-
-				row.title = field.type ? `${field.name}: ${field.type}` : field.name;
-				row.addEventListener("dblclick", () => {
-					copyText(field.type ? `${field.name}: ${field.type}` : field.name, "Copied field");
-				});
-				row.addEventListener("contextmenu", (event) => {
-					showContextMenu(event, fieldMenuItems(field));
-				});
-				list.appendChild(row);
-			}
-			detailScroll.appendChild(list);
-		}
-
-		const prefix = `${type.fullName}.`;
-		const nested = allTypes.filter(
+		const superclassType =
+			superclass &&
+			(types.find((candidate) => candidate.fullName === superclass) ??
+				types.find(
+					({ kind, name, module }) => kind === "class" && name === superclass && module === type.module
+				));
+		const typeConformances = conformances.filter((c) => c.typeDescriptorAddress === descriptorAddress);
+		const prefix = `${fullName}.`;
+		const nested = types.filter(
 			(candidate) =>
 				candidate.fullName.startsWith(prefix) &&
 				!candidate.fullName.slice(prefix.length).includes(".") &&
-				(!candidate.parentAddress || candidate.parentAddress === type.descriptorAddress)
+				(!candidate.parentAddress || candidate.parentAddress === descriptorAddress)
 		);
-		if (nested.length > 0) {
-			const nestedTitle = document.createElement("div");
-			nestedTitle.className = "swift-section-title";
-			nestedTitle.textContent = `${plural(nested.length, "Nested type")} (${nested.length})`;
-			detailScroll.appendChild(nestedTitle);
+		const witnessTables = typeConformances.flatMap(buildWitnessTable);
+		const isEnum = type.kind === "enum";
 
-			const nestedList = document.createElement("div");
-			nestedList.className = "swift-nested-list";
-			for (const child of nested) {
-				const item = document.createElement("button");
-				item.className = "swift-nested-item";
-				const childBadge = document.createElement("span");
-				childBadge.className = `swift-kind-badge swift-kind-${child.kind}`;
-				childBadge.textContent = KIND_BADGE[child.kind];
-				item.appendChild(childBadge);
-				item.appendChild(document.createTextNode(child.name));
-				item.addEventListener("click", () => selectAndRevealType(child));
-				item.addEventListener("contextmenu", (event) => {
-					showContextMenu(event, typeMenuItems(child));
-				});
-				nestedList.appendChild(item);
-			}
-			detailScroll.appendChild(nestedList);
-		}
-
-		methodsSection(type);
-		witnessTablesSection(conformances);
+		return [
+			...buildHeading(type.kind, fullName, facts),
+			...buildAddresses({ descriptor: descriptorAddress, metadata: type.metadataAddress }),
+			...buildLinks(
+				"Inherits:",
+				"superclass",
+				superclass
+					? [
+							{
+								name: superclass,
+								onClick: superclassType ? () => typeList.reveal(superclassType) : undefined
+							}
+						]
+					: []
+			),
+			...buildLinks(
+				"Conforms to:",
+				"protocol",
+				typeConformances.map(({ protocolName, protocolDescriptorAddress }) => {
+					const protocol = protocolDescriptorAddress && protocolByAddress.get(protocolDescriptorAddress);
+					return { name: protocolName, onClick: protocol ? () => openProtocol(protocol) : undefined };
+				})
+			),
+			...buildSection(
+				isEnum
+					? countTitle(fields.length, "Case")
+					: countTitle(fields.length, "Stored property", "Stored properties"),
+				fields.map(buildFieldRow),
+				isEnum ? "No enum cases." : "No stored properties."
+			),
+			...buildSection(
+				countTitle(nested.length, "Nested type"),
+				nested.map((child) => buildTypeLink(child, child.name, copyItems(["type name", child.fullName])))
+			),
+			...buildSection(
+				countTitle(methods.length, "Method"),
+				methods.map((method) => buildMethodRow(type, method))
+			),
+			...(witnessTables.length > 0
+				? [el("h4", "heading", countTitle(witnessTables.length, "Witness table")), ...witnessTables]
+				: [])
+		];
 	}
 
-	function renderProtocolDetail(protocol: SwiftProtocol): void {
-		const heading = document.createElement("h3");
-		heading.className = "cls-detail-name swift-detail-name";
-		const badge = document.createElement("span");
-		badge.className = "swift-kind-badge swift-kind-protocol";
-		badge.textContent = "P";
-		heading.appendChild(badge);
-		heading.appendChild(document.createTextNode(protocol.fullName));
-		heading.addEventListener("contextmenu", (event) => {
-			showContextMenu(event, protocolMenuItems(protocol));
-		});
-		detailHeader.appendChild(heading);
-
-		const meta = document.createElement("div");
-		meta.className = "cls-detail-count";
-		meta.textContent =
-			`protocol \u00B7 ${protocol.module || "(no module)"} \u00B7 ` +
-			formatCount(protocol.requirementCount, "requirement");
-		detailHeader.appendChild(meta);
-
-		if (protocol.descriptorAddress) {
-			const addresses = document.createElement("div");
-			addresses.className = "swift-detail-addresses";
-			const descriptor = document.createElement("span");
-			descriptor.textContent = `descriptor ${protocol.descriptorAddress}`;
-			descriptor.title = "Copy descriptor address";
-			descriptor.addEventListener("click", () => copyText(protocol.descriptorAddress!, "Copied address"));
-			addresses.appendChild(descriptor);
-			detailHeader.appendChild(addresses);
-		}
-
-		const title = document.createElement("div");
-		title.className = "swift-section-title";
-		title.textContent = `${plural(protocol.conformingTypes.length, "Conforming type")} (${protocol.conformingTypes.length})`;
-		detailScroll.appendChild(title);
-
-		if (protocol.conformingTypes.length === 0) {
-			const none = document.createElement("div");
-			none.className = "swift-empty-line";
-			none.textContent = "No in-binary conforming types were resolved.";
-			detailScroll.appendChild(none);
-		} else {
-			conformingTypesList(protocol);
-		}
-
-		requirementsSection(protocol);
+	function buildProtocolDetail(protocol: SwiftProtocol): HTMLElement[] {
+		const { fullName, descriptorAddress, conformingTypes, requirements = [] } = protocol;
+		const rows = conformances
+			.filter((conformance) => conformance.protocolDescriptorAddress === descriptorAddress)
+			.map(({ typeName, typeDescriptorAddress, witnessTable: table }) =>
+				buildTypeLink(
+					typeByAddress.get(typeDescriptorAddress),
+					typeName,
+					copyItems(["type name", typeName], ["witness table address", table?.address]),
+					table?.address ?? (table?.lazy ? "lazy" : "")
+				)
+			);
+		return [
+			...buildHeading("protocol", fullName, [
+				"protocol",
+				protocol.module || "(no module)",
+				formatCount(protocol.requirementCount, "requirement")
+			]),
+			...buildAddresses({ descriptor: descriptorAddress }),
+			...buildSection(
+				countTitle(conformingTypes.length, "Conforming type"),
+				conformingTypes.length > 0 ? rows : [],
+				"No in-binary conforming types were resolved."
+			),
+			...buildSection(
+				countTitle(requirements.length, "Requirement"),
+				requirements.map((requirement) => buildRequirementRow(protocol, requirement))
+			)
+		];
 	}
 
-	function conformingTypesList(protocol: SwiftProtocol): void {
-		const conformances = allConformances.filter((c) => c.protocolDescriptorAddress === protocol.descriptorAddress);
-		const list = document.createElement("div");
-		list.className = "swift-nested-list";
-		for (const conformance of conformances) {
-			const type = typeByAddress.get(conformance.typeDescriptorAddress);
-			const item = document.createElement("button");
-			item.className = "swift-nested-item";
-			if (type) {
-				const typeBadge = document.createElement("span");
-				typeBadge.className = `swift-kind-badge swift-kind-${type.kind}`;
-				typeBadge.textContent = KIND_BADGE[type.kind];
-				item.appendChild(typeBadge);
-			}
-			item.appendChild(document.createTextNode(conformance.typeName));
-			const table = conformance.witnessTable;
-			if (table?.address) {
-				const witness = document.createElement("span");
-				witness.className = "swift-conforming-witness";
-				witness.textContent = table.address;
-				item.appendChild(witness);
-			} else if (table?.lazy) {
-				const witness = document.createElement("span");
-				witness.className = "swift-conforming-witness";
-				witness.textContent = "lazy";
-				item.appendChild(witness);
-			}
-			if (type) {
-				item.addEventListener("click", () => selectAndRevealType(type));
-			}
-			item.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, conformanceMenuItems(conformance));
-			});
-			list.appendChild(item);
-		}
-		detailScroll.appendChild(list);
-	}
+	showDetail([buildHint("Select a type to view its stored properties and conformances.")]);
+	typeList.start();
+}
 
-	function selectType(type: SwiftType): void {
-		selectedType = type;
-		selectedProtocol = null;
-		clearProtocolHighlight();
-		renderDetail();
-		renderVisibleRows();
-	}
-
-	/** Select a type reached from the detail pane and reveal it in the list. */
-	function selectAndRevealType(type: SwiftType): void {
-		const leavingCrossBinary = xbin.active;
-		if (leavingCrossBinary) exitCrossBinaryMode(xbin, leftPanel);
-
-		let index = filteredTypes.indexOf(type);
-		if (leavingCrossBinary || index === -1) {
-			// Reset filters so the selected type cannot be filtered out of the list.
-			kindFilter = "all";
-			moduleFilter = "";
-			for (const [i, btn] of kindButtons.entries()) {
-				btn.classList.toggle("swift-filter-btn--active", KIND_FILTERS[i]?.id === "all");
-			}
-			moduleDropdown.value = "";
-			updateFilterBarDisabled();
-			searchBar.setValue("", false);
-			filterTerm = "";
-			filterRegex = false;
-			filterCase = false;
-			applyFilters();
-			index = filteredTypes.indexOf(type);
-		}
-
-		if (index >= 0) {
-			setSelection(index);
-		} else {
-			selectType(type);
-		}
-	}
-
-	function selectProtocol(protocol: SwiftProtocol): void {
-		selectedProtocol = protocol;
-		selectedType = null;
-		selectedIndex = -1;
-		highlightProtocol(protocol);
-		renderVisibleRows();
-		renderDetail();
-	}
-
-	// ── Protocol list ──
-	let protocolExpanded = false;
-	let protocolHeader: HTMLButtonElement | null = null;
-	let protocolList: HTMLDivElement | null = null;
-	let protocolItemsBuilt = false;
-	const protocolItems = new Map<SwiftProtocol, HTMLDivElement>();
-
-	function buildProtocolItems(): void {
-		if (protocolItemsBuilt || !protocolList) return;
-		protocolItemsBuilt = true;
-		for (const protocol of data!.protocols) {
-			const item = document.createElement("div");
-			item.className = "cls-proto-item";
-			item.textContent = protocol.fullName;
-			item.title = `${protocol.fullName} \u2014 ${formatCount(protocol.conformingTypes.length, "conforming type")}`;
-			item.addEventListener("click", () => selectProtocol(protocol));
-			item.addEventListener("contextmenu", (event) => {
-				showContextMenu(event, protocolMenuItems(protocol));
-			});
-			protocolList.appendChild(item);
-			protocolItems.set(protocol, item);
-		}
-		if (selectedProtocol) {
-			protocolItems.get(selectedProtocol)?.classList.add("cls-proto-item-active");
-		}
-	}
-
-	function highlightProtocol(protocol: SwiftProtocol): void {
-		for (const [candidate, el] of protocolItems) {
-			el.classList.toggle("cls-proto-item-active", candidate === protocol);
-		}
-	}
-
-	function clearProtocolHighlight(): void {
-		for (const el of protocolItems.values()) {
-			el.classList.remove("cls-proto-item-active");
-		}
-	}
-
-	if (data.protocols.length > 0) {
-		const section = document.createElement("div");
-		section.className = "cls-proto-section";
-
-		protocolHeader = document.createElement("button");
-		protocolHeader.className = "cls-proto-header";
-		protocolHeader.textContent = `\u25B6 ${plural(data.protocols.length, "Protocol")} (${data.protocols.length})`;
-
-		protocolList = document.createElement("div");
-		protocolList.className = "cls-proto-list";
-		protocolList.style.display = "none";
-
-		protocolHeader.addEventListener("click", () => {
-			protocolExpanded = !protocolExpanded;
-			buildProtocolItems();
-			protocolHeader!.textContent = `${protocolExpanded ? "\u25BC" : "\u25B6"} ${plural(data!.protocols.length, "Protocol")} (${data!.protocols.length})`;
-			protocolList!.style.display = protocolExpanded ? "block" : "none";
-		});
-
-		section.appendChild(protocolHeader);
-		section.appendChild(protocolList);
-		leftPanel.appendChild(section);
-	}
-
-	// ── Keyboard navigation ──
-	function listLength(): number {
-		return xbin.active ? xbin.results.length : filteredTypes.length;
-	}
-
-	function setSelection(next: number): void {
-		const total = listLength();
-		if (total === 0) return;
-		const index = Math.max(0, Math.min(total - 1, next));
-		selectedIndex = index;
-		const type = xbin.active ? null : filteredTypes[index];
-		if (!xbin.active && !type) return;
-
-		const rowHeight = xbin.active ? CROSS_ROW_HEIGHT : ROW_HEIGHT;
-		const top = index * rowHeight;
-		const bottom = top + rowHeight;
-		if (top < scrollContainer.scrollTop) {
-			scrollContainer.scrollTop = top;
-		} else if (bottom > scrollContainer.scrollTop + scrollContainer.clientHeight) {
-			scrollContainer.scrollTop = bottom - scrollContainer.clientHeight;
-		}
-
-		if (type) selectType(type);
-		else renderVisibleRows();
-	}
-
-	function moveSelection(delta: number): void {
-		const total = listLength();
-		if (total === 0) return;
-		if (selectedIndex === -1) {
-			setSelection(delta > 0 ? 0 : total - 1);
-			return;
-		}
-		let next = selectedIndex + delta;
-		if (next < 0) next = total - 1;
-		if (next >= total) next = 0;
-		setSelection(next);
-	}
-
-	scrollContainer.addEventListener("keydown", (event: KeyboardEvent) => {
-		if (listLength() === 0) return;
-		const rowHeight = xbin.active ? CROSS_ROW_HEIGHT : ROW_HEIGHT;
-		switch (event.key) {
-			case "Enter":
-				if (xbin.active && selectedIndex >= 0) {
-					event.preventDefault();
-					activateCrossResult(selectedIndex);
-				}
-				break;
-			case "ArrowDown":
-				event.preventDefault();
-				moveSelection(1);
-				break;
-			case "ArrowUp":
-				event.preventDefault();
-				moveSelection(-1);
-				break;
-			case "Home":
-				event.preventDefault();
-				setSelection(0);
-				break;
-			case "End":
-				event.preventDefault();
-				setSelection(listLength() - 1);
-				break;
-			case "PageDown": {
-				event.preventDefault();
-				const page = Math.max(1, Math.floor(scrollContainer.clientHeight / rowHeight));
-				moveSelection(page);
-				break;
-			}
-			case "PageUp": {
-				event.preventDefault();
-				const page = Math.max(1, Math.floor(scrollContainer.clientHeight / rowHeight));
-				moveSelection(-page);
-				break;
-			}
-		}
+/** The modules that types are in, with how many each has. */
+function buildModuleSelect(types: SwiftType[], binary: BinaryInfo | undefined): HTMLSelectElement {
+	const counts = new Map<string, number>();
+	for (const { module } of types) counts.set(module, (counts.get(module) ?? 0) + 1);
+	const modules = [...counts].sort(([a], [b]) => {
+		if (a === "" || b === "") return a === "" ? 1 : -1;
+		return a.localeCompare(b);
 	});
 
-	searchBar.onEscape = () => scrollContainer.focus();
+	// Folder binaries are named by relative path, so compare only the basename.
+	const isMainBinary = binary?.type === "main" || binary?.type === "app";
+	const mainModule = isMainBinary
+		? binary.name
+				.split(/[\\/]/)
+				.pop()
+				?.replace(/\.(?:dylib|so|app|framework|bundle)$/i, "")
+				.toLowerCase()
+		: undefined;
 
-	// Restore saved search state
-	const saved = getSearchState(sessionId, "swift");
-	if (saved?.term) {
-		searchBar.setValue(saved.term, saved.isRegex, saved.caseSensitive);
-	} else {
-		searchBar.updateCount(allTypes.length, allTypes.length);
+	const select = el("select");
+	select.hidden = true;
+	select.setAttribute("aria-label", "Filter by Swift module");
+	const addOption = (value: string, label: string): HTMLOptionElement => {
+		const option = el("option", undefined, label);
+		option.value = value;
+		select.appendChild(option);
+		return option;
+	};
+	addOption("", "All modules");
+	for (const [module, count] of modules) {
+		const isMain = module !== "" && module.toLowerCase() === mainModule;
+		const option = addOption(module, `${module || "(no module)"}${isMain ? "\u00A0\u00A0[Main]" : ""}`);
+		option.dataset.meta = String(count);
 	}
-
-	renderList();
-	renderDetail();
-	if (isEmpty && !searchBar.getValue()) {
-		updateFilterBarDisabled();
-		showAllAcrossBinaries(sessionId, "swift", xbin, () => {
-			searchBar.updateCount(xbin.results.length, xbin.results.length);
-			renderList();
-		});
-	}
-
-	// Pending selection from a cross-binary click on a different binary.
-	if (pendingSwiftSelect) {
-		const type = findSwiftType(allTypes, pendingSwiftSelect);
-		pendingSwiftSelect = null;
-		if (type) {
-			selectedIndex = filteredTypes.indexOf(type);
-			selectType(type);
-			if (selectedIndex >= 0) {
-				// Defer so the jump wins over the tab's stored scroll restoration.
-				const top = selectedIndex * ROW_HEIGHT;
-				requestAnimationFrame(() => {
-					scrollContainer.scrollTop = top;
-				});
-			}
-		}
-	}
+	return select;
 }

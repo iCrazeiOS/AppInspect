@@ -20,7 +20,19 @@ import {
 	shorten
 } from "../../shared/diff-format";
 import type { SectionName } from "../../shared/ipc-types";
-import { Dropdown, EmptyState, SearchBar, VirtualList } from "../components";
+import {
+	buildButton,
+	buildEmptyState,
+	buildHint,
+	buildLoading,
+	caret,
+	Dropdown,
+	FilterChips,
+	SearchBar,
+	type Tone,
+	toned,
+	VirtualList
+} from "../components";
 import { showToast } from "../components/toast";
 import { getActiveFileTab, getFileTab, getOpenFileTabs } from "../file-tabs";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
@@ -39,27 +51,30 @@ import { el } from "../utils/dom";
 import { formatSize, plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 
-const ROW_HEIGHT = 28;
 /** Characters of a name or value put in a row, more than fit in any window. */
 const MAX_ROW_TEXT = 400;
 const MAX_TOOLTIP_TEXT = 2000;
 
-const CHANGE_MARKS: Record<DiffChange, string> = {
-	added: "+",
-	removed: "\u2212",
-	changed: "~",
-	renamed: "\u2192",
-	unpaired: "?"
-};
-
-const CHANGE_FILTERS: Record<DiffChange, { label: string; hint: string }> = {
-	added: { label: "Added", hint: "Only in the new version" },
-	removed: { label: "Removed", hint: "Only in the old version" },
-	changed: { label: "Changed", hint: "In both versions, with a different value or contents" },
-	renamed: { label: "Likely renamed", hint: "The same but for its name, as when code is obfuscated again" },
+const CHANGE_STYLES: Record<DiffChange, { mark: string; tone: Tone; label: string; title: string }> = {
+	added: { mark: "+", tone: "green", label: "Added", title: "Only in the new version" },
+	removed: { mark: "\u2212", tone: "red", label: "Removed", title: "Only in the old version" },
+	changed: {
+		mark: "~",
+		tone: "yellow",
+		label: "Changed",
+		title: "In both versions, with a different value or contents"
+	},
+	renamed: {
+		mark: "\u2192",
+		tone: "accent",
+		label: "Likely renamed",
+		title: "The same but for its name, as when code is obfuscated again"
+	},
 	unpaired: {
+		mark: "?",
+		tone: "purple",
 		label: "Renamed, can't be paired",
-		hint: "Renamed, but too alike to tell which became which"
+		title: "Renamed, but too alike to tell which became which"
 	}
 };
 
@@ -158,13 +173,6 @@ function swap(state: CompareState): void {
 /** Controls that keep the keyboard focus when the sides are drawn again. */
 const SIDE_CONTROLS = [".cmp-swap", ".cmp-file-dropdown .dropdown-trigger", ".cmp-browse-file", ".cmp-browse-folder"];
 
-function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
-	const element = el("button", className, label);
-	element.type = "button";
-	element.addEventListener("click", onClick);
-	return element;
-}
-
 /** Files to choose from, and names that tell them and the active file apart. */
 function listChoices({ sessionId, otherPath }: CompareState): { names: Map<string, string>; openPaths: string[] } {
 	const openPaths = getOpenFileTabs()
@@ -244,14 +252,14 @@ function drawSides(state: CompareState): void {
 	const buildSide = (isNew: boolean): HTMLElement => {
 		const isOther = isNew === isOtherNewer;
 		const path = isOther ? otherPath : sessionId;
-		const side = el("div", "cmp-side");
-		const top = el("div", "cmp-side-top");
-		top.appendChild(el("span", "cmp-side-label", isNew ? "New" : "Old"));
+		const side = el("div", "card cmp-side");
+		const top = el("div", "toolbar cmp-side-top");
+		top.appendChild(el("span", "heading", isNew ? "New" : "Old"));
 		const described = outcome?.status === "done" ? outcome.diff[isNew ? "new" : "old"] : null;
 		// Without a version the name is only that of the file
 		if (described?.version !== undefined) {
 			const about = `${described.appName} ${described.version}`;
-			const aboutEl = el("span", "cmp-side-about", shorten(about, MAX_ROW_TEXT));
+			const aboutEl = el("span", "cmp-side-about note spacer", shorten(about, MAX_ROW_TEXT));
 			aboutEl.title = aboutEl.textContent!;
 			top.appendChild(aboutEl);
 		}
@@ -264,24 +272,28 @@ function drawSides(state: CompareState): void {
 			select.addEventListener("change", () => choose(state, select.value || null));
 			fileChoice.appendChild(select);
 			dropdowns.set(select, new Dropdown(select));
-			const row = el("div", "cmp-side-choice");
-			row.append(
-				fileChoice,
-				button("cmp-btn cmp-browse-file", "Browse\u2026", () => void browse(state, "file")),
-				button("cmp-btn cmp-browse-folder", "Folder\u2026", () => void browse(state, "folder"))
-			);
+			const row = el("div", "toolbar");
+			const browseFile = buildButton("Browse\u2026", () => void browse(state, "file"));
+			const browseFolder = buildButton("Folder\u2026", () => void browse(state, "folder"));
+			browseFile.classList.add("cmp-browse-file");
+			browseFolder.classList.add("cmp-browse-folder");
+			row.append(fileChoice, browseFile, browseFolder);
 			side.appendChild(row);
 		} else {
 			side.appendChild(el("div", "cmp-side-name"));
 		}
-		const pathEl = el("div", "cmp-side-path", path === null ? "Another version of this file" : printable(path));
+		const pathEl = el(
+			"div",
+			"cmp-side-path note",
+			path === null ? "Another version of this file" : printable(path)
+		);
 		if (path !== null) pathEl.title = pathEl.textContent!;
 		side.appendChild(pathEl);
 		if (described?.hasChangedSinceOpened) {
 			side.appendChild(
 				el(
 					"div",
-					"cmp-side-stale",
+					"notice tone-yellow",
 					"Changed since it was opened. Compared as it is now; its other tabs show it as it was."
 				)
 			);
@@ -289,8 +301,8 @@ function drawSides(state: CompareState): void {
 		return side;
 	};
 
-	const swapBtn = button("cmp-btn cmp-swap", "\u21C4", () => swap(state));
-	swapBtn.title = "Swap old and new";
+	const swapBtn = buildButton("\u21C4", () => swap(state), { variant: "icon", title: "Swap old and new" });
+	swapBtn.classList.add("cmp-swap");
 	swapBtn.setAttribute("aria-label", "Swap old and new");
 	const focused = SIDE_CONTROLS.find((control) => state.sides.querySelector(control)?.matches(":focus"));
 	const previousSelect = state.sides.querySelector<HTMLSelectElement>(".cmp-file-dropdown select");
@@ -308,15 +320,19 @@ function buildCounts(counts: DiffCounts): HTMLElement {
 	for (const change of DIFF_CHANGES) {
 		if (counts[change] === 0) continue;
 		root.appendChild(
-			el("span", `cmp-count cmp-${change}`, `${CHANGE_MARKS[change]}${counts[change].toLocaleString()}`)
+			el(
+				"span",
+				toned("cmp-count", CHANGE_STYLES[change].tone),
+				`${CHANGE_STYLES[change].mark}${counts[change].toLocaleString()}`
+			)
 		);
 	}
 	return root;
 }
 
 function buildMark(change: DiffChange): HTMLElement {
-	const mark = el("span", `cmp-mark cmp-${change}`, CHANGE_MARKS[change]);
-	mark.title = CHANGE_FILTERS[change].label;
+	const mark = el("span", toned("cmp-mark", CHANGE_STYLES[change].tone), CHANGE_STYLES[change].mark);
+	mark.title = CHANGE_STYLES[change].label;
 	return mark;
 }
 
@@ -353,7 +369,7 @@ function describeItem(item: DiffItem, section: SectionName | null, length: numbe
 }
 
 function buildCaret(isOpen: boolean | undefined): HTMLElement {
-	return el("span", "cmp-caret", isOpen === undefined ? "" : isOpen ? "\u25BE" : "\u25B8");
+	return el("span", "cmp-caret", isOpen === undefined ? "" : caret(isOpen));
 }
 
 function setTitle(element: HTMLElement): void {
@@ -361,7 +377,8 @@ function setTitle(element: HTMLElement): void {
 }
 
 function renderRow(row: DiffRow): HTMLElement {
-	const root = el("div", `cmp-row cmp-row--${row.type} cmp-row--depth-${row.depth}`);
+	const root = el("div", `cmp-row cmp-row--${row.type}`);
+	root.style.paddingLeft = `${8 + row.depth * 16}px`;
 	root.setAttribute("role", "treeitem");
 	root.setAttribute("aria-level", String(row.depth + 1));
 	if ("isOpen" in row && row.isOpen !== undefined) root.setAttribute("aria-expanded", String(row.isOpen));
@@ -369,9 +386,9 @@ function renderRow(row: DiffRow): HTMLElement {
 	switch (row.type) {
 		case "group": {
 			root.append(buildCaret(row.isOpen), el("span", "cmp-title", printable(row.group.title)));
-			for (const detail of row.group.details) root.appendChild(el("span", "cmp-detail", printable(detail)));
+			for (const detail of row.group.details) root.appendChild(el("span", "note", printable(detail)));
 			if (row.group.place !== undefined) {
-				root.appendChild(el("span", "cmp-detail cmp-place", printable(row.group.place)));
+				root.appendChild(el("span", "cmp-place note", printable(row.group.place)));
 			}
 			root.appendChild(buildCounts(row.counts));
 			break;
@@ -379,7 +396,7 @@ function renderRow(row: DiffRow): HTMLElement {
 		case "part": {
 			root.append(buildCaret(row.isOpen), el("span", "cmp-title", row.part.title));
 			if (row.part.skipped !== undefined) {
-				root.appendChild(el("span", "cmp-text cmp-skipped", `Not compared. ${row.part.skipped}`));
+				root.appendChild(el("span", "cmp-text note", `Not compared. ${row.part.skipped}`));
 			}
 			root.appendChild(buildCounts(row.counts));
 			break;
@@ -388,29 +405,29 @@ function renderRow(row: DiffRow): HTMLElement {
 			root.append(
 				el(
 					"span",
-					row.note.isWarning ? "cmp-mark cmp-changed" : "cmp-mark cmp-note-mark",
+					toned("cmp-mark", row.note.isWarning ? "yellow" : undefined),
 					row.note.isWarning ? "\u26A0" : "\u00B7"
 				),
-				el("span", row.note.isWarning ? "cmp-text cmp-text--warning" : "cmp-text", row.note.text)
+				el("span", row.note.isWarning ? "cmp-text cmp-text--warning note" : "cmp-text note", row.note.text)
 			);
 			break;
 		case "item": {
 			const { kind, name, oldName, value } = describeItem(row.item, row.section, MAX_ROW_TEXT);
 			root.append(buildCaret(row.isOpen), buildMark(row.item.change));
-			if (kind) root.appendChild(el("span", "cmp-kind", kind));
-			const nameEl = el("span", "cmp-name");
+			if (kind) root.appendChild(el("span", "cmp-kind note", kind));
+			const nameEl = el("span", "cmp-name mono");
 			if (oldName !== undefined) {
 				nameEl.append(el("span", "cmp-old-name", oldName), " \u2192 ");
 			}
 			nameEl.append(name);
 			root.appendChild(nameEl);
-			if (value) root.appendChild(el("span", "cmp-value", value));
+			if (value) root.appendChild(el("span", "cmp-value mono", value));
 			break;
 		}
 		case "detail":
 			root.append(buildCaret(undefined), row.change ? buildMark(row.change) : el("span", "cmp-mark"));
-			if (row.label) root.appendChild(el("span", "cmp-kind", row.label));
-			root.appendChild(el("span", "cmp-name", row.text.slice(0, MAX_ROW_TEXT)));
+			if (row.label) root.appendChild(el("span", "cmp-kind note", row.label));
+			root.appendChild(el("span", "cmp-name mono", row.text.slice(0, MAX_ROW_TEXT)));
 			break;
 	}
 	for (const text of Array.from(root.children)) {
@@ -471,27 +488,17 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 	const headings = () => (matches ? state.searchHeadings : state.headings);
 
 	// ── Filter by change ──
-	const chips = el("div", "filter-chip-bar cmp-chips");
-	const chipCounts = new Map<DiffChange, HTMLElement>();
-	for (const change of DIFF_CHANGES) {
-		const chip = button("filter-chip cmp-chip", "", () => {
+	const chips = new FilterChips(
+		DIFF_CHANGES.map((change) => ({ value: change, ...CHANGE_STYLES[change], count: 0 })),
+		(change) => state.changes.has(change),
+		(change) => {
 			if (!state.changes.delete(change)) state.changes.add(change);
-			chip.classList.toggle("cmp-chip--off", !state.changes.has(change));
-			chip.setAttribute("aria-pressed", String(state.changes.has(change)));
 			update(true);
-		});
-		chip.classList.add(`cmp-${change}`);
-		chip.classList.toggle("cmp-chip--off", !state.changes.has(change));
-		chip.setAttribute("aria-pressed", String(state.changes.has(change)));
-		chip.title = CHANGE_FILTERS[change].hint;
-		const count = el("span", "cmp-chip-count");
-		chipCounts.set(change, count);
-		chip.append(el("span", "cmp-chip-mark", CHANGE_MARKS[change]), count, CHANGE_FILTERS[change].label);
-		chips.appendChild(chip);
-	}
+		}
+	);
 
 	// ── Filter by binary and section ──
-	const tools = el("div", "cmp-tools");
+	const tools = el("div", "toolbar spacer");
 	if (filterable.length > 1) {
 		const titles = filterable.map((group) => group.title);
 		const label = (group: DiffGroup) => {
@@ -548,8 +555,8 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 		update(true);
 	};
 	tools.append(
-		button("cmp-btn", "Expand all", () => setAll(true)),
-		button("cmp-btn", "Collapse all", () => setAll(false))
+		buildButton("Expand all", () => setAll(true)),
+		buildButton("Collapse all", () => setAll(false))
 	);
 
 	// ── Search ──
@@ -562,8 +569,6 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 		saveSearchState(sessionId, "compare", term, isRegex, caseSensitive);
 		if (isReady) update(true);
 	});
-	const search = el("div", "cmp-search");
-	searchBar.mount(search);
 	registerSearchBar(sessionId, "compare", searchBar);
 
 	// ── List ──
@@ -577,7 +582,7 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 		update(false);
 	};
 	const list = new VirtualList<DiffRow>({
-		rowHeight: ROW_HEIGHT,
+		role: "tree",
 		renderRow,
 		onActivate: toggle,
 		onDoubleClick: copyRow,
@@ -593,16 +598,12 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 			else {
 				let parent = index - 1;
 				while (parent >= 0 && rows[parent]!.depth >= row.depth) parent--;
-				list.select(parent);
+				if (parent >= 0) list.select(parent);
 			}
 			return true;
 		}
 	});
 	searchBar.onEscape = () => list.focus();
-	const noMatches = el("div", "cmp-no-matches hidden", "Nothing matches the current filters.");
-	const listWrap = el("div", "cmp-list");
-	listWrap.append(list.element, noMatches);
-
 	const total = buildDiffView(
 		groups,
 		{ changes: new Set(DIFF_CHANGES), group: null, section: null, matches: null },
@@ -616,18 +617,18 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 			{ headings: headings(), items: state.openItems }
 		);
 		rows = view.rows;
-		for (const [change, count] of chipCounts) {
-			count.textContent = view.counts[change].toLocaleString();
-			count.parentElement!.classList.toggle("cmp-chip--empty", view.counts[change] === 0);
-		}
+		chips.setCounts(view.counts);
 		searchBar.updateCount(view.shown, total, plural(total, "difference"));
-		noMatches.classList.toggle("hidden", rows.length > 0);
+		list.setPlaceholder(rows.length > 0 ? null : buildHint("Nothing matches the current filters."));
 		list.setRows(rows, toTop);
 	}
 
-	const filters = el("div", "cmp-filters");
-	filters.append(chips, tools);
-	body.append(filters, search, listWrap);
+	const filters = el("div", "toolbar");
+	filters.append(chips.element, tools);
+	const frame = el("div", "cmp-list");
+	frame.appendChild(list.element);
+	searchBar.mount(body);
+	body.append(filters, frame);
 	const saved = getSearchState(sessionId, "compare");
 	if (saved?.term || saved?.caseSensitive) searchBar.setValue(saved.term, saved.isRegex, saved.caseSensitive);
 	isReady = true;
@@ -639,31 +640,33 @@ function drawBody(state: CompareState): void {
 	body.replaceChildren();
 	registerSearchBar(sessionId, "compare", { focus: () => {} });
 	if (!outcome) {
-		new EmptyState({
-			icon: "\u21C4",
-			message: "Choose another version of this file to see what changed.",
-			actionLabel: "Browse file",
-			onAction: () => void browse(state, "file")
-		}).mount(body);
+		body.appendChild(
+			buildEmptyState({
+				icon: "\u21C4",
+				message: "Choose another version of this file to see what changed.",
+				action: { label: "Browse file", onClick: () => void browse(state, "file") }
+			})
+		);
 	} else if (outcome.status === "running") {
-		const loading = el("div", "ld-root");
-		loading.append(el("div", "ld-spinner"), el("div", "ld-phase", "Comparing\u2026"));
-		body.appendChild(loading);
+		body.appendChild(buildLoading("Comparing\u2026"));
 	} else if (outcome.status === "failed") {
-		new EmptyState({
-			icon: "\u26A0",
-			message: outcome.message,
-			actionLabel: "Try again",
-			onAction: () => void run(state)
-		}).mount(body);
+		body.appendChild(
+			buildEmptyState({
+				icon: "\u26A0",
+				message: outcome.message,
+				action: { label: "Try again", onClick: () => void run(state) }
+			})
+		);
 	} else if (isSameThroughout(outcome.diff)) {
-		new EmptyState({
-			icon: "=",
-			message:
-				otherPath === sessionId
-					? "No differences. Both sides are the same file."
-					: "No differences. Everything in both versions is the same."
-		}).mount(body);
+		body.appendChild(
+			buildEmptyState({
+				icon: "=",
+				message:
+					otherPath === sessionId
+						? "No differences. Both sides are the same file."
+						: "No differences. Everything in both versions is the same."
+			})
+		);
 	} else {
 		drawDiff(state, outcome.diff);
 	}
@@ -680,7 +683,7 @@ function draw(state: CompareState): void {
 /** Show the comparison of an open file, or the choice of what to compare it with. */
 export function renderCompare(container: HTMLElement, sessionId: string): void {
 	const sides = el("div", "cmp-sides");
-	const body = el("div", "cmp-body");
+	const body = el("div", "cmp-body fill");
 	let state = states.get(sessionId);
 	if (state) {
 		state.sides = sides;
@@ -703,7 +706,7 @@ export function renderCompare(container: HTMLElement, sessionId: string): void {
 		};
 		states.set(sessionId, state);
 	}
-	const wrapper = el("div", "cmp-wrapper");
+	const wrapper = el("div", "cmp-wrapper tab-view tab-view--fill");
 	wrapper.append(sides, body);
 	container.replaceChildren(wrapper);
 	draw(state);

@@ -1,0 +1,99 @@
+/* What Headers, Entitlements and Security add to their cards. */
+
+/* ── Headers (hdr-) ── */
+.hdr-table {
+  border-collapse: collapse;
+}
+
+.hdr-table th,
+.hdr-table td {
+  padding: var(--space-xs) var(--space-l) var(--space-xs) 0;
+  border-bottom: 1px solid var(--row-border);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.hdr-table td:not(:last-child) {
+  white-space: nowrap;
+}
+
+.hdr-table td:last-child {
+  width: 100%;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.hdr-table tr:last-child td {
+  border-bottom: none;
+}
+
+.hdr-segment,
+.hdr-section {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-s);
+  padding: var(--space-xs) var(--space-s);
+  border-radius: 4px;
+}
+
+.hdr-segment {
+  cursor: pointer;
+}
+
+.hdr-segment:hover,
+.hdr-section:hover {
+  background-color: var(--hover);
+}
+
+.hdr-segment-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hdr-toggle {
+  width: 10px;
+  color: var(--text-muted);
+}
+
+.hdr-sections {
+  padding-left: var(--space-l);
+}
+
+.hdr-section > :first-child {
+  min-width: 220px;
+}
+
+/* ── Entitlements (ent-) ── */
+/* Scroll the XML inside the block instead of stretching the tab. */
+.ent-raw {
+  overflow-x: auto;
+}
+
+/* ── Security (sec-) ── */
+.sec-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s) var(--space-xl);
+}
+
+.sec-finding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m) var(--space-l);
+}
+
+.sec-message {
+  font-size: 13px;
+}
+
+.sec-evidence {
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sec-evidence-toggle {
+  margin-left: var(--space-s);
+}

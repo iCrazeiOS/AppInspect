@@ -1,0 +1,135 @@
+/* ── Library graph (gr-) ── */
+
+/* Legend colours, which match the nodes */
+.gr-color--main { --tone: var(--accent); }
+.gr-color--binary { --tone: #8b5cf6; }
+.gr-color--tweak { --tone: #e05d44; }
+.gr-color--framework { --tone: #1f8ecd; }
+.gr-color--system { --tone: #4178c4; }
+.gr-color--swift { --tone: var(--yellow); }
+.gr-color--embedded { --tone: var(--green); }
+
+/* Canvas */
+
+.gr-canvas {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  position: relative;
+}
+
+.gr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Edges */
+
+.gr-edge {
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+
+.gr-edge--weak {
+  stroke-dasharray: 6 4;
+  opacity: 0.35;
+}
+
+/* Nodes */
+
+.gr-node { cursor: grab; }
+.gr-node:active { cursor: grabbing; }
+
+.gr-node-circle {
+  stroke-width: 2;
+  transition: filter 0.15s;
+}
+
+.gr-node--binary-main .gr-node-circle,
+.gr-node--binary-app .gr-node-circle {
+  fill: var(--accent);
+  stroke: #79c0ff;
+}
+
+.gr-node--binary-framework .gr-node-circle,
+.gr-node--binary-extension .gr-node-circle,
+.gr-node--binary-object .gr-node-circle {
+  fill: #8b5cf6;
+  stroke: #a78bfa;
+}
+
+.gr-node--binary-tweak .gr-node-circle {
+  fill: #e05d44;
+  stroke: #f07a64;
+}
+
+.gr-node--framework .gr-node-circle {
+  fill: #1f8ecd;
+  stroke: #3aa5e0;
+}
+
+.gr-node--system .gr-node-circle {
+  fill: #2b5ea7;
+  stroke: #4178c4;
+}
+
+.gr-node--swift .gr-node-circle {
+  fill: var(--yellow);
+  stroke: #e3b341;
+}
+
+.gr-node--embedded .gr-node-circle {
+  fill: #238636;
+  stroke: var(--green);
+}
+
+.gr-node--weak .gr-node-circle {
+  stroke-dasharray: 4 3;
+}
+
+.gr-node:hover .gr-node-circle {
+  filter: brightness(1.3);
+}
+
+.gr-node--selected .gr-node-circle {
+  stroke: #ffffff;
+  stroke-width: 3;
+}
+
+.gr-node--dimmed {
+  opacity: 0.06;
+  pointer-events: none;
+}
+
+.gr-edge--dimmed {
+  opacity: 0.03;
+}
+
+/* Labels */
+
+.gr-node-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+  text-anchor: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gr-node--binary-main .gr-node-label,
+.gr-node--binary-app .gr-node-label,
+.gr-node--binary-framework .gr-node-label,
+.gr-node--binary-extension .gr-node-label,
+.gr-node--binary-object .gr-node-label,
+.gr-node--binary-tweak .gr-node-label {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gr-node--selected .gr-node-label {
+  fill: var(--text);
+}

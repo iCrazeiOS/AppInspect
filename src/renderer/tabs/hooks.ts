@@ -3,112 +3,45 @@
  * Shows hook framework, target bundles, and hooked classes.
  */
 
-import { EmptyState } from "../components";
-import { formatCount } from "../utils/format";
+import type { HookInfo } from "../../shared/types";
+import { buildBadge, buildCard, buildEmptyState, buildKV, buildTag, buildTagList, type Tone } from "../components";
+import { el } from "../utils/dom";
+import { countTitle } from "../utils/format";
 
-interface HookInfo {
-	frameworks: string[];
-	targetBundles: string[];
-	hookedClasses: string[];
-	hookSymbols: string[];
-}
-
-export function renderHooks(container: HTMLElement, data: unknown): void {
+export function renderHooks(container: HTMLElement, hooks: HookInfo | null): void {
 	container.innerHTML = "";
 
-	const hooks = data as HookInfo | null;
-
 	if (!hooks || (!hooks.frameworks?.length && !hooks.hookedClasses?.length)) {
-		const empty = new EmptyState({
-			icon: "\u{1F517}",
-			message: "No hooks detected in this binary."
-		});
-		empty.mount(container);
+		container.appendChild(buildEmptyState({ icon: "\u{1F517}", message: "No hooks detected in this binary." }));
 		return;
 	}
 
-	const wrapper = document.createElement("div");
-	wrapper.className = "hooks-tab";
-	wrapper.style.cssText = "display:flex;flex-direction:column;height:100%;min-height:0;";
+	const buildTags = (names: string[], tone: Tone) => buildTagList(...names.map((name) => buildTag(name, tone)));
+	const hookSymbols = [...new Set(hooks.hookSymbols)];
 
-	// ── Summary bar ──
-	const summary = document.createElement("div");
-	summary.className = "hooks-summary";
-
-	if (hooks.frameworks.length) {
-		const chip = document.createElement("span");
-		chip.className = "hooks-chip hooks-chip--framework";
-		chip.textContent = hooks.frameworks.join(", ");
-		summary.appendChild(chip);
+	const summary: HTMLElement[] = [];
+	if (hooks.frameworks.length > 0) {
+		summary.push(
+			buildKV("Framework", buildTagList(...hooks.frameworks.map((framework) => buildBadge(framework, "purple"))))
+		);
 	}
-
-	if (hooks.targetBundles.length) {
-		for (const bundle of hooks.targetBundles) {
-			const chip = document.createElement("span");
-			chip.className = "hooks-chip hooks-chip--bundle";
-			chip.textContent = bundle;
-			summary.appendChild(chip);
-		}
+	if (hooks.targetBundles.length > 0) {
+		summary.push(buildKV("Target bundles", buildTags(hooks.targetBundles, "green")));
 	}
+	summary.push(el("p", "note", "Hook details may be inaccurate. Accurate resolution requires disassembly."));
 
-	if (hooks.hookedClasses.length) {
-		const info = document.createElement("span");
-		info.className = "hooks-stat";
-		info.textContent = formatCount(hooks.hookedClasses.length, "hooked class", "hooked classes");
-		summary.appendChild(info);
+	const wrapper = el("div", "tab-view");
+	wrapper.appendChild(buildCard("Hook summary", ...summary));
+	if (hooks.hookedClasses.length > 0) {
+		wrapper.appendChild(
+			buildCard(
+				countTitle(hooks.hookedClasses.length, "Hooked class", "Hooked classes"),
+				buildTags(hooks.hookedClasses, "purple")
+			)
+		);
 	}
-
-	wrapper.appendChild(summary);
-
-	// ── Accuracy note ──
-	const note = document.createElement("p");
-	note.className = "hooks-note";
-	note.textContent = "Hook details may be inaccurate. Accurate resolution requires disassembly.";
-	wrapper.appendChild(note);
-
-	// ── Hook symbols ──
-	if (hooks.hookSymbols.length) {
-		const section = document.createElement("div");
-		section.className = "hooks-class-list";
-
-		const title = document.createElement("h3");
-		title.className = "hooks-section-title";
-		title.textContent = "Hook symbols";
-		section.appendChild(title);
-
-		const grid = document.createElement("div");
-		grid.className = "hooks-class-grid";
-		for (const sym of [...new Set(hooks.hookSymbols)]) {
-			const tag = document.createElement("span");
-			tag.className = "ov-hook-class-tag";
-			tag.textContent = sym;
-			grid.appendChild(tag);
-		}
-		section.appendChild(grid);
-		wrapper.appendChild(section);
+	if (hookSymbols.length > 0) {
+		wrapper.appendChild(buildCard(countTitle(hookSymbols.length, "Hook symbol"), buildTags(hookSymbols, "purple")));
 	}
-
-	// ── Hooked classes ──
-	if (hooks.hookedClasses.length) {
-		const section = document.createElement("div");
-		section.className = "hooks-class-list";
-
-		const title = document.createElement("h3");
-		title.className = "hooks-section-title";
-		title.textContent = "Hooked classes";
-		section.appendChild(title);
-
-		const grid = document.createElement("div");
-		grid.className = "hooks-class-grid";
-		for (const cls of hooks.hookedClasses) {
-			const tag = document.createElement("span");
-			tag.className = "ov-hook-class-tag";
-			tag.textContent = cls;
-			grid.appendChild(tag);
-		}
-		section.appendChild(grid);
-		wrapper.appendChild(section);
-	}
-
 	container.appendChild(wrapper);
 }

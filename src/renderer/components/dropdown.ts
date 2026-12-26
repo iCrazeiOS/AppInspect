@@ -4,6 +4,16 @@
  * `dataset.meta` shows a right-aligned label such as a size or count.
  */
 
+import { el } from "../utils/dom";
+import { caret } from "./elements";
+
+let openDropdown: Dropdown | null = null;
+
+/** Close the open dropdown, if any, as when its tab is switched away from. */
+export function closeDropdown(): void {
+	openDropdown?.close();
+}
+
 export class Dropdown {
 	readonly trigger: HTMLButtonElement;
 	private readonly select: HTMLSelectElement;
@@ -13,10 +23,9 @@ export class Dropdown {
 	constructor(select: HTMLSelectElement) {
 		this.select = select;
 
-		const trigger = document.createElement("button");
+		const trigger = el("button", "dropdown-trigger");
 		trigger.type = "button";
 		if (select.id) trigger.id = `${select.id}-trigger`;
-		trigger.className = "dropdown-trigger";
 		trigger.setAttribute("aria-haspopup", "listbox");
 		trigger.setAttribute("aria-expanded", "false");
 		const ariaLabel = select.getAttribute("aria-label");
@@ -76,6 +85,7 @@ export class Dropdown {
 		const hadFocus = this.menu.contains(document.activeElement);
 		this.menu.remove();
 		this.menu = null;
+		openDropdown = null;
 		this.trigger.setAttribute("aria-expanded", "false");
 		document.removeEventListener("mousedown", this.onDocumentMouseDown);
 		window.removeEventListener("resize", this.onWindowResize);
@@ -86,24 +96,14 @@ export class Dropdown {
 		const option = this.select.selectedOptions[0];
 		this.trigger.replaceChildren();
 
-		const label = document.createElement("span");
-		label.className = "dropdown-trigger-label";
-		label.textContent = option?.textContent ?? "";
-		this.trigger.appendChild(label);
-
+		const caretEl = el("span", "menu-item-meta", caret(true));
+		caretEl.setAttribute("aria-hidden", "true");
 		const meta = option?.dataset.meta;
-		if (meta) {
-			const metaEl = document.createElement("span");
-			metaEl.className = "dropdown-trigger-meta";
-			metaEl.textContent = meta;
-			this.trigger.appendChild(metaEl);
-		}
-
-		const caret = document.createElement("span");
-		caret.className = "dropdown-trigger-caret";
-		caret.textContent = "\u25BE";
-		caret.setAttribute("aria-hidden", "true");
-		this.trigger.appendChild(caret);
+		this.trigger.append(
+			el("span", "dropdown-trigger-label", option?.textContent ?? ""),
+			...(meta ? [el("span", "menu-item-meta", meta)] : []),
+			caretEl
+		);
 
 		this.trigger.title = option ? [option.textContent, meta].filter(Boolean).join(" \u2014 ") : "";
 	}
@@ -111,8 +111,7 @@ export class Dropdown {
 	private open(): void {
 		if (this.disabledState || this.menu || this.select.options.length === 0) return;
 
-		const menu = document.createElement("div");
-		menu.className = "dropdown-menu";
+		const menu = el("div", "menu");
 		menu.setAttribute("role", "listbox");
 		if (this.trigger.id) {
 			menu.id = `${this.trigger.id}-menu`;
@@ -120,24 +119,15 @@ export class Dropdown {
 		}
 
 		for (const option of Array.from(this.select.options)) {
-			const item = document.createElement("button");
+			const item = el("button", "menu-item");
 			item.type = "button";
-			item.className = "dropdown-item";
 			item.setAttribute("role", "option");
 			const selected = option.value === this.select.value;
 			item.setAttribute("aria-selected", String(selected));
-			if (selected) item.classList.add("dropdown-item--selected");
+			if (selected) item.classList.add("menu-item--selected");
 
-			const label = document.createElement("span");
-			label.className = "dropdown-item-label";
-			label.textContent = option.textContent ?? "";
-			item.appendChild(label);
-			if (option.dataset.meta) {
-				const meta = document.createElement("span");
-				meta.className = "dropdown-item-meta";
-				meta.textContent = option.dataset.meta;
-				item.appendChild(meta);
-			}
+			item.appendChild(el("span", "menu-item-label", option.textContent ?? ""));
+			if (option.dataset.meta) item.appendChild(el("span", "menu-item-meta", option.dataset.meta));
 			item.title = [option.textContent, option.dataset.meta].filter(Boolean).join(" \u2014 ");
 
 			item.addEventListener("click", () => {
@@ -155,6 +145,7 @@ export class Dropdown {
 		menu.addEventListener("keydown", (e) => this.onMenuKeyDown(e, menu));
 
 		this.menu = menu;
+		openDropdown = this;
 		document.body.appendChild(menu);
 
 		const rect = this.trigger.getBoundingClientRect();
@@ -172,14 +163,14 @@ export class Dropdown {
 		window.addEventListener("resize", this.onWindowResize);
 
 		const active =
-			menu.querySelector<HTMLButtonElement>(".dropdown-item--selected") ??
-			menu.querySelector<HTMLButtonElement>(".dropdown-item");
+			menu.querySelector<HTMLButtonElement>(".menu-item--selected") ??
+			menu.querySelector<HTMLButtonElement>(".menu-item");
 		active?.focus({ preventScroll: true });
 		active?.scrollIntoView({ block: "nearest" });
 	}
 
 	private onMenuKeyDown(e: KeyboardEvent, menu: HTMLElement): void {
-		const items = Array.from(menu.querySelectorAll<HTMLButtonElement>(".dropdown-item"));
+		const items = Array.from(menu.querySelectorAll<HTMLButtonElement>(".menu-item"));
 		const current = items.indexOf(document.activeElement as HTMLButtonElement);
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();

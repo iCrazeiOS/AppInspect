@@ -1,236 +1,94 @@
 /**
- * Symbols tab: displays symbol table entries with virtual scrolling,
- * search filtering (with regex toggle), and type filter buttons.
+ * Symbols tab: displays symbol table entries with search and a filter by type.
  */
 
-import type { Column } from "../components";
-import { DataTable, SearchBar } from "../components";
+import type { SymbolEntry } from "../../shared/types";
+import { type Column, type FilterChip, FilterChips, SearchTable } from "../components";
 import { announce, takePendingTarget } from "../navigation";
-import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
-import {
-	addAllBinariesToggle,
-	binaryTypeBadge,
-	createCrossBinaryHint,
-	createCrossBinaryState,
-	doCrossBinarySearch,
-	updateCrossBinaryHint
-} from "../utils/cross-binary-search";
-import { plural } from "../utils/format";
-import { compileSearchMatcher } from "../utils/search-matcher";
+import { el } from "../utils/dom";
+import { binaryLabel } from "../utils/format";
 
-interface SymbolEntry {
-	name: string;
-	demangled?: string;
-	type: "exported" | "imported" | "local";
-	/** Decimal string when too large for a safe integer. */
-	address: string | number;
-}
+type TypeFilter = "all" | SymbolEntry["type"];
 
-const COLUMNS: Column[] = [
-	{ key: "name", label: "Symbol name" },
-	{ key: "type", label: "Type", width: "120px" },
-	{ key: "addressHex", label: "Address", width: "140px" }
+const TYPE_FILTERS: FilterChip<TypeFilter>[] = [
+	{ value: "all", label: "All" },
+	{ value: "exported", label: "Exported", tone: "green", mark: "\u25CF" },
+	{ value: "imported", label: "Imported", tone: "accent", mark: "\u25CF" },
+	{ value: "local", label: "Local", mark: "\u25CF" }
 ];
 
-type TypeFilter = "all" | "exported" | "imported" | "local";
-
-const CROSS_BINARY_COLUMNS: Column[] = [
-	{ key: "name", label: "Symbol name" },
-	{ key: "type", label: "Type", width: "120px" },
-	{ key: "binary", label: "Binary", width: "280px" }
-];
+const NAME_COLUMN: Column = { key: "name", label: "Symbol name" };
+const TYPE_COLUMN: Column = { key: "type", label: "Type", width: "120px" };
 
 export function renderSymbols(
 	container: HTMLElement,
-	data: unknown,
+	entries: SymbolEntry[],
 	binaryCount: number = 1,
 	sessionId: string = ""
 ): void {
 	container.innerHTML = "";
 
-	const entries = (Array.isArray(data) ? data : []) as SymbolEntry[];
-
-	// Convert raw entries to table row format
-	const rows = entries.map((e) => ({
-		name: e.demangled ?? e.name ?? "",
-		nameRaw: e.name ?? "",
-		type: e.type ?? "local",
-		addressHex: `0x${BigInt(e.address).toString(16).padStart(8, "0")}`
-	}));
-
-	// ── Wrapper ──
-	const wrapper = document.createElement("div");
-	wrapper.className = "symbols-tab";
-	wrapper.style.cssText = "display:flex;flex-direction:column;height:100%;min-height:0;";
-
-	// ── Cross-binary state ──
-	const xbin = createCrossBinaryState();
-
-	// ── Search bar ──
-	let searchTerm = "";
-	let searchRegex = false;
-	let searchCase = false;
-
-	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
-		if (xbin.active) {
-			doCrossBinarySearch(sessionId, term, "symbols", xbin, applyCrossBinaryResults, isRegex, caseSensitive);
-			return;
+	let activeType = getTabState<TypeFilter>(sessionId, "symbols", "type") ?? "all";
+	const chips = new FilterChips(
+		TYPE_FILTERS,
+		(type) => type === activeType,
+		(type) => {
+			setType(type);
+			table.applyFilters();
 		}
-		searchTerm = term;
-		searchRegex = isRegex;
-		searchCase = caseSensitive;
-		saveSearchState(sessionId, "symbols", term, isRegex, caseSensitive);
-		applyFilters();
-	});
-	searchBar.mount(wrapper);
-	registerSearchBar(sessionId, "symbols", searchBar);
-	searchBar.onEscape = () => table.focus();
+	);
 
-	addAllBinariesToggle(searchBar, binaryCount, xbin, () => {
-		if (!xbin.active) {
-			// Switching back to local mode — restore original columns/data
-			table.setColumns(COLUMNS);
-			table.setStorageKey("cols:symbols");
-			table.setData(rows);
-			applyFilters();
-		}
-		const t = searchBar.getValue();
-		searchBar.setValue(t, searchBar.isRegexMode(), searchBar.isCaseSensitive());
+	function setType(type: TypeFilter): void {
+		activeType = type;
+		setTabState(sessionId, "symbols", "type", type);
+	}
+
+	const table = new SearchTable({
+		sessionId,
+		section: "symbols",
+		binaryCount,
+		nouns: ["symbol", "symbols"],
+		view: {
+			columns: [NAME_COLUMN, TYPE_COLUMN, { key: "addressHex", label: "Address", width: "140px" }],
+			storageKey: "cols:symbols",
+			rows: entries.map(({ name, demangled, type, address }) => ({
+				name: demangled ?? name,
+				nameRaw: name,
+				type,
+				addressHex: `0x${BigInt(address).toString(16).padStart(8, "0")}`
+			})),
+			searchKeys: ["name", "nameRaw"]
+		},
+		crossView: {
+			columns: [NAME_COLUMN, TYPE_COLUMN, { key: "binary", label: "Binary", width: "280px" }],
+			toRow: ({ match, symbolType, binaryName, binaryType }) => ({
+				name: match,
+				type: symbolType ?? "local",
+				binary: binaryLabel(binaryName, binaryType)
+			})
+		},
+		filters: chips.element,
+		isShown: (row) => activeType === "all" || row.type === activeType
 	});
 
-	// ── Type filter buttons ──
-	const savedType = getTabState<TypeFilter>(sessionId, "symbols", "type");
-	let activeType: TypeFilter = savedType ?? "all";
-
-	const filterBar = document.createElement("div");
-	filterBar.className = "filter-chip-bar";
-
-	const typeOptions: { label: string; value: TypeFilter }[] = [
-		{ label: "All", value: "all" },
-		{ label: "Exported", value: "exported" },
-		{ label: "Imported", value: "imported" },
-		{ label: "Local", value: "local" }
-	];
-
-	const typeButtons = new Map<TypeFilter, HTMLButtonElement>();
-
-	for (const opt of typeOptions) {
-		const btn = document.createElement("button");
-		btn.className = `filter-chip${opt.value === activeType ? " filter-chip--active" : ""}`;
-		btn.textContent = opt.label;
-
-		// Add badge color indicator
-		if (opt.value !== "all") {
-			const dot = document.createElement("span");
-			dot.className = `sym-badge sym-badge--${opt.value}`;
-			btn.prepend(dot);
-		}
-
-		btn.addEventListener("click", () => {
-			activeType = opt.value;
-			setTabState(sessionId, "symbols", "type", activeType);
-			for (const [val, b] of typeButtons) {
-				b.classList.toggle("filter-chip--active", val === activeType);
-			}
-			if (xbin.active) {
-				table.setFilter(activeType === "all" ? null : (row) => row.type === activeType);
-				updateCount();
-			} else {
-				applyFilters();
-			}
-		});
-
-		typeButtons.set(opt.value, btn);
-		filterBar.appendChild(btn);
-	}
-
-	wrapper.appendChild(filterBar);
-
-	// ── Data table ──
-	const tableWrap = document.createElement("div");
-	tableWrap.style.cssText = "flex:1;min-height:0;overflow:hidden;";
-	wrapper.appendChild(tableWrap);
-
-	const table = new DataTable(COLUMNS, 28);
-	table.setStorageKey("cols:symbols");
-	table.mount(tableWrap);
-
-	// ── Cross-binary "show all" hint ──
-	const xbinHint = createCrossBinaryHint(tableWrap);
-
-	function applyCrossBinaryResults(): void {
-		const xrows = xbin.results.map((r) => ({
-			name: r.match,
-			type: r.symbolType ?? "local",
-			binary: `${r.binaryName}  [${binaryTypeBadge(r.binaryType)}]`
-		}));
-		table.setColumns(CROSS_BINARY_COLUMNS);
-		table.setStorageKey("cols:symbols:xbin");
-		table.setData(xrows);
-		table.setFilter(activeType === "all" ? null : (row) => row.type === activeType);
-		updateCount();
-	}
-
-	function updateCount(): void {
-		const shown = table.filteredCount;
-		const total = table.totalCount;
-		searchBar.updateCount(shown, total, plural(total, "symbol"));
-		updateCrossBinaryHint(sessionId, xbinHint, xbin, searchBar.getValue(), "symbols", applyCrossBinaryResults);
-	}
-
-	function applyFilters(): void {
-		// No term or an invalid pattern leaves rows unfiltered by search.
-		const matches = compileSearchMatcher(searchTerm, searchRegex, searchCase);
-		table.setFilter((row) => {
-			// Type filter
-			if (activeType !== "all" && row.type !== activeType) return false;
-
-			// Text/regex filter — match the displayed and raw name
-			if (!matches) return true;
-			return matches(String(row.name ?? "")) || matches(String(row.nameRaw ?? ""));
-		});
-		updateCount();
-	}
-
-	// Append to DOM first so the table has real dimensions for virtual scrolling
+	const wrapper = el("div", "tab-view tab-view--fill");
+	wrapper.appendChild(table.element);
 	container.appendChild(wrapper);
-	table.setData(rows);
-
-	// Restore saved search state (must happen after table is created)
-	const savedState = getSearchState(sessionId, "symbols");
-	if (savedState?.term || savedState?.caseSensitive) {
-		searchBar.setValue(savedState.term, savedState.isRegex, savedState.caseSensitive);
-	}
-
-	if (activeType !== "all") applyFilters();
-
-	updateCount();
 
 	// ── Cross-tab jump from a Security finding ──
 	const target = takePendingTarget(sessionId, "symbols");
 	if (target?.kind === "symbol") {
-		const name = target.name;
-
+		const { name } = target;
 		// A persisted type filter would hide the target row.
-		if (activeType !== "all") {
-			activeType = "all";
-			setTabState(sessionId, "symbols", "type", activeType);
-			for (const [value, btn] of typeButtons) {
-				btn.classList.toggle("filter-chip--active", value === activeType);
-			}
-			applyFilters();
-		}
-
-		// setValue re-emits onFilter, so the term is applied and persisted.
-		searchBar.setValue(name, false);
+		setType("all");
+		chips.refresh();
+		table.setSearch(name);
 		requestAnimationFrame(() => {
-			const found = table.selectRowWhere((r) => r.name === name || r.nameRaw === name);
-			if (found) {
-				table.focus();
+			if (table.jumpTo((row) => row.name === name || row.nameRaw === name)) {
 				announce("Opened symbol in Symbols");
 			} else {
-				searchBar.focus();
+				table.searchBar.focus();
 				announce("Symbol not found");
 			}
 		});

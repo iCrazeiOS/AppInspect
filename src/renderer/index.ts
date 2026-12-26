@@ -10,7 +10,7 @@ import {
 	type SectionName
 } from "../shared/ipc-types";
 import type { BinaryInfo, StringEntry } from "../shared/types";
-import { Dropdown } from "./components";
+import { buildLoading, closeDropdown, Dropdown } from "./components";
 import { showToast } from "./components/toast";
 import {
 	addFileTab as addFileTabToBar,
@@ -57,9 +57,8 @@ import { cleanupSizeSession, renderSize } from "./tabs/size";
 import { renderStrings, type StringsView } from "./tabs/strings";
 import { renderSwift } from "./tabs/swift";
 import { renderSymbols } from "./tabs/symbols";
-import { binaryTypeBadge } from "./utils/cross-binary-search";
 import { isSectionExported, setSectionExported } from "./utils/export-selection";
-import { formatCount, formatSize } from "./utils/format";
+import { binaryLabel, formatCount, formatSize } from "./utils/format";
 import { CPU_TYPE_NAMES, cpuSubtypeName } from "./utils/macho";
 
 // ── Types ──
@@ -71,7 +70,7 @@ const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel)
 const dropOverlay = $<HTMLDivElement>("#drop-overlay");
 const emptyState = $<HTMLDivElement>("#empty-state");
 const loadingBar = $<HTMLDivElement>("#loading-bar");
-const loadingBarFill = $<HTMLDivElement>("#loading-bar .loading-bar-fill");
+const loadingBarFill = $<HTMLDivElement>("#loading-bar-fill");
 const loadingScreen = $<HTMLDivElement>("#loading-screen");
 const loadingScreenPhase = $<HTMLDivElement>("#loading-screen-phase");
 const loadingScreenPercent = $<HTMLDivElement>("#loading-screen-percent");
@@ -186,19 +185,9 @@ function focusTabContent(tabId: string): boolean {
 	const panel = document.getElementById(`tab-${tabId}`);
 	if (!panel) return false;
 
-	const dt = panel.querySelector<HTMLElement>(".dt-scroll");
-	if (dt) {
-		dt.focus();
-		return true;
-	}
-
-	const list = panel.querySelector<HTMLElement>(".cls-scroll, .vl-scroll");
-	if (list) {
-		list.focus();
-		return true;
-	}
-
-	return false;
+	const list = panel.querySelector<HTMLElement>(".vl-scroll");
+	list?.focus();
+	return list !== null;
 }
 
 // ── Sidebar keyboard navigation ──
@@ -302,7 +291,7 @@ function updateTabsForResult(result: AnalysisSummary): void {
 	tabButtons.forEach((btn) => {
 		const tabId = btn.dataset.tab;
 		if (!tabId || ALWAYS_SHOWN_TABS.has(tabId)) return;
-		btn.classList.toggle("hidden", !result.availableSections[sectionNameForTab(tabId)]);
+		btn.classList.toggle("hidden", !result.availableSections[tabId as SectionName]);
 	});
 }
 
@@ -326,14 +315,14 @@ function updateEncryptionBanner(): void {
 			banner.id = "encryption-banner";
 			banner.className = "encryption-banner";
 			banner.innerHTML =
-				'<span class="encryption-banner-icon">\u26A0</span>' +
-				'<span class="encryption-banner-text">This binary is FairPlay encrypted. Strings, Objective-C classes and Swift metadata are unavailable because their data lives in the encrypted __TEXT region. Use a decrypted IPA for full analysis.</span>' +
-				'<button class="encryption-banner-close">\u00D7</button>';
+				"<span>\u26A0</span>" +
+				"<span>This binary is FairPlay encrypted. Strings, Objective-C classes and Swift metadata are unavailable because their data lives in the encrypted __TEXT region. Use a decrypted IPA for full analysis.</span>" +
+				'<button class="close-btn spacer" title="Dismiss">\u00D7</button>';
 			const mainContent = document.getElementById("main-content");
 			if (mainContent && tabContent) {
 				mainContent.insertBefore(banner, tabContent);
 			}
-			banner.querySelector(".encryption-banner-close")!.addEventListener("click", () => {
+			banner.querySelector(".close-btn")!.addEventListener("click", () => {
 				const activeTab = getActiveFileTab();
 				if (activeTab) activeTab.encryptionBannerDismissed = true;
 				updateEncryptionBanner();
@@ -351,17 +340,7 @@ function updateEncryptionBanner(): void {
 // keeps its own scroll offsets and restores them when the tab is shown again.
 
 /** Scrollable containers a tab may use. "" is the panel itself. */
-const SCROLL_SELECTORS: string[] = [
-	"",
-	".dt-scroll",
-	".cls-scroll",
-	".cls-method-scroll",
-	".cls-proto-list",
-	".hv-content",
-	".vl-scroll",
-	// The file browser scrolls its tree internally, not the tab panel.
-	".fb-tree"
-];
+const SCROLL_SELECTORS: string[] = ["", ".vl-scroll", ".detail", ".hv-content", ".fb-tree"];
 
 function scrollerFor(panel: HTMLElement, selector: string): HTMLElement | null {
 	return selector === "" ? panel : panel.querySelector<HTMLElement>(selector);
@@ -399,6 +378,7 @@ function restoreScroll(tab: FileTabState, tabId: string): void {
 
 // ── Section tab switching ──
 async function switchSectionTab(tabId: string): Promise<void> {
+	closeDropdown();
 	// A tab hidden by the current result (e.g. Electron for a native app)
 	// would leave an empty panel, so fall back to the always-visible Overview.
 	const requested = Array.from(tabButtons).find((btn) => btn.dataset.tab === tabId);
@@ -521,11 +501,9 @@ function updateSectionTabLoading(): void {
 	}
 
 	if (!overlay) {
-		overlay = document.createElement("div");
+		overlay = buildLoading("Loading\u2026");
 		overlay.id = "tab-loading-overlay";
-		overlay.className = "tab-loading-overlay";
-		overlay.innerHTML =
-			'<div class="ld-root"><div class="ld-spinner"></div><div class="ld-phase">Loading\u2026</div></div>';
+		overlay.classList.add("loading-overlay");
 		tabContent.appendChild(overlay);
 	}
 }
@@ -545,11 +523,6 @@ const stringsViews = new Map<string, StringsView>();
 /** Strings tabs waiting for their first snapshot; updates that arrive meanwhile are buffered. */
 const loadingStrings = new Set<string>();
 const pendingStringEntries = new Map<string, Map<string, StringEntry>>();
-
-function sectionNameForTab(tabId: string): SectionName {
-	// The sidebar uses the legacy "infoplist" id while the section name is "infoPlist"
-	return tabId === "infoplist" ? "infoPlist" : (tabId as SectionName);
-}
 
 function updateDeferredBanner(): void {
 	const tab = getActiveFileTab();
@@ -642,7 +615,7 @@ async function reloadSectionTab(tab: FileTabState, tabId: string): Promise<void>
 	if (!panel) return;
 	const result = tab.analysisResult;
 	try {
-		const sectionData = await window.api.getSectionData(tab.sessionId, sectionNameForTab(tabId));
+		const sectionData = await window.api.getSectionData(tab.sessionId, tabId as SectionName);
 		if (!sectionData || getFileTab(tab.sessionId) !== tab || tab.analysisResult !== result) return;
 		const isCurrent = activeFileTabId === tab.sessionId && tab.currentSectionTab === tabId;
 		if (isCurrent) saveActiveScroll();
@@ -680,10 +653,10 @@ function updateDeferredOverlays(data: DeferredProgressPayload): void {
 	if (!tab || tab.sessionId !== data.sessionId) return;
 	const percent = Math.max(0, Math.min(100, Math.round(data.percent)));
 	if (tab.switchingBinary) {
-		const label = document.querySelector<HTMLElement>("#binary-loading-overlay .binary-loading-text");
+		const label = document.querySelector<HTMLElement>("#binary-loading-overlay .loading-text");
 		if (label) label.textContent = `${data.phase} ${percent}%`;
 	}
-	const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .ld-phase");
+	const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .loading-text");
 	if (overlayPhase) overlayPhase.textContent = `${data.phase} ${percent}%`;
 }
 
@@ -720,7 +693,7 @@ async function loadTabData(tabId: string): Promise<void> {
 	const panel = document.getElementById(`tab-${tabId}`);
 	if (panel) panel.innerHTML = "";
 
-	const section = sectionNameForTab(tabId);
+	const section = tabId as SectionName;
 	if (section === "strings") {
 		stringsViews.delete(tab.sessionId);
 		loadingStrings.add(tab.sessionId);
@@ -797,7 +770,7 @@ function populateBinarySelector(binaries: BinaryInfo[]): void {
 		const bin = binaries[i]!;
 		const opt = document.createElement("option");
 		opt.value = String(i);
-		opt.textContent = `${bin.name}  [${binaryTypeBadge(bin.type)}]`;
+		opt.textContent = binaryLabel(bin.name, bin.type);
 		opt.dataset.meta = formatSize(bin.size);
 		binaryDropdown.appendChild(opt);
 	}
@@ -829,20 +802,12 @@ function updateBinarySwitchLoading(): void {
 		archSelect.value = String(tab.currentArchIndex);
 	}
 
-	let overlay = document.getElementById("binary-loading-overlay");
-	if (switching) {
-		if (!overlay) {
-			overlay = document.createElement("div");
-			overlay.id = "binary-loading-overlay";
-			overlay.className = "binary-loading-overlay";
-			overlay.innerHTML =
-				'<div class="binary-loading-inner"><div class="ld-spinner"></div><span class="binary-loading-text">Switching binary...</span></div>';
-			tabContent.appendChild(overlay);
-		}
-		overlay.classList.remove("hidden");
-	} else if (overlay) {
-		overlay.classList.add("hidden");
-	}
+	document.getElementById("binary-loading-overlay")?.remove();
+	if (!switching) return;
+	const overlay = buildLoading("Switching binary\u2026");
+	overlay.id = "binary-loading-overlay";
+	overlay.classList.add("loading-overlay", "loading-overlay--dim");
+	tabContent.appendChild(overlay);
 }
 
 function setBinarySwitching(tab: FileTabState, switching: boolean): void {
@@ -1085,6 +1050,7 @@ function hideFileControls(): void {
 
 function switchFileTab(sessionId: string): void {
 	if (sessionId === activeFileTabId) return;
+	closeDropdown();
 
 	// Preserve the outgoing file tab's scroll and rendered DOM.
 	saveActiveScroll();
@@ -1097,7 +1063,7 @@ function switchFileTab(sessionId: string): void {
 	if (tab.appState === "loading") {
 		setGlobalState("loading");
 		const progress = tabLoadProgress.get(sessionId);
-		setLoadingPhase(progress?.phase ?? "Starting analysis...", progress?.percent ?? 0);
+		setLoadingPhase(progress?.phase ?? "Starting analysis\u2026", progress?.percent ?? 0);
 		hideFileControls();
 	} else if (tab.appState === "content" && tab.analysisResult) {
 		setGlobalState("content");
@@ -1216,8 +1182,8 @@ async function startAnalysis(filePath: string): Promise<void> {
 	updateEncryptionBanner();
 
 	setGlobalState("loading");
-	setLoadingPhase("Starting analysis...", 0);
-	tabLoadProgress.set(filePath, { phase: "Starting analysis...", percent: 0 });
+	setLoadingPhase("Starting analysis\u2026", 0);
+	tabLoadProgress.set(filePath, { phase: "Starting analysis\u2026", percent: 0 });
 
 	hideFileControls();
 
@@ -1389,10 +1355,10 @@ window.api.onProgress((data) => {
 		const activeTab = getActiveFileTab();
 		const percent = Math.max(0, Math.min(100, Math.round(data.percent)));
 		if (activeTab?.switchingBinary) {
-			const label = document.querySelector<HTMLElement>("#binary-loading-overlay .binary-loading-text");
+			const label = document.querySelector<HTMLElement>("#binary-loading-overlay .loading-text");
 			if (label) label.textContent = `${data.phase} ${percent}%`;
 		}
-		const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .ld-phase");
+		const overlayPhase = document.querySelector<HTMLElement>("#tab-loading-overlay .loading-text");
 		if (overlayPhase) overlayPhase.textContent = `${data.phase} ${percent}%`;
 	}
 });
@@ -1440,7 +1406,7 @@ function updateExportVisibility(visible: boolean): void {
 /** Sections of the open file that can be exported, in sidebar order. Hex and Compare have no section. */
 function getExportableSections(): { section: SectionName; label: string }[] {
 	return Array.from(tabButtons).flatMap((btn) => {
-		const section = SECTION_NAMES.find((name) => name.toLowerCase() === btn.dataset.tab);
+		const section = SECTION_NAMES.find((name) => name === btn.dataset.tab);
 		return section && !btn.classList.contains("hidden") ? [{ section, label: btn.textContent!.trim() }] : [];
 	});
 }

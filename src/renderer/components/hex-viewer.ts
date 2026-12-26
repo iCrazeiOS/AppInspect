@@ -5,6 +5,9 @@
 
 import { el } from "../utils/dom";
 import { formatSize } from "../utils/format";
+import { Dropdown } from "./dropdown";
+import { buildButton } from "./elements";
+import { buildSearchToggle } from "./search-bar";
 
 export interface HexRegion {
 	label: string;
@@ -12,22 +15,20 @@ export interface HexRegion {
 	size: number;
 }
 
-export interface HexViewerOptions {
+interface HexViewerOptions {
 	sessionId: string;
 	/** File offset of the region (segment fileoff or section offset) */
 	regionOffset: number;
 	/** Size of the region in bytes */
 	regionSize: number;
-	/** Display label (e.g. segment/section name) */
-	label: string;
-	/** Named sub-regions to show in the label as the user scrolls (e.g. segments) */
+	/** Named sub-regions, to show which one is scrolled to */
 	regions?: HexRegion[];
-	/** All selectable regions for the picker dropdown */
-	allRegions?: { label: string; offset: number; size: number }[];
-	/** Index of the currently active region in allRegions */
-	currentRegionIndex?: number;
-	/** Called when the user picks a different region from the dropdown */
-	onRegionChange?: (index: number) => void;
+	/** Regions to pick from */
+	allRegions: HexRegion[];
+	/** Index in allRegions of the region shown */
+	currentRegionIndex: number;
+	/** Called when the user picks a different region */
+	onRegionChange: (index: number) => void;
 }
 
 const DEFAULT_BYTES_PER_ROW = 16;
@@ -80,10 +81,11 @@ export class HexViewer {
 	private rowContainer: HTMLElement | null = null;
 	private headerWrap: HTMLElement | null = null;
 	private matchInfoEl: HTMLElement | null = null;
-	private matchNavBtns: HTMLElement[] = [];
-	private labelEl: HTMLElement | null = null;
-	private dropdown: HTMLElement | null = null;
-	private boundCloseDropdown: (e: MouseEvent) => void;
+	private matchNavBtns: HTMLButtonElement[] = [];
+	private readonly searchInput = el("input", "sb-input mono");
+	/** Names the segment or section that is scrolled to. */
+	private readonly positionEl = el("span", "note mono");
+	private regionDropdown: Dropdown | null = null;
 	private opts: HexViewerOptions;
 
 	private bytesPerRow = DEFAULT_BYTES_PER_ROW;
@@ -122,40 +124,28 @@ export class HexViewer {
 		this.totalRows = Math.ceil(opts.regionSize / DEFAULT_BYTES_PER_ROW);
 		this.boundOnScroll = this.onScroll.bind(this);
 		this.boundOnWheel = this.onWheel.bind(this);
-		this.boundCloseDropdown = (e: MouseEvent) => {
-			if (
-				this.dropdown &&
-				!this.dropdown.contains(e.target as Node) &&
-				!this.labelEl?.contains(e.target as Node)
-			) {
-				this.closeDropdown();
-			}
-		};
 	}
 
 	mount(container: HTMLElement): void {
-		this.root = el("div", "hv-root");
-		this.root.appendChild(this.buildToolbar());
-		this.root.appendChild(this.buildSearchBar());
+		this.root = el("div", "fill");
+		const frame = el("div", "hv-frame");
 
 		// Header wrap — rebuilt when bytesPerRow changes
-		this.headerWrap = el("div", "hv-header-wrap");
+		this.headerWrap = el("div");
 		this.headerWrap.appendChild(this.buildHeader());
-		this.root.appendChild(this.headerWrap);
 
 		// Virtual scroll container
 		this.scrollContainer = el("div", "hv-content");
-		this.spacer = el("div", "hv-spacer");
+		this.spacer = el("div");
 		this.updateSpacerHeight();
 		this.rowContainer = el("div", "hv-rows");
 		this.scrollContainer.appendChild(this.spacer);
 		this.scrollContainer.appendChild(this.rowContainer);
 		this.scrollContainer.addEventListener("scroll", this.boundOnScroll);
 		this.scrollContainer.addEventListener("wheel", this.boundOnWheel, { passive: false });
-		this.root.appendChild(this.scrollContainer);
-
-		container.innerHTML = "";
-		container.appendChild(this.root);
+		frame.append(this.headerWrap, this.scrollContainer);
+		this.root.append(this.buildToolbar(), this.buildSearchBar(), frame);
+		container.replaceChildren(this.root);
 
 		// Measure available width and pick optimal bytes per row
 		this.measureAndResize();
@@ -171,7 +161,7 @@ export class HexViewer {
 		if (this.searchDebounceTimer) clearTimeout(this.searchDebounceTimer);
 		if (this.rafId) cancelAnimationFrame(this.rafId);
 		if (this.resizeRaf) cancelAnimationFrame(this.resizeRaf);
-		this.closeDropdown();
+		this.regionDropdown?.close();
 		this.resizeObserver?.disconnect();
 		this.resizeObserver = null;
 		this.scrollContainer?.removeEventListener("scroll", this.boundOnScroll);
@@ -191,11 +181,8 @@ export class HexViewer {
 
 	/** Focus the search input and select its text. */
 	focusSearch(): void {
-		const input = this.root?.querySelector(".hv-search-input") as HTMLInputElement | null;
-		if (input) {
-			input.focus();
-			input.select();
-		}
+		this.searchInput.focus();
+		this.searchInput.select();
 	}
 
 	// ── Scroll scaling ──
@@ -285,30 +272,27 @@ export class HexViewer {
 	// ── Toolbar ──
 
 	private buildToolbar(): HTMLElement {
-		const toolbar = el("div", "hv-toolbar");
+		const { allRegions, currentRegionIndex, onRegionChange } = this.opts;
 
-		const labelWrap = el("span", "hv-label-wrap");
-		this.labelEl = el("span", "hv-label");
-		this.updateLabel();
-		labelWrap.appendChild(this.labelEl);
-
-		if (this.opts.allRegions && this.opts.allRegions.length > 1) {
-			this.labelEl.classList.add("hv-label--clickable");
-			const chevron = el("span", "hv-label-chevron", "\u25BE");
-			labelWrap.appendChild(chevron);
-			this.labelEl.addEventListener("click", () => this.toggleDropdown());
-			chevron.addEventListener("click", () => this.toggleDropdown());
+		const region = el("div", "hv-region");
+		const select = el("select");
+		select.hidden = true;
+		select.setAttribute("aria-label", "Segment or section to show");
+		for (const [index, { label, offset, size }] of allRegions.entries()) {
+			const option = el("option", undefined, label);
+			option.value = String(index);
+			option.dataset.meta = `${formatSize(size)} @ 0x${offset.toString(16).toUpperCase()}`;
+			select.appendChild(option);
 		}
+		select.value = String(currentRegionIndex);
+		select.addEventListener("change", () => onRegionChange(Number(select.value)));
+		region.appendChild(select);
+		this.regionDropdown = new Dropdown(select);
 
-		toolbar.appendChild(labelWrap);
-		toolbar.appendChild(el("span", "hv-toolbar-spacer"));
-
-		// Go-to offset
-		const gotoWrap = el("span", "hv-goto");
-		gotoWrap.appendChild(el("span", "hv-goto-label", "Go to:"));
-		const gotoInput = el("input", "hv-offset-input") as HTMLInputElement;
+		const gotoInput = el("input", "input mono spacer");
 		gotoInput.type = "text";
-		gotoInput.placeholder = "0x560 or 1376...";
+		gotoInput.placeholder = "Go to 0x560 or 1376\u2026";
+		gotoInput.setAttribute("aria-label", "Go to offset");
 		gotoInput.spellcheck = false;
 		gotoInput.addEventListener("keydown", (e) => {
 			if (e.key === "Enter") {
@@ -318,9 +302,9 @@ export class HexViewer {
 				if (!Number.isNaN(offset)) this.goToOffset(offset - this.opts.regionOffset);
 			}
 		});
-		gotoWrap.appendChild(gotoInput);
-		toolbar.appendChild(gotoWrap);
 
+		const toolbar = el("div", "toolbar");
+		toolbar.append(region, this.positionEl, gotoInput);
 		return toolbar;
 	}
 
@@ -354,9 +338,9 @@ export class HexViewer {
 	// ── Search bar ──
 
 	private buildSearchBar(): HTMLElement {
-		const bar = el("div", "hv-search");
+		const bar = el("div", "toolbar");
 
-		const input = el("input", "hv-search-input") as HTMLInputElement;
+		const input = this.searchInput;
 		input.type = "text";
 		input.placeholder = "Search hex bytes (e.g. CF FA ED FE)";
 		input.spellcheck = false;
@@ -380,48 +364,46 @@ export class HexViewer {
 				else this.goToMatch(this.currentMatchIndex + 1);
 			}
 		});
-		bar.appendChild(input);
 
-		// Mode toggle
-		const modeBtn = el("button", "hv-search-mode", "Hex");
-		modeBtn.title = "Toggle hex/text search mode";
-		modeBtn.addEventListener("click", () => {
+		const modeBtn = buildSearchToggle("Hex", "Toggle hex/text search mode", () => {
 			this.searchMode = this.searchMode === "hex" ? "text" : "hex";
 			modeBtn.textContent = this.searchMode === "hex" ? "Hex" : "Text";
-			caseBtn.style.display = this.searchMode === "hex" ? "none" : "";
+			caseBtn.hidden = this.searchMode === "hex";
 			input.placeholder =
 				this.searchMode === "hex" ? "Search hex bytes (e.g. CF FA ED FE)" : "Search text (e.g. dyld)";
 			if (input.value.trim()) this.executeSearch(input.value);
 		});
-		bar.appendChild(modeBtn);
+		modeBtn.classList.add("sb-toggle--active");
 
 		// Case sensitivity toggle (only shown in text mode)
-		const caseBtn = el("button", "hv-search-case", "Aa");
-		caseBtn.title = "Case sensitive (click to toggle)";
-		caseBtn.classList.add("hv-search-case--active");
-		caseBtn.style.display = "none";
-		caseBtn.addEventListener("click", () => {
+		const caseBtn = buildSearchToggle("Aa", "Toggle case sensitivity", () => {
 			this.caseSensitive = !this.caseSensitive;
-			caseBtn.classList.toggle("hv-search-case--active", this.caseSensitive);
-			caseBtn.title = this.caseSensitive
-				? "Case sensitive (click to toggle)"
-				: "Case insensitive (click to toggle)";
+			caseBtn.classList.toggle("sb-toggle--active", this.caseSensitive);
 			if (input.value.trim()) this.executeSearch(input.value);
 		});
-		bar.appendChild(caseBtn);
+		caseBtn.classList.add("sb-toggle--active");
+		caseBtn.hidden = true;
 
-		// Match nav
-		const matchPrev = el("button", "hv-nav-btn hv-match-nav", "\u2039");
-		matchPrev.title = "Previous match (Shift+Enter)";
-		matchPrev.addEventListener("click", () => this.goToMatch(this.currentMatchIndex - 1));
-		bar.appendChild(matchPrev);
-		this.matchNavBtns.push(matchPrev);
+		const inputWrap = el("div", "sb-input-wrap");
+		inputWrap.append(el("span", "sb-icon", "\u{1F50D}"), input, caseBtn, modeBtn);
+		bar.appendChild(inputWrap);
 
-		this.matchInfoEl = el("span", "hv-match-count");
+		const buildNav = (label: string, title: string, step: 1 | -1): HTMLButtonElement => {
+			const nav = buildButton(label, () => this.goToMatch(this.currentMatchIndex + step), {
+				variant: "icon",
+				title
+			});
+			nav.disabled = true;
+			this.matchNavBtns.push(nav);
+			return nav;
+		};
+		bar.appendChild(buildNav("\u2039", "Previous match (Shift+Enter)", -1));
+
+		this.matchInfoEl = el("span", "hv-match-count note");
 		this.matchInfoEl.title = "Click to jump to result #";
 		this.matchInfoEl.addEventListener("click", () => {
 			if (this.matches.length === 0) return;
-			const jumpInput = el("input", "hv-match-jump") as HTMLInputElement;
+			const jumpInput = el("input", "input hv-match-jump");
 			jumpInput.type = "text";
 			jumpInput.value = String(this.currentMatchIndex + 1);
 			jumpInput.addEventListener("keydown", (e) => {
@@ -444,12 +426,7 @@ export class HexViewer {
 		});
 		bar.appendChild(this.matchInfoEl);
 
-		const matchNext = el("button", "hv-nav-btn hv-match-nav", "\u203A");
-		matchNext.title = "Next match (Enter)";
-		matchNext.addEventListener("click", () => this.goToMatch(this.currentMatchIndex + 1));
-		bar.appendChild(matchNext);
-		this.matchNavBtns.push(matchNext);
-
+		bar.appendChild(buildNav("\u203A", "Next match (Enter)", 1));
 		return bar;
 	}
 
@@ -576,7 +553,7 @@ export class HexViewer {
 		const start = Math.max(0, firstVisible - BUFFER_ROWS);
 		const end = Math.min(this.totalRows, firstVisible + visibleCount + BUFFER_ROWS);
 
-		this.updateLabel();
+		this.updatePosition();
 
 		// Skip re-render if the visible window hasn't changed
 		if (start === this.renderedStart && end === this.renderedEnd) return;
@@ -733,108 +710,23 @@ export class HexViewer {
 
 	// ── Helpers ──
 
-	private toggleDropdown(): void {
-		if (this.dropdown) {
-			this.closeDropdown();
-		} else {
-			this.openDropdown();
-		}
-	}
-
-	private openDropdown(): void {
-		if (this.dropdown || !this.labelEl || !this.opts.allRegions) return;
-
-		const regions = this.opts.allRegions;
-		const menu = el("div", "hv-region-dropdown");
-
-		for (let i = 0; i < regions.length; i++) {
-			const r = regions[i]!;
-			const item = el("div", "hv-region-item");
-			if (i === this.opts.currentRegionIndex) item.classList.add("hv-region-item--active");
-
-			const name = el("span", "hv-region-item-name", r.label);
-			const meta = el(
-				"span",
-				"hv-region-item-meta",
-				`${formatSize(r.size)} @ 0x${r.offset.toString(16).toUpperCase()}`
-			);
-			item.appendChild(name);
-			item.appendChild(meta);
-
-			item.addEventListener("click", () => {
-				this.closeDropdown();
-				if (i !== this.opts.currentRegionIndex) {
-					this.opts.onRegionChange?.(i);
-				}
-			});
-			menu.appendChild(item);
-		}
-
-		// Position below the label
-		const labelWrap = this.labelEl.parentElement!;
-		labelWrap.style.position = "relative";
-		labelWrap.appendChild(menu);
-		this.dropdown = menu;
-
-		// Scroll active item into view
-		const active = menu.querySelector(".hv-region-item--active") as HTMLElement | null;
-		if (active) active.scrollIntoView({ block: "nearest" });
-
-		requestAnimationFrame(() => {
-			document.addEventListener("click", this.boundCloseDropdown);
-		});
-	}
-
-	private closeDropdown(): void {
-		document.removeEventListener("click", this.boundCloseDropdown);
-		if (this.dropdown) {
-			this.dropdown.remove();
-			this.dropdown = null;
-		}
-	}
-
-	private updateLabel(): void {
-		if (!this.labelEl) return;
-		const base = `${this.opts.label} (${formatSize(this.opts.regionSize)})`;
-		const regions = this.opts.regions;
-		const sc = this.scrollContainer;
-		if (!regions || regions.length === 0 || !sc || sc.clientHeight === 0) {
-			this.labelEl.textContent = base;
-			return;
-		}
-		// Find which region the top visible row falls in
-		const firstRow = this.scrollTopToRow(sc.scrollTop);
-		const visibleFileOffset = this.opts.regionOffset + firstRow * this.bytesPerRow;
-		let current: HexRegion | undefined;
-		for (const r of regions) {
-			if (visibleFileOffset >= r.offset && visibleFileOffset < r.offset + r.size) {
-				current = r;
-				break;
-			}
-		}
-		this.labelEl.textContent = current ? `${base}  |  ${current.label}` : base;
+	/** Name the first segment or section in view, when the region shown is made of several. */
+	private updatePosition(): void {
+		if (!this.scrollContainer) return;
+		const firstRow = this.scrollTopToRow(this.scrollContainer.scrollTop);
+		const offset = this.opts.regionOffset + firstRow * this.bytesPerRow;
+		const current = this.opts.regions?.find((r) => offset >= r.offset && offset < r.offset + r.size);
+		this.positionEl.textContent = current?.label ?? "";
 	}
 
 	private updateMatchInfo(error?: string): void {
 		if (!this.matchInfoEl) return;
 		const hasMatches = this.matches.length > 0;
-		for (const btn of this.matchNavBtns) {
-			btn.classList.toggle("hv-match-nav--active", hasMatches);
-		}
-		if (error) {
-			this.matchInfoEl.textContent = error;
-			this.matchInfoEl.classList.add("hv-match-count--error");
-			this.matchInfoEl.style.cursor = "";
-		} else {
-			this.matchInfoEl.classList.remove("hv-match-count--error");
-			if (!hasMatches) {
-				const input = this.root?.querySelector(".hv-search-input") as HTMLInputElement | null;
-				this.matchInfoEl.textContent = input?.value.trim() ? "No results" : "";
-				this.matchInfoEl.style.cursor = "";
-			} else {
-				this.matchInfoEl.textContent = `${this.currentMatchIndex + 1} / ${this.matches.length}`;
-				this.matchInfoEl.style.cursor = "pointer";
-			}
-		}
+		for (const btn of this.matchNavBtns) btn.disabled = !hasMatches;
+		this.matchInfoEl.classList.toggle("sb-error", error !== undefined);
+		this.matchInfoEl.classList.toggle("copyable", hasMatches);
+		if (error) this.matchInfoEl.textContent = error;
+		else if (hasMatches) this.matchInfoEl.textContent = `${this.currentMatchIndex + 1} / ${this.matches.length}`;
+		else this.matchInfoEl.textContent = this.searchInput.value.trim() ? "No matches" : "";
 	}
 }

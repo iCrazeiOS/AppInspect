@@ -19,7 +19,7 @@ import {
 	stepImageZoom
 } from "../utils/image-zoom";
 import { HIGHLIGHT_AUTO_BYTES, highlightLanguage, highlightSource } from "../utils/source-highlight";
-import type { FilePreviewProvider } from "./file-browser";
+import { buildButton, buildHint } from "./elements";
 import { showToast } from "./toast";
 
 interface ImageZoomState {
@@ -30,6 +30,7 @@ interface ImageZoomState {
 }
 
 interface PreviewDom {
+	header: HTMLElement;
 	path: HTMLElement;
 	size: HTMLElement;
 	zoomControls: HTMLElement;
@@ -37,17 +38,21 @@ interface PreviewDom {
 	zoomLabel: HTMLButtonElement;
 	zoomIn: HTMLButtonElement;
 	beautify: HTMLButtonElement;
-	copy: HTMLButtonElement;
-	open: HTMLButtonElement;
 	notices: HTMLElement;
 	body: HTMLElement;
 }
 
+/** Reads a file from the active backend for preview. */
+export type FilePreviewReader = (
+	path: string,
+	maxBytes: number,
+	includeImage: boolean
+) => Promise<FilePreviewContent | null>;
+
 interface FilePreviewPaneOptions {
-	/** Read a file from the active backend for preview. */
-	read: FilePreviewProvider["read"];
-	/** Open the previewed file on disk. Omit for backends with no real file (e.g. ASAR). */
-	onOpen?: (path: string) => void;
+	read: FilePreviewReader;
+	/** Open the previewed file with its default application. */
+	onOpen: (path: string) => void;
 }
 
 export class FilePreviewPane {
@@ -73,51 +78,45 @@ export class FilePreviewPane {
 	}
 
 	mount(container: HTMLElement): void {
-		const header = el("div", "fb-preview-header");
-		const pathEl = el("span", "fb-preview-path", "Select a file to preview");
-		const sizeEl = el("span", "fb-preview-size");
-		const zoomControls = el("div", "fb-zoom-controls");
-		const zoomOutBtn = el("button", "fb-preview-btn fb-zoom-btn", "\u2212");
-		const zoomLabel = el("button", "fb-preview-btn fb-zoom-label", "100%");
-		const zoomInBtn = el("button", "fb-preview-btn fb-zoom-btn", "+");
-		zoomOutBtn.title = "Zoom out";
-		zoomInBtn.title = "Zoom in";
-		zoomLabel.title = "Reset zoom";
+		const header = el("div", "fb-preview-header toolbar");
+		header.hidden = true;
+		const pathEl = el("span", "fb-preview-path mono");
+		const sizeEl = el("span", "note");
+
+		const zoomControls = el("div", "toolbar");
 		zoomControls.hidden = true;
-		zoomControls.appendChild(zoomOutBtn);
-		zoomControls.appendChild(zoomLabel);
-		zoomControls.appendChild(zoomInBtn);
-		const beautifyBtn = el("button", "fb-preview-btn", "Beautify");
-		beautifyBtn.title = "Beautify code";
+		const zoomStep = (direction: "in" | "out") => () => {
+			if (this.imageZoom) this.applyImageZoom(stepImageZoom(this.imageZoom.scale, direction));
+		};
+		const zoomOutBtn = buildButton("\u2212", zoomStep("out"), { variant: "icon", title: "Zoom out" });
+		const zoomLabel = buildButton("100%", () => this.fitImage(), { title: "Reset zoom" });
+		zoomLabel.classList.add("fb-zoom-label");
+		const zoomInBtn = buildButton("+", zoomStep("in"), { variant: "icon", title: "Zoom in" });
+		zoomControls.append(zoomOutBtn, zoomLabel, zoomInBtn);
+
+		const beautifyBtn = buildButton("Beautify", () => void this.toggleBeautify(), { title: "Beautify code" });
 		beautifyBtn.hidden = true;
-		beautifyBtn.disabled = true;
-		const copyBtn = el("button", "fb-preview-btn", "Copy path");
-		copyBtn.disabled = true;
-		copyBtn.addEventListener("click", () => {
+		const copyBtn = buildButton("Copy path", () => {
 			if (this.currentPath) copyText(this.currentPath, "Copied path");
 		});
-		const openBtn = el("button", "fb-preview-btn", "Open");
-		openBtn.title = "Open with the default application";
-		openBtn.disabled = true;
-		openBtn.hidden = !this.options.onOpen;
-		openBtn.addEventListener("click", () => {
-			if (this.currentPath) this.options.onOpen?.(this.currentPath);
-		});
-		header.appendChild(pathEl);
-		header.appendChild(openBtn);
-		header.appendChild(sizeEl);
-		header.appendChild(zoomControls);
-		header.appendChild(beautifyBtn);
-		header.appendChild(copyBtn);
+		const openBtn = buildButton(
+			"Open",
+			() => {
+				if (this.currentPath) this.options.onOpen(this.currentPath);
+			},
+			{ title: "Open with the default application" }
+		);
+		const actions = el("div", "toolbar spacer");
+		actions.append(zoomControls, beautifyBtn, copyBtn, openBtn);
+		header.append(pathEl, sizeEl, actions);
 
 		const notices = el("div", "fb-preview-notices");
 		const body = el("div", "fb-preview-body");
-		body.appendChild(el("div", "fb-preview-empty", "Select a file to preview."));
-		container.appendChild(header);
-		container.appendChild(notices);
-		container.appendChild(body);
+		body.appendChild(buildHint("Select a file to preview."));
+		container.append(header, notices, body);
 
 		this.dom = {
+			header,
 			path: pathEl,
 			size: sizeEl,
 			zoomControls,
@@ -125,19 +124,9 @@ export class FilePreviewPane {
 			zoomLabel,
 			zoomIn: zoomInBtn,
 			beautify: beautifyBtn,
-			copy: copyBtn,
-			open: openBtn,
 			notices,
 			body
 		};
-
-		zoomOutBtn.addEventListener("click", () => {
-			if (this.imageZoom) this.applyImageZoom(stepImageZoom(this.imageZoom.scale, "out"));
-		});
-		zoomInBtn.addEventListener("click", () => {
-			if (this.imageZoom) this.applyImageZoom(stepImageZoom(this.imageZoom.scale, "in"));
-		});
-		zoomLabel.addEventListener("click", () => this.fitImage());
 
 		// Trackpad pinch is reported as a ctrl+wheel event. Without ctrl the
 		// browser keeps its normal scroll behaviour, letting a zoomed image pan.
@@ -155,10 +144,6 @@ export class FilePreviewPane {
 			},
 			{ passive: false }
 		);
-
-		beautifyBtn.addEventListener("click", () => {
-			void this.toggleBeautify();
-		});
 	}
 
 	/** Preview a file. Reads are guarded so only the latest selection renders. */
@@ -172,7 +157,7 @@ export class FilePreviewPane {
 		const enabled = this.rawText !== null && this.textParser !== null;
 		dom.beautify.hidden = !enabled;
 		dom.beautify.disabled = !enabled;
-		dom.beautify.classList.toggle("fb-preview-btn--active", this.beautified);
+		dom.beautify.classList.toggle("btn--accent", this.beautified);
 	}
 
 	private resetCodePreview(): void {
@@ -272,11 +257,11 @@ export class FilePreviewPane {
 	}
 
 	private buildHighlightNotice(size: number): HTMLElement {
-		const notice = el("div", "fb-notice fb-notice--warn fb-notice--inline");
+		const notice = el("div", "notice tone-yellow");
 		notice.appendChild(
 			el("span", undefined, `Syntax highlighting is off for this large file (${formatSize(size)}).`)
 		);
-		const button = el("button", "fb-notice-action", "Highlight anyway");
+		const button = el("button", "link", "Highlight anyway");
 		button.title = "Highlighting may take a moment for large files";
 		button.addEventListener("click", () => {
 			void this.enableHighlighting(button);
@@ -332,12 +317,12 @@ export class FilePreviewPane {
 	}
 
 	private buildTruncatedNotice(result: FilePreviewContent, path: string, limit: number): HTMLElement {
-		const notice = el("div", "fb-notice fb-notice--warn fb-notice--inline");
+		const notice = el("div", "notice tone-yellow");
 		notice.appendChild(
 			el("span", undefined, `Showing the first ${formatSize(limit)} of ${formatSize(result.size)}.`)
 		);
 		if (limit < FILE_PREVIEW_FULL_BYTES) {
-			const button = el("button", "fb-notice-action", "Load full content");
+			const button = el("button", "link", "Load full content");
 			button.title = `Load the full ${formatSize(result.size)} file`;
 			button.addEventListener("click", () => {
 				void this.loadFullContent(path, button);
@@ -353,14 +338,12 @@ export class FilePreviewPane {
 		const body = dom.body;
 		dom.notices.innerHTML = "";
 		body.innerHTML = "";
-		body.classList.remove("fb-preview-body--image");
 		dom.size.textContent = formatSize(result.size);
 		this.resetCodePreview();
 		this.resetImageZoom();
 
 		if (result.kind === "image") {
 			if (result.image) {
-				body.classList.add("fb-preview-body--image");
 				const stage = el("div", "fb-image-stage");
 				const image = el("img", "fb-image");
 				image.alt = path;
@@ -379,9 +362,8 @@ export class FilePreviewPane {
 				image.addEventListener("error", () => {
 					if (!image.isConnected) return;
 					this.resetImageZoom();
-					body.classList.remove("fb-preview-body--image");
 					body.innerHTML = "";
-					body.appendChild(el("div", "fb-preview-empty", "Could not render this image."));
+					body.appendChild(buildHint("Could not render this image."));
 				});
 				stage.appendChild(image);
 				body.appendChild(stage);
@@ -391,7 +373,7 @@ export class FilePreviewPane {
 			dom.notices.appendChild(
 				el(
 					"div",
-					"fb-notice fb-notice--warn",
+					"notice tone-yellow",
 					result.truncated
 						? `Image is too large to preview (limit ${formatSize(FILE_PREVIEW_IMAGE_BYTES)}).`
 						: "Image preview unavailable."
@@ -402,11 +384,7 @@ export class FilePreviewPane {
 
 		if (result.kind === "binary") {
 			dom.notices.appendChild(
-				el(
-					"div",
-					"fb-notice fb-notice--binary",
-					`Binary file \u2014 preview not available (${formatSize(result.size)}).`
-				)
+				el("div", "notice tone-red", `Binary file \u2014 preview not available (${formatSize(result.size)}).`)
 			);
 			return;
 		}
@@ -420,7 +398,7 @@ export class FilePreviewPane {
 		this.rawText = text;
 		this.textParser = result.truncated ? null : beautifyParser(path);
 		this.beautified = pretty !== null;
-		this.codeEl = el("pre", "fb-code");
+		this.codeEl = el("pre", "code");
 		body.appendChild(this.codeEl);
 		this.sourceLanguage = highlightLanguage(path);
 		const displayed = pretty ?? text;
@@ -444,21 +422,19 @@ export class FilePreviewPane {
 		this.currentPath = entry.path;
 		dom.path.textContent = entry.path;
 		dom.size.textContent = formatSize(entry.size);
-		dom.copy.disabled = false;
-		dom.open.disabled = false;
+		dom.header.hidden = false;
 		dom.notices.innerHTML = "";
 		dom.body.innerHTML = "";
-		dom.body.classList.remove("fb-preview-body--image");
 		this.resetCodePreview();
 		this.resetImageZoom();
-		dom.body.appendChild(el("div", "fb-preview-loading", "Loading\u2026"));
+		dom.body.appendChild(buildHint("Loading\u2026"));
 
 		try {
 			const result = await this.options.read(entry.path, FILE_PREVIEW_BYTES, true);
 			if (requestId !== this.requestId || !dom.body.isConnected) return;
 			if (!result) {
 				dom.body.innerHTML = "";
-				dom.body.appendChild(el("div", "fb-preview-empty", "Could not read this file."));
+				dom.body.appendChild(buildHint("Could not read this file."));
 				return;
 			}
 			this.renderPreviewContent(result, entry.path);
@@ -466,11 +442,7 @@ export class FilePreviewPane {
 			if (requestId !== this.requestId || !dom.body.isConnected) return;
 			dom.body.innerHTML = "";
 			dom.body.appendChild(
-				el(
-					"div",
-					"fb-preview-empty",
-					`Could not read this file: ${err instanceof Error ? err.message : String(err)}`
-				)
+				buildHint(`Could not read this file: ${err instanceof Error ? err.message : String(err)}`)
 			);
 		}
 	}

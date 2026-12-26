@@ -10,9 +10,9 @@
  */
 
 import type { SizeModuleKind, SizeTreeNode } from "../../shared/types";
+import { buildButton, closeContextMenu, showContextMenu } from "../components";
 import { el } from "../utils/dom";
 import { formatCount, formatSize } from "../utils/format";
-import { lockScroll, unlockScroll } from "../utils/scroll-lock";
 
 export interface Rect {
 	x: number;
@@ -312,7 +312,6 @@ export function layoutAndShade(
 
 // ── Mount ──
 
-/** Total bytes per role under `node`, for the legend. */
 /** "Headers 169.6 KB, Modules 1.2 KB" — what the tree leaves out as not embedded. */
 export function excludedSummary(tree: SizeTreeNode): string | null {
 	if (!tree.excluded?.length) return null;
@@ -321,6 +320,7 @@ export function excludedSummary(tree: SizeTreeNode): string | null {
 	return `As embedded in an app \u2014 not counted (${formatSize(total)}): ${items}`;
 }
 
+/** Total bytes per role under `node`, for the legend. */
 export function roleTotals(
 	node: SizeTreeNode,
 	totals: Record<Role, number>,
@@ -349,40 +349,43 @@ export function mountTreemap(
 	/** Keys of hidden blocks, most recent last; Ctrl/Cmd+Z pops one. */
 	const undoStack: string[] = [];
 
-	const header = el("div", "sz-tm-header");
+	const header = el("div", "toolbar");
 	const breadcrumb = el("div", "sz-tm-breadcrumb");
-	const legend = el("div", "sz-tm-legend");
-	header.appendChild(breadcrumb);
-	const headerRight = el("div", "sz-tm-header-right");
-	headerRight.appendChild(legend);
-	const resetBtn = el("button", "sz-show-all sz-tm-reset", "Reset");
-	resetBtn.title = "Unhide all hidden blocks";
-	headerRight.appendChild(resetBtn);
+	const legend = el("div", "sz-tm-legend spacer");
+	const resetBtn = buildButton("Reset", () => {
+		if (hiddenBlocks.size === 0) return;
+		hiddenBlocks.clear();
+		undoStack.length = 0;
+		updateHiddenUi();
+		render();
+	});
+	header.append(breadcrumb, legend, resetBtn);
 	if (onExport) {
-		const exportBtn = el("button", "sz-show-all sz-tm-export", "Export PNG");
-		exportBtn.title = "Save the current view as a full-size, fully labelled PNG";
-		exportBtn.addEventListener("click", async () => {
-			exportBtn.disabled = true;
-			exportBtn.textContent = "Rendering\u2026";
-			try {
-				await onExport(viewRoot, viewChain, hiddenBlocks);
-			} finally {
-				exportBtn.disabled = false;
-				exportBtn.textContent = "Export PNG";
-			}
-		});
-		headerRight.appendChild(exportBtn);
+		const exportBtn = buildButton(
+			"Export PNG",
+			async () => {
+				exportBtn.disabled = true;
+				exportBtn.textContent = "Rendering\u2026";
+				try {
+					await onExport(viewRoot, viewChain, hiddenBlocks);
+				} finally {
+					exportBtn.disabled = false;
+					exportBtn.textContent = "Export PNG";
+				}
+			},
+			{ variant: "accent", title: "Save the current view as a full-size, fully labelled PNG" }
+		);
+		header.appendChild(exportBtn);
 	}
-	header.appendChild(headerRight);
-	const excludedNote = excludedSummary(tree);
 	container.appendChild(header);
-	if (excludedNote) container.appendChild(el("p", "sz-note", excludedNote));
+	const excludedNote = excludedSummary(tree);
+	if (excludedNote) container.appendChild(el("p", "note", excludedNote));
 
 	const stage = el("div", "sz-tm-stage");
 	const canvas = el("canvas", "sz-tm-canvas");
 	canvas.setAttribute("role", "img");
 	const overlay = el("canvas", "sz-tm-overlay");
-	const tooltip = el("div", "sz-tm-tooltip hidden");
+	const tooltip = el("div", "tooltip hidden");
 	stage.appendChild(canvas);
 	stage.appendChild(overlay);
 	stage.appendChild(tooltip);
@@ -401,11 +404,11 @@ export function mountTreemap(
 		for (const role of Object.keys(ROLE_LABELS) as Role[]) {
 			if (totals[role] === 0) continue;
 			const item = el("span", "sz-tm-legend-item");
-			const swatch = el("span", "sz-tm-swatch");
+			const swatch = el("span", "dot");
 			swatch.style.background = `rgb(${ROLE_COLORS[role].join(",")})`;
 			item.appendChild(swatch);
 			item.appendChild(el("span", "", ROLE_LABELS[role]));
-			item.appendChild(el("span", "sz-tm-legend-size", formatSize(totals[role])));
+			item.appendChild(el("span", "note", formatSize(totals[role])));
 			legend.appendChild(item);
 		}
 	};
@@ -419,45 +422,6 @@ export function mountTreemap(
 				? `Unhide ${formatCount(count, "hidden block")} \u2014 Ctrl/Cmd+Z undoes the last one`
 				: "Unhide all hidden blocks";
 		renderLegend();
-	};
-
-	// ── Context menu for hiding blocks ──
-	let menu: HTMLElement | null = null;
-	const closeMenu = () => {
-		if (!menu) return;
-		menu.remove();
-		menu = null;
-		unlockScroll();
-		document.removeEventListener("mousedown", dismissMenu, true);
-	};
-	const dismissMenu = (event: MouseEvent) => {
-		if (!menu?.contains(event.target as Node)) closeMenu();
-	};
-	const showBlockMenu = (event: MouseEvent, block: Block) => {
-		closeMenu();
-		const item = el("div", "sz-tm-menu-item", `Hide ${block.node.name}`);
-		item.title = "Hide this block (Ctrl/Cmd+Z to undo)";
-		item.addEventListener("click", () => {
-			closeMenu();
-			hideBlock(block);
-		});
-		const next = el("div", "sz-tm-menu");
-		next.appendChild(item);
-		next.style.left = `${event.clientX}px`;
-		next.style.top = `${event.clientY}px`;
-		document.body.appendChild(next);
-		menu = next;
-		lockScroll();
-		requestAnimationFrame(() => {
-			const bounds = next.getBoundingClientRect();
-			if (bounds.right > window.innerWidth) {
-				next.style.left = `${window.innerWidth - bounds.width - 4}px`;
-			}
-			if (bounds.bottom > window.innerHeight) {
-				next.style.top = `${window.innerHeight - bounds.height - 4}px`;
-			}
-		});
-		setTimeout(() => document.addEventListener("mousedown", dismissMenu, true), 0);
 	};
 
 	/** Key of a block in the tree rooted at `tree`, independent of the current zoom. */
@@ -481,26 +445,21 @@ export function mountTreemap(
 		return true;
 	};
 
-	resetBtn.addEventListener("click", () => {
-		if (hiddenBlocks.size === 0) return;
-		hiddenBlocks.clear();
-		undoStack.length = 0;
-		updateHiddenUi();
-		render();
-	});
-
 	const renderBreadcrumb = () => {
 		breadcrumb.innerHTML = "";
 		const chain = [...viewChain, viewRoot];
 		chain.forEach((node, i) => {
-			if (i > 0) breadcrumb.appendChild(el("span", "sz-tm-sep", "/"));
+			if (i > 0) breadcrumb.appendChild(el("span", "note", "/"));
 			const isCurrent = i === chain.length - 1;
-			const crumb = el("button", isCurrent ? "sz-tm-crumb sz-tm-crumb--current" : "sz-tm-crumb", node.name);
-			crumb.disabled = isCurrent;
+			if (isCurrent) {
+				breadcrumb.appendChild(el("strong", undefined, node.name));
+				return;
+			}
+			const crumb = el("button", "link", node.name);
 			crumb.addEventListener("click", () => zoomTo(chain.slice(0, i), node));
 			breadcrumb.appendChild(crumb);
 		});
-		breadcrumb.appendChild(el("span", "sz-tm-crumb-size", formatSize(viewRoot.size)));
+		breadcrumb.appendChild(el("span", "note", formatSize(viewRoot.size)));
 	};
 
 	const drawLabels = (ctx: CanvasRenderingContext2D) => {
@@ -599,7 +558,7 @@ export function mountTreemap(
 		const pathNames = [...viewChain, ...hit.ancestors, hit.node].map((n) => n.name);
 		tooltip.innerHTML = "";
 		tooltip.appendChild(el("div", "sz-tm-tip-name", hit.node.name));
-		tooltip.appendChild(el("div", "sz-tm-tip-path", pathNames.slice(0, -1).join(" / ")));
+		tooltip.appendChild(el("div", "note", pathNames.slice(0, -1).join(" / ")));
 		const facts = el("div", "sz-tm-tip-facts");
 		facts.appendChild(el("span", "", formatSize(hit.node.size)));
 		facts.appendChild(el("span", "", `${((hit.node.size / tree.size) * 100).toFixed(1)}% of ${tree.name}`));
@@ -636,22 +595,21 @@ export function mountTreemap(
 	canvas.addEventListener("contextmenu", (event) => {
 		event.preventDefault();
 		const hit = hitTest(event);
-		if (!hit) {
-			closeMenu();
-			return;
-		}
+		if (!hit) return;
 		hovered = hit;
 		drawHover();
-		showBlockMenu(event, hit);
+		showContextMenu(event, [
+			{
+				label: `Hide ${hit.node.name}`,
+				title: "Hide this block (Ctrl/Cmd+Z to undo)",
+				action: () => hideBlock(hit)
+			}
+		]);
 	});
 
 	const onKeyDown = (event: KeyboardEvent) => {
 		// Ignore keys while this treemap's file tab is parked off-screen.
 		if (!canvas.isConnected) return;
-		if (event.key === "Escape") {
-			closeMenu();
-			return;
-		}
 		const mod = event.metaKey || event.ctrlKey;
 		if (!mod || event.shiftKey || event.altKey) return;
 		if (event.key.toLowerCase() !== "z") return;
@@ -682,7 +640,7 @@ export function mountTreemap(
 	return () => {
 		observer.disconnect();
 		cancelAnimationFrame(frame);
-		closeMenu();
+		closeContextMenu();
 		document.removeEventListener("keydown", onKeyDown);
 	};
 }

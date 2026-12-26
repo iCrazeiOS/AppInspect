@@ -4,13 +4,13 @@
  * reader, so the Files and Electron tabs share one implementation.
  */
 
-import type { FilePreviewContent } from "../../shared/types";
 import { announce } from "../navigation";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
 import { el } from "../utils/dom";
 import type { BrowserTreeNode, FileBadge, FileSortKey, SortDirection } from "../utils/file-browser";
 import {
+	ancestorPaths,
 	collectMatchedPaths,
 	countMatchedFiles,
 	countTreeFiles,
@@ -18,12 +18,13 @@ import {
 	findEntry,
 	sortTree
 } from "../utils/file-browser";
-import { formatRelativeTime, formatSize } from "../utils/format";
-import { initPanelResize } from "../utils/panel-resize";
-import { lockScroll, unlockScroll } from "../utils/scroll-lock";
+import { formatRelativeTime, formatSize, plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
-import { FilePreviewPane } from "./file-preview";
+import { type ContextMenuItem, closeContextMenu, showContextMenu } from "./context-menu";
+import { buildHint, caret, toned } from "./elements";
+import { FilePreviewPane, type FilePreviewReader } from "./file-preview";
 import { SearchBar } from "./search-bar";
+import { SplitView } from "./split-view";
 
 const SORT_LABELS: Record<FileSortKey, string> = {
 	name: "Name",
@@ -49,31 +50,31 @@ const SORT_ORDER_LABELS: Record<FileSortKey, Record<SortDirection, string>> = {
 	modified: { asc: "oldest first", desc: "newest first" }
 };
 
-export interface FilePreviewProvider {
-	read(path: string, maxBytes: number, includeImage: boolean): Promise<FilePreviewContent | null>;
-}
-
-export interface FileContextMenuEntry {
-	label: string;
-	action: () => void;
-}
-
-export interface FileBrowserOptions<T extends BrowserTreeNode> {
+interface FileBrowserOptions<T extends BrowserTreeNode> {
 	entries: T[];
 	sessionId: string;
 	/** Tab-state namespace: "files" or "electron". */
 	stateKey: string;
 	/** localStorage key for the sidebar width, e.g. "files-tree". */
 	widthKey: string;
-	preview: FilePreviewProvider;
+	readPreview: FilePreviewReader;
 	/** Optional path used for search; defaults to entry.path. */
 	searchPath?: (entry: T) => string;
 	badges?: (entry: T) => FileBadge[];
-	/** Return [] to suppress the menu. May be async (e.g. platform lookup). */
-	contextMenu?: (entry: T) => FileContextMenuEntry[] | Promise<FileContextMenuEntry[]>;
+	/** May be async (e.g. platform lookup). */
+	contextMenu: (entry: T) => ContextMenuItem[] | Promise<ContextMenuItem[]>;
 	/** Double-click for real filesystem entries. */
-	onOpen?: (entry: T) => void;
-	emptyMessage?: string;
+	onOpen: (entry: T) => void;
+	emptyMessage: string;
+}
+
+/** Have a browser that is yet to be mounted open at a file, with no search that could hide it. */
+export function selectFile(sessionId: string, stateKey: string, path: string): void {
+	const expanded = new Set(getTabState<string[]>(sessionId, stateKey, "expanded"));
+	for (const ancestor of ancestorPaths(path)) expanded.add(ancestor);
+	setTabState(sessionId, stateKey, "expanded", [...expanded]);
+	setTabState(sessionId, stateKey, "selected", path);
+	saveSearchState(sessionId, stateKey, "", false, getSearchState(sessionId, stateKey)?.caseSensitive);
 }
 
 export class FileBrowser<T extends BrowserTreeNode> {
@@ -94,10 +95,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 	private supportsModified = false;
 	private sortGroup: HTMLElement | null = null;
 
-	private activeMenu: HTMLElement | null = null;
-	private focusedRow: HTMLElement | null = null;
-	private menuDismiss: ((event: MouseEvent) => void) | null = null;
-	/** Invalidates a menu build that is still awaiting its async items. */
+	/** Number of the latest right click. The items of any other come too late. */
 	private menuRequestId = 0;
 
 	constructor(options: FileBrowserOptions<T>) {
@@ -118,55 +116,30 @@ export class FileBrowser<T extends BrowserTreeNode> {
 				: SORT_DIRECTIONS[this.sortKey];
 		this.sortedEntries = sortTree(entries, this.sortKey, this.sortDir);
 
-		const panes = el("div", "fb-panes");
-		const sidebar = el("div", "fb-sidebar");
-		const resizeHandle = el("div", "fb-resize-handle");
-		const previewHost = el("div", "fb-preview");
-		const searchWrap = el("div", "fb-search");
+		const split = new SplitView({ storageKey: widthKey });
 		const treeEl = el("div", "fb-tree");
-		sidebar.appendChild(this.buildSortBar());
-		sidebar.appendChild(searchWrap);
-		sidebar.appendChild(treeEl);
-		panes.appendChild(sidebar);
-		panes.appendChild(resizeHandle);
-		panes.appendChild(previewHost);
-		container.appendChild(panes);
-
-		// Menus live on document.body, so a whole-tab re-render can leave one behind.
-		document.querySelectorAll(".fb-ctx-menu").forEach((menu) => {
-			menu.remove();
-		});
-		document.querySelectorAll(".fb-tree-row--focus").forEach((row) => {
-			row.classList.remove("fb-tree-row--focus");
-		});
+		split.side.appendChild(this.buildSortBar());
+		container.appendChild(split.element);
 
 		this.treeEl = treeEl;
 		this.totalFileCount = countTreeFiles(entries);
 
-		initPanelResize(resizeHandle, () => sidebar, {
-			side: "left",
-			min: 280,
-			max: () => Math.max(280, panes.getBoundingClientRect().width - 240),
-			storageKey: widthKey,
-			activeClass: "fb-resize-handle--active"
-		});
-
 		const previewPane = new FilePreviewPane({
-			read: this.options.preview.read,
-			onOpen: this.options.onOpen
-				? (path) => {
-						const entry = findEntry(entries, path);
-						if (entry && !entry.isDirectory) this.options.onOpen?.(entry);
-					}
-				: undefined
+			read: this.options.readPreview,
+			onOpen: (path) => {
+				const entry = findEntry(entries, path);
+				if (entry && !entry.isDirectory) this.options.onOpen(entry);
+			}
 		});
-		previewPane.mount(previewHost);
+		previewPane.mount(split.main);
 		this.previewPane = previewPane;
 
 		const savedExpanded = getTabState<string[]>(sessionId, stateKey, "expanded");
 		this.expandedSet = new Set(Array.isArray(savedExpanded) ? savedExpanded : []);
 		this.selectedPath = getTabState<string>(sessionId, stateKey, "selected") ?? null;
 
+		const showCount = (shown: number): void =>
+			searchBar.updateCount(shown, this.totalFileCount, plural(this.totalFileCount, "file"));
 		const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
 			saveSearchState(sessionId, stateKey, term, isRegex, caseSensitive);
 
@@ -174,7 +147,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 				this.matchSet = null;
 				this.activeMatcher = null;
 				this.renderTree();
-				searchBar.updateCount(this.totalFileCount, this.totalFileCount);
+				showCount(this.totalFileCount);
 				return;
 			}
 
@@ -184,18 +157,16 @@ export class FileBrowser<T extends BrowserTreeNode> {
 			this.activeMatcher = test;
 			this.matchSet = collectMatchedPaths(entries, (entry) => test(this.searchValue(entry)));
 			this.renderTree();
-			searchBar.updateCount(
-				countMatchedFiles(entries, (entry) => test(this.searchValue(entry))),
-				this.totalFileCount
-			);
+			showCount(countMatchedFiles(entries, (entry) => test(this.searchValue(entry))));
 		});
-		searchBar.mount(searchWrap);
+		searchBar.mount(split.side);
+		split.side.appendChild(treeEl);
 		registerSearchBar(sessionId, stateKey, searchBar);
 
 		// Render the unfiltered tree first so an invalid saved pattern cannot
 		// leave the sidebar blank.
 		this.renderTree();
-		searchBar.updateCount(this.totalFileCount, this.totalFileCount);
+		showCount(this.totalFileCount);
 
 		const savedSearch = getSearchState(sessionId, stateKey);
 		if (savedSearch?.term || savedSearch?.caseSensitive) {
@@ -218,25 +189,21 @@ export class FileBrowser<T extends BrowserTreeNode> {
 	}
 
 	private buildSortBar(): HTMLElement {
-		const bar = el("div", "fb-sort");
-		bar.appendChild(el("span", "fb-sort-label", "Sort by"));
-
-		const group = el("div", "fb-sort-group");
+		const group = el("div", "segmented");
 		group.setAttribute("role", "group");
 		group.setAttribute("aria-label", "Sort files by");
 		this.sortGroup = group;
 
 		for (const key of this.sortKeys()) {
-			const button = el("button", "fb-sort-btn");
+			const button = el("button", "segmented-btn");
 			button.type = "button";
 			button.dataset.sort = key;
 			button.addEventListener("click", () => this.changeSort(key));
 			group.appendChild(button);
 		}
 
-		bar.appendChild(group);
 		this.updateSortButtons();
-		return bar;
+		return group;
 	}
 
 	private sortDescription(key: FileSortKey): string {
@@ -246,17 +213,17 @@ export class FileBrowser<T extends BrowserTreeNode> {
 
 	private updateSortButtons(): void {
 		if (!this.sortGroup) return;
-		this.sortGroup.querySelectorAll<HTMLButtonElement>(".fb-sort-btn").forEach((button) => {
+		this.sortGroup.querySelectorAll<HTMLButtonElement>(".segmented-btn").forEach((button) => {
 			const key = button.dataset.sort as FileSortKey;
 			const active = key === this.sortKey;
 			const description = this.sortDescription(key);
-			button.classList.toggle("fb-sort-btn--active", active);
+			button.classList.toggle("segmented-btn--active", active);
 			button.setAttribute("aria-pressed", String(active));
 			button.setAttribute("aria-label", description);
 			button.title = description;
 			button.textContent = SORT_LABELS[key];
 			if (active) {
-				const arrow = el("span", "fb-sort-arrow", this.sortDir === "asc" ? "\u25B2" : "\u25BC");
+				const arrow = el("span", undefined, this.sortDir === "asc" ? "\u25B2" : "\u25BC");
 				arrow.setAttribute("aria-hidden", "true");
 				button.appendChild(arrow);
 			}
@@ -281,11 +248,12 @@ export class FileBrowser<T extends BrowserTreeNode> {
 	private renderTree(): void {
 		const treeEl = this.treeEl;
 		if (!treeEl) return;
-		this.removeContextMenu();
+		this.menuRequestId++;
+		closeContextMenu();
 		treeEl.innerHTML = "";
 		this.rowMap.clear();
 		if (this.sortedEntries.length === 0) {
-			treeEl.appendChild(el("div", "fb-empty", this.options.emptyMessage ?? "No files."));
+			treeEl.appendChild(buildHint(this.options.emptyMessage));
 			return;
 		}
 		const fragment = document.createDocumentFragment();
@@ -309,30 +277,23 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		const hasChildren = entry.isDirectory && entry.children !== undefined && entry.children.length > 0;
 		const isExpanded = this.expandedSet.has(entry.path) || this.matchSet?.has(entry.path) === true;
 
-		const toggle = el("span", "fb-tree-toggle");
-		toggle.textContent = hasChildren ? (isExpanded ? "\u25BE" : "\u25B8") : " ";
-		if (hasChildren) toggle.classList.add("fb-tree-toggle--active");
+		const toggle = el("span", "fb-tree-toggle", hasChildren ? caret(isExpanded) : "");
 		row.appendChild(toggle);
 
 		row.appendChild(el("span", "fb-tree-icon", fileIcon(entry.name, entry.isDirectory)));
 
 		const nameEl = el("span", "fb-tree-name", entry.name);
 		nameEl.title = entry.name;
-		if (this.activeMatcher?.(entry.name)) nameEl.classList.add("fb-name-match");
+		if (this.activeMatcher?.(entry.name)) nameEl.classList.add("match");
 		row.appendChild(nameEl);
 
 		for (const badge of this.options.badges?.(entry) ?? []) {
-			const badgeEl = el("span", `fb-tree-badge fb-tree-badge--${badge.tone}`);
-			if (badge.label === undefined) {
-				badgeEl.classList.add("fb-tree-badge--dot");
-			} else {
-				badgeEl.textContent = badge.label;
-			}
+			const badgeEl = el("span", toned(badge.label ? "badge" : "dot", badge.tone), badge.label);
 			if (badge.title) badgeEl.title = badge.title;
 			row.appendChild(badgeEl);
 		}
 
-		const meta = el("div", "fb-tree-meta");
+		const meta = el("div", "fb-tree-meta note");
 		const sizeEl = el("span", "fb-tree-size", formatSize(entry.size));
 		sizeEl.title = entry.isDirectory ? "Total size of folder contents" : "File size";
 		meta.appendChild(sizeEl);
@@ -347,31 +308,23 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		wrap.appendChild(row);
 
 		row.addEventListener("contextmenu", (event) => {
-			void this.showContextMenu(event, entry, row);
+			void this.openMenu(event, entry, row);
 		});
 
 		if (hasChildren && entry.children) {
-			const childrenEl = el("div", "fb-children");
-			if (isExpanded) childrenEl.classList.add("fb-children--open");
+			const childrenEl = el("div", isExpanded ? undefined : "hidden");
 			for (const child of entry.children) {
 				childrenEl.appendChild(this.renderNode(child as T, depth + 1));
 			}
 			wrap.appendChild(childrenEl);
 
 			row.addEventListener("click", () => {
-				const open = childrenEl.classList.contains("fb-children--open");
-				if (open) {
-					this.expandedSet.delete(entry.path);
-					childrenEl.classList.remove("fb-children--open");
-					toggle.textContent = "\u25B8";
-				} else {
-					this.expandedSet.add(entry.path);
-					childrenEl.classList.add("fb-children--open");
-					toggle.textContent = "\u25BE";
-				}
+				const isOpen = !childrenEl.classList.toggle("hidden");
+				if (isOpen) this.expandedSet.add(entry.path);
+				else this.expandedSet.delete(entry.path);
+				toggle.textContent = caret(isOpen);
 				setTabState(this.options.sessionId, this.options.stateKey, "expanded", [...this.expandedSet]);
 			});
-			row.style.cursor = "pointer";
 		} else if (!entry.isDirectory) {
 			row.addEventListener("click", () => {
 				this.selectedPath = entry.path;
@@ -379,14 +332,18 @@ export class FileBrowser<T extends BrowserTreeNode> {
 				this.updateSelection();
 				this.previewPane?.show(entry);
 			});
-			row.style.cursor = "pointer";
 			row.addEventListener("dblclick", (event) => {
 				event.stopPropagation();
-				this.options.onOpen?.(entry);
+				this.options.onOpen(entry);
 			});
 		}
 
 		return wrap;
+	}
+
+	/** Scroll to the selected file. */
+	revealSelection(): void {
+		if (this.selectedPath) this.rowMap.get(this.selectedPath)?.scrollIntoView({ block: "center" });
 	}
 
 	private updateSelection(): void {
@@ -395,79 +352,13 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		}
 	}
 
-	private removeContextMenu(): void {
-		this.menuRequestId++;
-		if (this.activeMenu) {
-			this.activeMenu.remove();
-			this.activeMenu = null;
-			unlockScroll();
-		}
-		if (this.menuDismiss) {
-			document.removeEventListener("mousedown", this.menuDismiss);
-			this.menuDismiss = null;
-		}
-		this.focusedRow?.classList.remove("fb-tree-row--focus");
-		this.focusedRow = null;
-	}
-
-	private async showContextMenu(event: MouseEvent, entry: T, row: HTMLElement): Promise<void> {
+	private async openMenu(event: MouseEvent, entry: T, row: HTMLElement): Promise<void> {
 		event.preventDefault();
-		this.removeContextMenu();
-		if (!this.options.contextMenu) return;
-
+		closeContextMenu();
+		const requestId = ++this.menuRequestId;
+		const items = await this.options.contextMenu(entry);
+		if (requestId !== this.menuRequestId || !row.isConnected) return;
 		row.classList.add("fb-tree-row--focus");
-		this.focusedRow = row;
-		const requestId = this.menuRequestId;
-
-		let items: FileContextMenuEntry[];
-		try {
-			items = await this.options.contextMenu(entry);
-		} catch {
-			if (requestId === this.menuRequestId) this.removeContextMenu();
-			return;
-		}
-		// A newer menu (or a dismissal) happened while the items were loading.
-		if (requestId !== this.menuRequestId) return;
-		if (items.length === 0 || !row.isConnected) {
-			this.removeContextMenu();
-			return;
-		}
-
-		const menu = el("div", "fb-ctx-menu");
-		menu.style.left = `${event.clientX}px`;
-		menu.style.top = `${event.clientY}px`;
-		for (const item of items) {
-			const menuItem = el("div", "fb-ctx-item", item.label);
-			menuItem.addEventListener("click", () => {
-				item.action();
-				this.removeContextMenu();
-			});
-			menu.appendChild(menuItem);
-		}
-		document.body.appendChild(menu);
-		this.activeMenu = menu;
-		lockScroll();
-
-		// Clamp to viewport
-		requestAnimationFrame(() => {
-			if (!menu.isConnected) return;
-			const rect = menu.getBoundingClientRect();
-			if (rect.right > window.innerWidth) {
-				menu.style.left = `${window.innerWidth - rect.width - 4}px`;
-			}
-			if (rect.bottom > window.innerHeight) {
-				menu.style.top = `${window.innerHeight - rect.height - 4}px`;
-			}
-		});
-
-		const dismiss = (dismissEvent: MouseEvent): void => {
-			if (this.activeMenu && !this.activeMenu.contains(dismissEvent.target as Node)) {
-				this.removeContextMenu();
-			}
-		};
-		this.menuDismiss = dismiss;
-		setTimeout(() => {
-			if (this.menuDismiss === dismiss) document.addEventListener("mousedown", dismiss);
-		}, 0);
+		showContextMenu(event, items, () => row.classList.remove("fb-tree-row--focus"));
 	}
 }
