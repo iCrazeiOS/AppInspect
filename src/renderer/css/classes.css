@@ -402,6 +402,23 @@
   margin-bottom: 4px;
 }
 
+.cls-superclass-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.cls-superclass-link:hover {
+  color: var(--accent-hover);
+  text-decoration-style: solid;
+}
+
 .cls-detail-count {
   font-size: 12px;
   color: var(--text-muted);

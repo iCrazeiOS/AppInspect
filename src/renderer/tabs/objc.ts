@@ -1122,7 +1122,26 @@ export function renderObjC(
 	function renderClassDetail(cls: ObjCClass): void {
 		const heading = document.createElement("h3");
 		heading.className = "cls-detail-name";
-		heading.textContent = cls.superclass ? `${cls.name} : ${cls.superclass}` : cls.name;
+		if (cls.superclass) {
+			heading.append(`${cls.name} : `);
+			const superclass = allClasses.find((c) => c.name === cls.superclass);
+			if (superclass) {
+				const link = document.createElement("button");
+				link.type = "button";
+				link.className = "cls-superclass-link";
+				link.textContent = cls.superclass;
+				link.title = `Select ${cls.superclass}`;
+				link.addEventListener("click", () => {
+					pushNav({ type: "class", name: superclass.name });
+					navigateTo({ type: "class", name: superclass.name });
+				});
+				heading.appendChild(link);
+			} else {
+				heading.append(cls.superclass);
+			}
+		} else {
+			heading.textContent = cls.name;
+		}
 		detailHeader.appendChild(heading);
 
 		const properties = cls.properties ?? [];
