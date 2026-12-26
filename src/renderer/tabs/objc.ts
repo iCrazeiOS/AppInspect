@@ -98,6 +98,72 @@ const BUFFER = 20;
 /** Set externally (e.g. by cross-binary click) to auto-select a class after render. */
 let pendingClassSelect: string | null = null;
 
+// ── Context menu ──
+
+let contextMenu: HTMLElement | null = null;
+
+function onContextMenuMouseDown(e: MouseEvent): void {
+	if (contextMenu && !contextMenu.contains(e.target as Node)) closeContextMenu();
+}
+
+function onContextMenuKeyDown(e: KeyboardEvent): void {
+	if (e.key === "Escape") closeContextMenu();
+}
+
+function closeContextMenu(): void {
+	if (!contextMenu) return;
+	contextMenu.remove();
+	contextMenu = null;
+	document.removeEventListener("mousedown", onContextMenuMouseDown);
+	document.removeEventListener("keydown", onContextMenuKeyDown);
+	window.removeEventListener("blur", closeContextMenu);
+	window.removeEventListener("resize", closeContextMenu);
+}
+
+interface ContextMenuItem {
+	label: string;
+	action: () => void;
+}
+
+function showContextMenu(event: MouseEvent, items: ContextMenuItem[]): void {
+	event.preventDefault();
+	closeContextMenu();
+	if (items.length === 0) return;
+
+	const menu = document.createElement("div");
+	menu.className = "cls-ctx-menu";
+	menu.style.left = `${event.clientX}px`;
+	menu.style.top = `${event.clientY}px`;
+	for (const item of items) {
+		const menuItem = document.createElement("div");
+		menuItem.className = "cls-ctx-item";
+		menuItem.textContent = item.label;
+		menuItem.addEventListener("click", () => {
+			closeContextMenu();
+			item.action();
+		});
+		menu.appendChild(menuItem);
+	}
+	document.body.appendChild(menu);
+	contextMenu = menu;
+
+	requestAnimationFrame(() => {
+		if (!menu.isConnected) return;
+		const rect = menu.getBoundingClientRect();
+		if (rect.right > window.innerWidth) {
+			menu.style.left = `${Math.max(4, window.innerWidth - rect.width - 4)}px`;
+		}
+		if (rect.bottom > window.innerHeight) {
+			menu.style.top = `${Math.max(4, window.innerHeight - rect.height - 4)}px`;
+		}
+	});
+
+	document.addEventListener("mousedown", onContextMenuMouseDown);
+	document.addEventListener("keydown", onContextMenuKeyDown);
+	window.addEventListener("blur", closeContextMenu);
+	window.addEventListener("resize", closeContextMenu);
+}
+
 // ── Main render ──
 
 export function renderObjC(
@@ -107,6 +173,7 @@ export function renderObjC(
 	sessionId: string = "",
 	browseAllBinaries = false
 ): void {
+	closeContextMenu();
 	container.innerHTML = "";
 	container.classList.add("cls-container");
 
@@ -443,6 +510,11 @@ export function renderObjC(
 				scrollContainer.focus();
 				selectClass(cls);
 			});
+			row.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, [
+					{ label: "Copy class name", action: () => copyText(cls.name, "Copied class name") }
+				]);
+			});
 			fragment.appendChild(row);
 		}
 		rowContainer.innerHTML = "";
@@ -516,6 +588,11 @@ export function renderObjC(
 
 			row.classList.toggle("cls-row-active", i === selectedClassIndex);
 			row.addEventListener("click", () => activateCrossResult(i));
+			row.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, [
+					{ label: "Copy class name", action: () => copyText(result.match, "Copied class name") }
+				]);
+			});
 
 			fragment.appendChild(row);
 		}
@@ -834,6 +911,12 @@ export function renderObjC(
 					renderDetail();
 					renderSidebar();
 				});
+				li.addEventListener("contextmenu", (event) => {
+					showContextMenu(
+						event,
+						memberMenuItems({ kind: "property", property: p, owner: selectedProtocol!.name })
+					);
+				});
 				methodList.appendChild(li);
 			}
 		}
@@ -861,6 +944,9 @@ export function renderObjC(
 					selectedProtoMethod = { method: m, isClassMethod };
 					renderDetail();
 					renderSidebar();
+				});
+				li.addEventListener("contextmenu", (event) => {
+					showContextMenu(event, methodMenuItems(m));
 				});
 				methodList.appendChild(li);
 			}
@@ -1041,6 +1127,34 @@ export function renderObjC(
 		return `${declareVariable(iv.type || "id", iv.name)};`;
 	}
 
+	function methodMenuItems(m: ObjCMethod): ContextMenuItem[] {
+		const sig = m.signature || m.selector;
+		const items: ContextMenuItem[] = [{ label: "Copy signature", action: () => copyText(sig, "Copied signature") }];
+		if (parseMethodSignature(sig)) {
+			items.push({ label: "Copy selector", action: () => copyText(m.selector, "Copied selector") });
+		}
+		return items;
+	}
+
+	function memberMenuItems(member: SelectedMember): ContextMenuItem[] {
+		const declaration = member.kind === "property" ? formatProperty(member.property) : formatIvar(member.ivar);
+		const name = member.kind === "property" ? member.property.name : member.ivar.name;
+		const items: ContextMenuItem[] = [
+			{
+				label: "Copy name",
+				action: () => copyText(name, member.kind === "property" ? "Copied property name" : "Copied ivar name")
+			},
+			{ label: "Copy declaration", action: () => copyText(declaration, "Copied declaration") }
+		];
+		if (member.kind === "property" && member.property.attributes) {
+			items.push({
+				label: "Copy attributes",
+				action: () => copyText(member.property.attributes, "Copied attributes")
+			});
+		}
+		return items;
+	}
+
 	function renderDetail(): void {
 		detailHeader.innerHTML = "";
 		methodListContainer.innerHTML = "";
@@ -1082,6 +1196,7 @@ export function renderObjC(
 			title: string;
 			active: boolean;
 			onClick: () => void;
+			onContextMenu?: (event: MouseEvent) => void;
 			highlight?: boolean;
 		}[]
 	): void {
@@ -1104,6 +1219,7 @@ export function renderObjC(
 			else li.textContent = entry.text;
 			li.title = entry.title;
 			li.addEventListener("click", entry.onClick);
+			if (entry.onContextMenu) li.addEventListener("contextmenu", entry.onContextMenu);
 			if (collapsedGroups.has(title)) li.style.display = "none";
 			items.push(li);
 			list.appendChild(li);
@@ -1177,6 +1293,9 @@ export function renderObjC(
 					selectedMember = { kind: "property", property: p, owner: cls.name };
 					renderDetail();
 					renderSidebar();
+				},
+				onContextMenu: (event: MouseEvent) => {
+					showContextMenu(event, memberMenuItems({ kind: "property", property: p, owner: cls.name }));
 				}
 			}));
 
@@ -1191,6 +1310,9 @@ export function renderObjC(
 					selectedMember = { kind: "ivar", ivar: iv, owner: cls.name };
 					renderDetail();
 					renderSidebar();
+				},
+				onContextMenu: (event: MouseEvent) => {
+					showContextMenu(event, memberMenuItems({ kind: "ivar", ivar: iv, owner: cls.name }));
 				}
 			}));
 
@@ -1203,6 +1325,9 @@ export function renderObjC(
 				selectedMethod = m;
 				renderDetail();
 				renderSidebar();
+			},
+			onContextMenu: (event: MouseEvent) => {
+				showContextMenu(event, methodMenuItems(m));
 			}
 		});
 		const instanceEntries = instanceMethods.filter((m) => !matcher || matcher(m.signature)).map(methodEntry);
@@ -1269,6 +1394,16 @@ export function renderObjC(
 					};
 					renderDetail();
 					renderSidebar();
+				},
+				onContextMenu: (event: MouseEvent) => {
+					showContextMenu(
+						event,
+						memberMenuItems({
+							kind: "property",
+							property: p,
+							owner: `${cat.className} (${cat.name})`
+						})
+					);
 				}
 			}));
 
@@ -1281,6 +1416,9 @@ export function renderObjC(
 				selectedMethod = m;
 				renderDetail();
 				renderSidebar();
+			},
+			onContextMenu: (event: MouseEvent) => {
+				showContextMenu(event, methodMenuItems(m));
 			}
 		});
 
@@ -1383,6 +1521,18 @@ export function renderObjC(
 				}
 				renderDetail();
 				renderSidebar();
+			});
+			li.addEventListener("contextmenu", (event) => {
+				if (match.kind === "method") {
+					showContextMenu(event, methodMenuItems(match.method));
+				} else if (match.kind === "property") {
+					showContextMenu(
+						event,
+						memberMenuItems({ kind: "property", property: match.property, owner: clsName })
+					);
+				} else {
+					showContextMenu(event, memberMenuItems({ kind: "ivar", ivar: match.ivar, owner: clsName }));
+				}
 			});
 			list.appendChild(li);
 		}

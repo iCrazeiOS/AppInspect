@@ -479,6 +479,31 @@
   background-color: var(--accent-medium);
 }
 
+/* ── Context menu ── */
+
+.cls-ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 160px;
+  padding: 4px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.cls-ctx-item {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cls-ctx-item:hover {
+  background: rgba(77, 166, 255, 0.12);
+}
+
 .cls-method-list {
   list-style: none;
   padding: 0;
