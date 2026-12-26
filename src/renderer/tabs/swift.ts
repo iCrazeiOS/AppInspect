@@ -7,6 +7,7 @@ import type { CrossBinarySearchResult } from "../../shared/ipc-types";
 import type {
 	BinaryInfo,
 	SwiftConformance,
+	SwiftField,
 	SwiftMetadata,
 	SwiftMethod,
 	SwiftProtocol,
@@ -15,7 +16,8 @@ import type {
 	SwiftTypeKind,
 	SwiftWitnessEntry
 } from "../../shared/types";
-import { Dropdown, SearchBar } from "../components";
+import type { ContextMenuItem } from "../components";
+import { closeContextMenu, Dropdown, SearchBar, showContextMenu } from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { copyText } from "../utils/clipboard";
 import {
@@ -94,6 +96,7 @@ export function renderSwift(
 	binaryCount: number = 1,
 	browseAllBinaries = false
 ): void {
+	closeContextMenu();
 	container.innerHTML = "";
 	container.classList.add("cls-container", "swift-container");
 
@@ -365,6 +368,117 @@ export function renderSwift(
 		return name.startsWith(prefix) ? name.slice(prefix.length) : name;
 	}
 
+	function typeMenuItems(type: SwiftType): ContextMenuItem[] {
+		return [{ label: "Copy type name", action: () => copyText(type.fullName, "Copied type name") }];
+	}
+
+	function protocolMenuItems(protocol: SwiftProtocol): ContextMenuItem[] {
+		return [{ label: "Copy protocol name", action: () => copyText(protocol.fullName, "Copied protocol name") }];
+	}
+
+	function fieldMenuItems(field: SwiftField): ContextMenuItem[] {
+		const fieldType = field.type;
+		const items: ContextMenuItem[] = [
+			{ label: "Copy name", action: () => copyText(field.name, "Copied field name") }
+		];
+		if (fieldType) {
+			const declaration = `${field.name}: ${fieldType}`;
+			items.push(
+				{ label: "Copy type", action: () => copyText(fieldType, "Copied type") },
+				{ label: "Copy declaration", action: () => copyText(declaration, "Copied declaration") }
+			);
+		}
+		if (field.offset !== undefined) {
+			const offset = field.offset;
+			items.push({ label: "Copy offset", action: () => copyText(String(offset), "Copied offset") });
+		}
+		return items;
+	}
+
+	function methodMenuItems(owner: string, method: SwiftMethod): ContextMenuItem[] {
+		const shortName = shortMemberName(owner, method.name);
+		const items: ContextMenuItem[] = [
+			{ label: "Copy name", action: () => copyText(shortName, "Copied method name") }
+		];
+		if (method.name !== shortName) {
+			items.push({ label: "Copy full name", action: () => copyText(method.name, "Copied full name") });
+		}
+		items.push({ label: "Copy address", action: () => copyText(method.address, "Copied address") });
+		const symbol = method.symbol;
+		if (symbol) {
+			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
+		}
+		return items;
+	}
+
+	function requirementMenuItems(protocol: SwiftProtocol, requirement: SwiftProtocolRequirement): ContextMenuItem[] {
+		const items: ContextMenuItem[] = [];
+		const name = requirement.name;
+		if (name) {
+			const shortName = shortMemberName(protocol.fullName, name);
+			items.push({ label: "Copy name", action: () => copyText(shortName, "Copied requirement name") });
+			if (name !== shortName) {
+				items.push({ label: "Copy full name", action: () => copyText(name, "Copied full name") });
+			}
+		}
+		const address = requirement.defaultImplementation;
+		if (address) {
+			items.push({ label: "Copy address", action: () => copyText(address, "Copied address") });
+		}
+		const symbol = requirement.symbol;
+		if (symbol) {
+			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
+		}
+		return items;
+	}
+
+	function witnessMenuItems(entry: SwiftWitnessEntry): ContextMenuItem[] {
+		const items: ContextMenuItem[] = [];
+		const name = entry.name;
+		if (name) {
+			items.push({ label: "Copy name", action: () => copyText(name, "Copied witness name") });
+		}
+		const address = entry.address;
+		if (address) {
+			items.push({ label: "Copy address", action: () => copyText(address, "Copied address") });
+		}
+		const symbol = entry.symbol;
+		if (symbol) {
+			items.push({ label: "Copy symbol", action: () => copyText(symbol, "Copied symbol") });
+		}
+		return items;
+	}
+
+	function conformanceMenuItems(conformance: SwiftConformance): ContextMenuItem[] {
+		const items: ContextMenuItem[] = [
+			{ label: "Copy type name", action: () => copyText(conformance.typeName, "Copied type name") }
+		];
+		const address = conformance.witnessTable?.address;
+		if (address) {
+			items.push({ label: "Copy witness table address", action: () => copyText(address, "Copied address") });
+		}
+		return items;
+	}
+
+	function witnessTableMenuItems(conformance: SwiftConformance): ContextMenuItem[] {
+		const table = conformance.witnessTable;
+		const items: ContextMenuItem[] = [
+			{
+				label: "Copy protocol name",
+				action: () => copyText(conformance.protocolName, "Copied protocol name")
+			}
+		];
+		if (table?.address) {
+			const address = table.address;
+			items.push({ label: "Copy table address", action: () => copyText(address, "Copied address") });
+		}
+		if (table?.accessorAddress) {
+			const address = table.accessorAddress;
+			items.push({ label: "Copy accessor address", action: () => copyText(address, "Copied address") });
+		}
+		return items;
+	}
+
 	function witnessDisplayName(entry: SwiftWitnessEntry, protocolName: string): string {
 		const name = entry.name;
 		if (!name) return entry.symbol ?? (entry.mangledName ? "(mangled type name)" : "(no symbol)");
@@ -423,6 +537,9 @@ export function renderSwift(
 		row.addEventListener("dblclick", () => {
 			copyText(`${method.address}  ${method.name}`, "Copied method");
 		});
+		row.addEventListener("contextmenu", (event) => {
+			showContextMenu(event, methodMenuItems(type.fullName, method));
+		});
 		return row;
 	}
 
@@ -463,6 +580,9 @@ export function renderSwift(
 		row.title = tooltipParts.join("\n");
 		row.addEventListener("dblclick", () => {
 			copyText([entry.address, entry.symbol ?? entry.name].filter(Boolean).join("  "), "Copied witness");
+		});
+		row.addEventListener("contextmenu", (event) => {
+			showContextMenu(event, witnessMenuItems(entry));
 		});
 		return row;
 	}
@@ -569,6 +689,9 @@ export function renderSwift(
 		if (requirement.defaultImplementation) tooltipParts.push(requirement.defaultImplementation);
 		if (requirement.symbol) tooltipParts.push(requirement.symbol);
 		row.title = tooltipParts.join("\n");
+		row.addEventListener("contextmenu", (event) => {
+			showContextMenu(event, requirementMenuItems(protocol, requirement));
+		});
 		return row;
 	}
 
@@ -604,6 +727,9 @@ export function renderSwift(
 
 			const summary = document.createElement("summary");
 			summary.className = "swift-witness-summary";
+			summary.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, witnessTableMenuItems(conformance));
+			});
 			const summaryName = document.createElement("span");
 			summaryName.className = "swift-witness-protocol";
 			summaryName.textContent = conformance.protocolName;
@@ -771,6 +897,11 @@ export function renderSwift(
 			row.appendChild(binSpan);
 
 			row.addEventListener("click", () => activateCrossResult(i));
+			row.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, [
+					{ label: "Copy type name", action: () => copyText(result.match, "Copied type name") }
+				]);
+			});
 			fragment.appendChild(row);
 		}
 		rowContainer.innerHTML = "";
@@ -847,6 +978,9 @@ export function renderSwift(
 				selectedIndex = i;
 				selectType(type);
 			});
+			row.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, typeMenuItems(type));
+			});
 
 			fragment.appendChild(row);
 		}
@@ -902,6 +1036,9 @@ export function renderSwift(
 		badge.textContent = KIND_BADGE[type.kind];
 		heading.appendChild(badge);
 		heading.appendChild(document.createTextNode(type.fullName));
+		heading.addEventListener("contextmenu", (event) => {
+			showContextMenu(event, typeMenuItems(type));
+		});
 		detailHeader.appendChild(heading);
 
 		const meta = document.createElement("div");
@@ -933,17 +1070,36 @@ export function renderSwift(
 			detailHeader.appendChild(addresses);
 		}
 
-		if (type.superclass) {
+		const superclass = type.superclass;
+		if (superclass) {
 			const superLine = document.createElement("div");
-			superLine.className = "swift-superclass";
+			superLine.className = "cls-detail-protos";
 			const label = document.createElement("span");
-			label.className = "swift-superclass-label";
+			label.className = "cls-detail-protos-label";
 			label.textContent = "Inherits:";
 			superLine.appendChild(label);
-			const value = document.createElement("span");
-			value.className = "swift-superclass-value";
-			value.textContent = type.superclass;
-			superLine.appendChild(value);
+			const superclassType =
+				allTypes.find((candidate) => candidate.fullName === superclass) ??
+				allTypes.find(
+					(candidate) =>
+						candidate.kind === "class" && candidate.name === superclass && candidate.module === type.module
+				);
+			const badge = document.createElement("span");
+			badge.className = "cls-proto-badge";
+			badge.textContent = superclass;
+			if (superclassType) {
+				badge.title = `Select ${superclass}`;
+				badge.addEventListener("click", () => selectAndRevealType(superclassType));
+			}
+			badge.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, [
+					{
+						label: "Copy superclass name",
+						action: () => copyText(superclass, "Copied superclass name")
+					}
+				]);
+			});
+			superLine.appendChild(badge);
 			detailHeader.appendChild(superLine);
 		}
 
@@ -963,6 +1119,14 @@ export function renderSwift(
 				protoBadge.addEventListener("click", () => {
 					const protocol = protocolDescriptorAddress && protocolByAddress.get(protocolDescriptorAddress);
 					if (protocol) selectProtocol(protocol);
+				});
+				protoBadge.addEventListener("contextmenu", (event) => {
+					showContextMenu(event, [
+						{
+							label: "Copy protocol name",
+							action: () => copyText(protocolName, "Copied protocol name")
+						}
+					]);
 				});
 				protoLine.appendChild(protoBadge);
 			}
@@ -1017,6 +1181,9 @@ export function renderSwift(
 				row.addEventListener("dblclick", () => {
 					copyText(field.type ? `${field.name}: ${field.type}` : field.name, "Copied field");
 				});
+				row.addEventListener("contextmenu", (event) => {
+					showContextMenu(event, fieldMenuItems(field));
+				});
 				list.appendChild(row);
 			}
 			detailScroll.appendChild(list);
@@ -1046,6 +1213,9 @@ export function renderSwift(
 				item.appendChild(childBadge);
 				item.appendChild(document.createTextNode(child.name));
 				item.addEventListener("click", () => selectAndRevealType(child));
+				item.addEventListener("contextmenu", (event) => {
+					showContextMenu(event, typeMenuItems(child));
+				});
 				nestedList.appendChild(item);
 			}
 			detailScroll.appendChild(nestedList);
@@ -1063,6 +1233,9 @@ export function renderSwift(
 		badge.textContent = "P";
 		heading.appendChild(badge);
 		heading.appendChild(document.createTextNode(protocol.fullName));
+		heading.addEventListener("contextmenu", (event) => {
+			showContextMenu(event, protocolMenuItems(protocol));
+		});
 		detailHeader.appendChild(heading);
 
 		const meta = document.createElement("div");
@@ -1130,6 +1303,9 @@ export function renderSwift(
 			if (type) {
 				item.addEventListener("click", () => selectAndRevealType(type));
 			}
+			item.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, conformanceMenuItems(conformance));
+			});
 			list.appendChild(item);
 		}
 		detailScroll.appendChild(list);
@@ -1198,6 +1374,9 @@ export function renderSwift(
 			item.textContent = protocol.fullName;
 			item.title = `${protocol.fullName} \u2014 ${formatCount(protocol.conformingTypes.length, "conforming type")}`;
 			item.addEventListener("click", () => selectProtocol(protocol));
+			item.addEventListener("contextmenu", (event) => {
+				showContextMenu(event, protocolMenuItems(protocol));
+			});
 			protocolList.appendChild(item);
 			protocolItems.set(protocol, item);
 		}

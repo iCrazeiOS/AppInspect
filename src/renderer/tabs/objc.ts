@@ -5,7 +5,8 @@
  */
 
 import { declareVariable } from "../../shared/objc";
-import { SearchBar } from "../components";
+import type { ContextMenuItem } from "../components";
+import { closeContextMenu, SearchBar, showContextMenu } from "../components";
 import { showToast } from "../components/toast";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { copyText } from "../utils/clipboard";
@@ -97,72 +98,6 @@ const BUFFER = 20;
 
 /** Set externally (e.g. by cross-binary click) to auto-select a class after render. */
 let pendingClassSelect: string | null = null;
-
-// ── Context menu ──
-
-let contextMenu: HTMLElement | null = null;
-
-function onContextMenuMouseDown(e: MouseEvent): void {
-	if (contextMenu && !contextMenu.contains(e.target as Node)) closeContextMenu();
-}
-
-function onContextMenuKeyDown(e: KeyboardEvent): void {
-	if (e.key === "Escape") closeContextMenu();
-}
-
-function closeContextMenu(): void {
-	if (!contextMenu) return;
-	contextMenu.remove();
-	contextMenu = null;
-	document.removeEventListener("mousedown", onContextMenuMouseDown);
-	document.removeEventListener("keydown", onContextMenuKeyDown);
-	window.removeEventListener("blur", closeContextMenu);
-	window.removeEventListener("resize", closeContextMenu);
-}
-
-interface ContextMenuItem {
-	label: string;
-	action: () => void;
-}
-
-function showContextMenu(event: MouseEvent, items: ContextMenuItem[]): void {
-	event.preventDefault();
-	closeContextMenu();
-	if (items.length === 0) return;
-
-	const menu = document.createElement("div");
-	menu.className = "cls-ctx-menu";
-	menu.style.left = `${event.clientX}px`;
-	menu.style.top = `${event.clientY}px`;
-	for (const item of items) {
-		const menuItem = document.createElement("div");
-		menuItem.className = "cls-ctx-item";
-		menuItem.textContent = item.label;
-		menuItem.addEventListener("click", () => {
-			closeContextMenu();
-			item.action();
-		});
-		menu.appendChild(menuItem);
-	}
-	document.body.appendChild(menu);
-	contextMenu = menu;
-
-	requestAnimationFrame(() => {
-		if (!menu.isConnected) return;
-		const rect = menu.getBoundingClientRect();
-		if (rect.right > window.innerWidth) {
-			menu.style.left = `${Math.max(4, window.innerWidth - rect.width - 4)}px`;
-		}
-		if (rect.bottom > window.innerHeight) {
-			menu.style.top = `${Math.max(4, window.innerHeight - rect.height - 4)}px`;
-		}
-	});
-
-	document.addEventListener("mousedown", onContextMenuMouseDown);
-	document.addEventListener("keydown", onContextMenuKeyDown);
-	window.addEventListener("blur", closeContextMenu);
-	window.addEventListener("resize", closeContextMenu);
-}
 
 // ── Main render ──
 

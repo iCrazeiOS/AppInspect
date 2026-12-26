@@ -1,3 +1,5 @@
+export type { ContextMenuItem } from "./context-menu";
+export { closeContextMenu, showContextMenu } from "./context-menu";
 export type { Column } from "./data-table";
 export { DataTable } from "./data-table";
 export { Dropdown } from "./dropdown";
