@@ -20,7 +20,7 @@ import {
 	showAllAcrossBinaries
 } from "../utils/cross-binary-search";
 import { formatCount, plural } from "../utils/format";
-import { highlightLogos, highlightObjCMethod } from "../utils/highlight";
+import { highlightLogos, highlightObjC } from "../utils/highlight";
 import { loadWidths } from "../utils/layout-store";
 import { generateLogosHook, parseMethodSignature } from "../utils/logos-hook";
 import { initPanelResize } from "../utils/panel-resize";
@@ -822,7 +822,7 @@ export function renderObjC(
 				if (selectedMember?.kind === "property" && selectedMember.property === p) {
 					li.classList.add("cls-method-active");
 				}
-				li.innerHTML = highlightObjCMethod(formatProperty(p));
+				li.innerHTML = highlightObjC(formatProperty(p));
 				li.title = formatProperty(p);
 				li.addEventListener("click", () => {
 					selectedProtoMethod = null;
@@ -854,7 +854,7 @@ export function renderObjC(
 				if (selectedProtoMethod?.method === m) {
 					li.classList.add("cls-method-active");
 				}
-				li.innerHTML = highlightObjCMethod(m.signature || m.selector);
+				li.innerHTML = highlightObjC(m.signature || m.selector);
 				li.title = m.selector;
 				li.addEventListener("click", () => {
 					selectedMember = null;
@@ -1095,7 +1095,7 @@ export function renderObjC(
 			const li = document.createElement("li");
 			li.className = "cls-method-item";
 			if (entry.active) li.classList.add("cls-method-active");
-			if (entry.highlight !== false) li.innerHTML = highlightObjCMethod(entry.text);
+			if (entry.highlight !== false) li.innerHTML = highlightObjC(entry.text);
 			else li.textContent = entry.text;
 			li.title = entry.title;
 			li.addEventListener("click", entry.onClick);
@@ -1337,7 +1337,7 @@ export function renderObjC(
 			const li = document.createElement("li");
 			li.className = "cls-method-item";
 			if (active) li.classList.add("cls-method-active");
-			li.innerHTML = highlightObjCMethod(text);
+			li.innerHTML = highlightObjC(text);
 			li.title = text;
 			li.addEventListener("click", () => {
 				const cls = allClasses.find((c) => c.name === clsName);
@@ -1487,7 +1487,7 @@ export function renderObjC(
 		// Full method signature (wrapping)
 		const sigBlock = document.createElement("div");
 		sigBlock.className = "cls-sb-sig";
-		sigBlock.innerHTML = highlightObjCMethod(sig);
+		sigBlock.innerHTML = highlightObjC(sig);
 		inner.appendChild(sigBlock);
 
 		// ── Copy buttons section ──
@@ -1581,7 +1581,7 @@ export function renderObjC(
 		// Method signature
 		const sigBlock = document.createElement("div");
 		sigBlock.className = "cls-sb-sig";
-		sigBlock.innerHTML = highlightObjCMethod(sig);
+		sigBlock.innerHTML = highlightObjC(sig);
 		inner.appendChild(sigBlock);
 
 		// Copy buttons
@@ -1629,7 +1629,7 @@ export function renderObjC(
 		const sigBlock = document.createElement("div");
 		sigBlock.className = "cls-sb-sig";
 		const declaration = member.kind === "property" ? formatProperty(member.property) : formatIvar(member.ivar);
-		sigBlock.textContent = declaration;
+		sigBlock.innerHTML = highlightObjC(declaration);
 		inner.appendChild(sigBlock);
 
 		// Member facts (type, attributes, offset, backing ivar)

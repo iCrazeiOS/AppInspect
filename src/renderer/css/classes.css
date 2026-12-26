@@ -491,7 +491,6 @@
 
 .cls-method-active {
   background-color: var(--accent-medium) !important;
-  color: var(--accent);
 }
 
 .cls-proto-method-group {
