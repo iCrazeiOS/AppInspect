@@ -207,22 +207,17 @@ describe("resolveReference", () => {
 			});
 		});
 
-		it("routes archive files to the Electron file tree", () => {
-			expect(
-				resolveReference(
-					finding({
-						category: "electron-renderer",
-						source: "app.asar/renderer/index.js"
-					}),
-					"source",
-					ctx
-				)
-			).toEqual({
-				sectionTab: "electron",
-				kind: "electron",
-				view: "files",
-				path: "renderer/index.js"
-			});
+		it("routes archive files to the Electron file tree, whatever was found in them", () => {
+			for (const category of ["electron-renderer", "credential-leak"]) {
+				expect(
+					resolveReference(finding({ category, source: "app.asar/renderer/index.js" }), "source", ctx)
+				).toEqual({
+					sectionTab: "electron",
+					kind: "electron",
+					view: "files",
+					path: "renderer/index.js"
+				});
+			}
 		});
 
 		it("routes unpacked archive files to the Electron file tree", () => {

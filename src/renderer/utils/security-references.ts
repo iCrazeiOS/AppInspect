@@ -151,6 +151,11 @@ export function resolveReference(
 			const source = finding.source?.trim();
 			if (!source) return null;
 
+			// Whatever was found, the Files tab does not list what is inside the archive
+			if (ctx.hasElectron && source.startsWith(ELECTRON_ASAR_PREFIX)) {
+				return electronFileTarget(source.slice(ELECTRON_ASAR_PREFIX.length));
+			}
+
 			if (finding.category.startsWith("electron-")) {
 				if (!ctx.hasElectron) return null;
 				if (source === "app.asar") {
@@ -164,9 +169,6 @@ export function resolveReference(
 						};
 					}
 					return { sectionTab: "electron", kind: "electron", view: "package" };
-				}
-				if (source.startsWith(ELECTRON_ASAR_PREFIX)) {
-					return electronFileTarget(source.slice(ELECTRON_ASAR_PREFIX.length));
 				}
 				if (source.startsWith(ELECTRON_UNPACKED_PREFIX)) {
 					return electronFileTarget(source.slice(ELECTRON_UNPACKED_PREFIX.length));
