@@ -1,5 +1,7 @@
 /** Shared right-click context menu for list and detail rows. */
 
+import { lockScroll, unlockScroll } from "../utils/scroll-lock";
+
 export interface ContextMenuItem {
 	label: string;
 	action: () => void;
@@ -22,6 +24,7 @@ export function closeContextMenu(): void {
 	if (!activeMenu) return;
 	activeMenu.remove();
 	activeMenu = null;
+	unlockScroll();
 	document.removeEventListener("mousedown", onMouseDown);
 	document.removeEventListener("keydown", onKeyDown);
 	window.removeEventListener("blur", closeContextMenu);
@@ -49,6 +52,7 @@ export function showContextMenu(event: MouseEvent, items: ContextMenuItem[]): vo
 	}
 	document.body.appendChild(menu);
 	activeMenu = menu;
+	lockScroll();
 
 	requestAnimationFrame(() => {
 		if (!menu.isConnected) return;

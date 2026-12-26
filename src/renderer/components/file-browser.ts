@@ -20,6 +20,7 @@ import {
 } from "../utils/file-browser";
 import { formatRelativeTime, formatSize } from "../utils/format";
 import { initPanelResize } from "../utils/panel-resize";
+import { lockScroll, unlockScroll } from "../utils/scroll-lock";
 import { compileSearchMatcher } from "../utils/search-matcher";
 import { FilePreviewPane } from "./file-preview";
 import { SearchBar } from "./search-bar";
@@ -399,6 +400,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		if (this.activeMenu) {
 			this.activeMenu.remove();
 			this.activeMenu = null;
+			unlockScroll();
 		}
 		if (this.menuDismiss) {
 			document.removeEventListener("mousedown", this.menuDismiss);
@@ -444,6 +446,7 @@ export class FileBrowser<T extends BrowserTreeNode> {
 		}
 		document.body.appendChild(menu);
 		this.activeMenu = menu;
+		lockScroll();
 
 		// Clamp to viewport
 		requestAnimationFrame(() => {

@@ -12,6 +12,7 @@
 import type { SizeModuleKind, SizeTreeNode } from "../../shared/types";
 import { el } from "../utils/dom";
 import { formatCount, formatSize } from "../utils/format";
+import { lockScroll, unlockScroll } from "../utils/scroll-lock";
 
 export interface Rect {
 	x: number;
@@ -426,6 +427,7 @@ export function mountTreemap(
 		if (!menu) return;
 		menu.remove();
 		menu = null;
+		unlockScroll();
 		document.removeEventListener("mousedown", dismissMenu, true);
 	};
 	const dismissMenu = (event: MouseEvent) => {
@@ -445,6 +447,7 @@ export function mountTreemap(
 		next.style.top = `${event.clientY}px`;
 		document.body.appendChild(next);
 		menu = next;
+		lockScroll();
 		requestAnimationFrame(() => {
 			const bounds = next.getBoundingClientRect();
 			if (bounds.right > window.innerWidth) {
