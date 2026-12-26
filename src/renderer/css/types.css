@@ -7,6 +7,7 @@
   gap: var(--space-s);
   padding: 0 var(--space-s);
   border-radius: 4px;
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -88,6 +89,11 @@
   overflow-wrap: anywhere;
 }
 
+.detail > .detail-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
 .detail > .heading {
   margin-top: var(--space-s);
 }
@@ -110,6 +116,7 @@
 .detail-row {
   padding: var(--space-xs) var(--space-s);
   border-radius: 4px;
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -131,6 +138,7 @@
 
 .inspector-declaration {
   max-height: 240px;
+  font-size: 13px;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

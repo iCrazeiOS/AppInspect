@@ -1,4 +1,8 @@
 /* ── Size (sz-) ── */
+.sz-stats .stat-value {
+  font-size: 22px;
+}
+
 .sz-list {
   display: flex;
   flex-direction: column;

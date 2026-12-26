@@ -281,6 +281,10 @@ html, body {
   width: 100%;
 }
 
+.btn--primary {
+  font-size: 13px;
+}
+
 .btn--icon {
   width: 28px;
   padding: 0;
@@ -408,7 +412,7 @@ html, body {
   max-width: 100%;
   color: var(--tone, var(--text-muted));
   background-color: color-mix(in srgb, var(--tone, var(--text-muted)) 15%, transparent);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .badge {
@@ -495,7 +499,7 @@ button.tag:hover,
 
 .card-title {
   padding: var(--space-s) var(--space-l);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -536,7 +540,7 @@ button.tag:hover,
   justify-self: start;
   max-width: 100%;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -550,6 +554,7 @@ button.tag:hover,
 
 .check-mark {
   width: 16px;
+  font-size: 15px;
   text-align: center;
   font-weight: 700;
   color: var(--tone, var(--text-muted));
@@ -684,6 +689,15 @@ button.tag:hover,
 
 .empty-message {
   max-width: 340px;
+  font-size: 14px;
+}
+
+.start-screen .empty-message {
+  font-size: 15px;
+}
+
+.empty .btn {
+  font-size: 13px;
 }
 
 .spinner {

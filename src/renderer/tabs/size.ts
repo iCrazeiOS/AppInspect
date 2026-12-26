@@ -241,12 +241,14 @@ export function renderSize(container: HTMLElement, data: SizeBreakdown | null, s
 	toolbar.appendChild(views.element);
 
 	const moduleCount = data.modules.filter((m) => m.kind !== "unattributed").length;
+	const stats = buildStats(
+		{ value: formatSize(data.binarySize), label: "Binary size" },
+		{ value: percent(data.attributedSize, data.sectionSize), label: "Attributed to modules" },
+		{ value: moduleCount, label: plural(moduleCount, "Module") }
+	);
+	stats.classList.add("sz-stats");
 	wrapper.append(
-		buildStats(
-			{ value: formatSize(data.binarySize), label: "Binary size" },
-			{ value: percent(data.attributedSize, data.sectionSize), label: "Attributed to modules" },
-			{ value: moduleCount, label: plural(moduleCount, "Module") }
-		),
+		stats,
 		el(
 			"p",
 			"note",

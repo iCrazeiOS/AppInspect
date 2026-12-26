@@ -23,6 +23,10 @@
   overflow-wrap: anywhere;
 }
 
+.hdr-table .heading {
+  font-family: var(--font-ui);
+}
+
 .hdr-table tr:last-child td {
   border-bottom: none;
 }

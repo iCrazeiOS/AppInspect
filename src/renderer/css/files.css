@@ -32,6 +32,7 @@
 .fb-tree-icon {
   flex-shrink: 0;
   width: 16px;
+  font-size: 14px;
 }
 
 .fb-tree-name {
@@ -53,6 +54,10 @@
 .fb-tree-modified {
   min-width: 48px;
   text-align: right;
+}
+
+.fb-tree-size {
+  font-family: var(--font-mono);
 }
 
 .fb-preview-header {

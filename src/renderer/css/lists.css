@@ -34,7 +34,7 @@
 }
 
 .sb-icon {
-  font-size: 13px;
+  font-size: 14px;
   opacity: 0.5;
 }
 
@@ -60,7 +60,7 @@
   color: var(--text-muted);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
@@ -226,13 +226,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* ── JSON tree (jt-) ── */
 .jt-root {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   user-select: text;
 }
 
