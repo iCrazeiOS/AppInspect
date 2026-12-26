@@ -15,7 +15,7 @@ import type {
 	SwiftTypeKind,
 	SwiftWitnessEntry
 } from "../../shared/types";
-import { SearchBar } from "../components";
+import { Dropdown, SearchBar } from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { copyText } from "../utils/clipboard";
 import {
@@ -275,9 +275,11 @@ export function renderSwift(
 		filterBar.appendChild(button);
 	}
 
+	const moduleDropdownRoot = document.createElement("div");
+	moduleDropdownRoot.className = "swift-module-dropdown";
 	const moduleSelect = document.createElement("select");
-	moduleSelect.className = "swift-module-select";
-	moduleSelect.title = "Filter by Swift module";
+	moduleSelect.hidden = true;
+	moduleSelect.setAttribute("aria-label", "Filter by Swift module");
 	const allOption = document.createElement("option");
 	allOption.value = "";
 	allOption.textContent = "All modules";
@@ -287,9 +289,12 @@ export function renderSwift(
 		option.value = module;
 		const label = module || "(no module)";
 		const isMain = mainModuleName !== "" && module.toLowerCase() === mainModuleName.toLowerCase();
-		option.textContent = `${label} (${typesByModule.get(module) ?? 0})${isMain ? "\u00A0\u00A0[Main]" : ""}`;
+		option.textContent = `${label}${isMain ? "\u00A0\u00A0[Main]" : ""}`;
+		option.dataset.meta = String(typesByModule.get(module) ?? 0);
 		moduleSelect.appendChild(option);
 	}
+	moduleDropdownRoot.appendChild(moduleSelect);
+	const moduleDropdown = new Dropdown(moduleSelect);
 	const prefixToggle = document.createElement("button");
 	prefixToggle.type = "button";
 	prefixToggle.className = "swift-filter-btn swift-prefix-toggle";
@@ -315,7 +320,7 @@ export function renderSwift(
 
 	function updateFilterBarDisabled(): void {
 		for (const btn of kindButtons) btn.disabled = xbin.active;
-		moduleSelect.disabled = xbin.active;
+		moduleDropdown.disabled = xbin.active;
 		updatePrefixToggle();
 	}
 
@@ -327,7 +332,7 @@ export function renderSwift(
 	const moduleGroup = document.createElement("div");
 	moduleGroup.className = "swift-module-group";
 	moduleGroup.appendChild(prefixToggle);
-	moduleGroup.appendChild(moduleSelect);
+	moduleGroup.appendChild(moduleDropdownRoot);
 	filterBar.appendChild(moduleGroup);
 	updatePrefixToggle();
 
@@ -1144,7 +1149,7 @@ export function renderSwift(
 			for (const [i, btn] of kindButtons.entries()) {
 				btn.classList.toggle("swift-filter-btn--active", KIND_FILTERS[i]?.id === "all");
 			}
-			moduleSelect.value = "";
+			moduleDropdown.value = "";
 			updateFilterBarDisabled();
 			searchBar.setValue("", false);
 			filterTerm = "";

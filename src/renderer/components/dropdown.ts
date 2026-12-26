@@ -1,7 +1,7 @@
 /**
  * Custom dropdown layered over a hidden native <select>. The select stays the
- * source of truth (value, disabled, change events) while option rows can show
- * a right-aligned meta label such as a file size.
+ * source of truth (value, disabled, change events) while an option's
+ * `dataset.meta` shows a right-aligned label such as a size or count.
  */
 
 export class Dropdown {
