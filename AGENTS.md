@@ -46,6 +46,56 @@ One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained
 
 Extracted containers cached in `~/.appinspect/cache/` keyed by MD5(path+size+mtime). Cache mtime is touched on access for LRU-style pruning (7-day expiry). The Settings panel can clear the cache on demand; entries used by open sessions and fresh `-tmp-` dirs are kept.
 
+## Renderer UI
+
+Every tab is built from the same components (`src/renderer/components/`, exported from its `index.ts`) and the same CSS building blocks (`src/renderer/index.css`). When adding or changing UI, look there first and reuse what exists.
+
+### Components
+
+| Need | Use |
+|------|-----|
+| Button, icon button, full-width button | `buildButton` (`variant`: `accent` for a tab's main action, `icon`, `block`) |
+| Figures at the top of a tab | `buildStats` |
+| Box with a title | `buildCard`, in a `.card-grid` when there are several |
+| Label and value | `buildKV` (text values copy on double-click) |
+| Status, e.g. "Encrypted" / name, e.g. a class or flag | `buildBadge` / `buildTag`, `buildTagList` |
+| Pass or fail | `buildCheck` |
+| Switch between views or sort orders | `Segmented` |
+| Filters that toggle | `FilterChips` |
+| Pick one of many | `Dropdown` |
+| Search | `SearchBar`, with `buildSearchToggle` for extra toggles |
+| Searchable, sortable table | `SearchTable` (includes filters and searching all binaries) |
+| Long list or tree | `VirtualList` |
+| Searchable list of types | `TypeList`, with `CollapsibleList` for shorter lists under it |
+| Resizable panels | `SplitView` |
+| File tree with preview | `FileBrowser` |
+| Plist or JSON value | `JsonTree` |
+| Context menu | `showContextMenu`, with `copyItems` for the copy entries |
+| Nothing to show in a tab / in a panel | `buildEmptyState` / `buildHint` |
+| Waiting | `buildLoading` |
+| Copying, notifications | `copyText`, `makeCopyable` (`utils/clipboard.ts`), `showToast` |
+| Plain elements | `el` (`utils/dom.ts`) |
+
+### Layout
+
+- A tab's root is a `.tab-view`. Add `.tab-view--fill` when its content should fill the panel and scroll by itself (tables, lists, split views)
+- Order from the top, leaving out what a tab does not need: stats, toolbar, search bar, filter chips, content
+- In a `.toolbar`, views go on the left and actions on the right (`.spacer` on the first action)
+
+### Styles
+
+- Take colours, spacing and fonts from the variables in `index.css`. Padding, margins and gaps come from the `--space-*` scale, not pixel values
+- Colour a status with a `Tone` (`toned()`, `.tone-*`) instead of a class per state. Green is good, yellow a warning, red bad; accent, orange and purple only tell things apart
+- Names, values and code taken from a binary use the monospace font (`.mono`); labels use the UI font
+- Shared styles go in `index.css`, or `css/lists.css` for lists, tables, search bars and split views. `css/shell.css` covers everything around the tabs. Add a class with a tab's prefix (e.g. `sz-`, `cmp-`) only for what is unique to that tab
+- No inline `style` attributes in HTML: the CSP blocks them. Set `element.style` for values that are computed
+
+### Changing it
+
+- To make a tab look or behave differently, extend the shared component if other tabs would want it too. Do not copy it or override its styles from a tab
+- Move something into `components/` once a second tab needs it, and add it to the table above
+- Delete classes, options and exports that a change leaves unused
+
 ## Code style
 
 - **Files:** kebab-case (`load-commands.ts`, `data-table.ts`)
