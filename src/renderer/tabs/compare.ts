@@ -253,7 +253,7 @@ function buildPicker(className: string, label: string, onChange: (value: string)
 	select.setAttribute("aria-label", label);
 	select.addEventListener("change", () => onChange(select.value));
 	root.appendChild(select);
-	pickers.set(select, { dropdown: new Dropdown(select), offered: "" });
+	pickers.set(select, { dropdown: new Dropdown(select, true), offered: "" });
 	return root;
 }
 
@@ -579,7 +579,7 @@ function buildSelect<T extends string>(
 	select.value = selected ?? "";
 	select.addEventListener("change", () => onChange((select.value || null) as T | null));
 	root.appendChild(select);
-	new Dropdown(select);
+	new Dropdown(select, true);
 	return root;
 }
 

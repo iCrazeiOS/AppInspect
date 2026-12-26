@@ -6,6 +6,7 @@
  */
 
 import { el } from "../utils/dom";
+import { truncateMiddle } from "../utils/truncate";
 import { caret } from "./elements";
 
 let openDropdown: Dropdown | null = null;
@@ -18,10 +19,15 @@ export function closeDropdown(): void {
 export class Dropdown {
 	readonly trigger: HTMLButtonElement;
 	private readonly select: HTMLSelectElement;
+	private readonly label = el("span", "dropdown-trigger-label");
 	private menu: HTMLDivElement | null = null;
 	private disabledState = false;
 
-	constructor(select: HTMLSelectElement) {
+	constructor(
+		select: HTMLSelectElement,
+		/** Cut long labels short in the middle, for paths that differ in how they end. */
+		private readonly cutsMiddle = false
+	) {
 		this.select = select;
 
 		const trigger = el("button", "dropdown-trigger");
@@ -56,6 +62,8 @@ export class Dropdown {
 		});
 
 		this.render();
+		// Also runs when the trigger first gets a size, as when its tab is shown
+		if (cutsMiddle) new ResizeObserver(() => this.fitLabel()).observe(trigger);
 	}
 
 	get value(): string {
@@ -93,6 +101,11 @@ export class Dropdown {
 		if (restoreFocus && hadFocus) this.trigger.focus({ preventScroll: true });
 	}
 
+	private fitLabel(): void {
+		this.label.textContent = this.select.selectedOptions[0]?.textContent ?? "";
+		if (this.cutsMiddle) truncateMiddle([this.label]);
+	}
+
 	private render(): void {
 		const option = this.select.selectedOptions[0];
 		this.trigger.replaceChildren();
@@ -100,12 +113,9 @@ export class Dropdown {
 		const caretEl = el("span", "menu-item-meta", caret(true));
 		caretEl.setAttribute("aria-hidden", "true");
 		const meta = option?.dataset.meta;
-		this.trigger.append(
-			el("span", "dropdown-trigger-label", option?.textContent ?? ""),
-			...(meta ? [el("span", "menu-item-meta", meta)] : []),
-			caretEl
-		);
+		this.trigger.append(this.label, ...(meta ? [el("span", "menu-item-meta", meta)] : []), caretEl);
 
+		this.fitLabel();
 		this.trigger.title = option ? [option.textContent, meta].filter(Boolean).join(" \u2014 ") : "";
 	}
 
@@ -133,6 +143,7 @@ export class Dropdown {
 
 			item.appendChild(el("span", "menu-item-label", option.textContent ?? ""));
 			if (option.dataset.meta) item.appendChild(el("span", "menu-item-meta", option.dataset.meta));
+			item.setAttribute("aria-label", option.textContent ?? "");
 			item.title = [option.textContent, option.dataset.meta].filter(Boolean).join(" \u2014 ");
 
 			item.addEventListener("click", () => {
@@ -162,6 +173,8 @@ export class Dropdown {
 		menu.style.maxHeight = `${Math.max(120, Math.min(360, placeAbove ? spaceAbove : spaceBelow))}px`;
 		if (placeAbove) menu.style.bottom = `${window.innerHeight - rect.top + 4}px`;
 		else menu.style.top = `${rect.bottom + 4}px`;
+
+		if (this.cutsMiddle) truncateMiddle(Array.from(menu.querySelectorAll<HTMLElement>(".menu-item-label")));
 
 		this.trigger.setAttribute("aria-expanded", "true");
 		document.addEventListener("mousedown", this.onDocumentMouseDown);
