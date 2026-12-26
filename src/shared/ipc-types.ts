@@ -229,9 +229,9 @@ export type InvokeChannelMap = {
 		params: {
 			/** The open file the comparison belongs to. */
 			sessionId: string;
-			/** An open file, or any other, which is then analysed in the background. */
-			otherPath: string;
-			isOtherNewer: boolean;
+			/** Open files, or any others, which are then analysed in the background. */
+			oldPath: string;
+			newPath: string;
 		};
 		/** Null when a later comparison for the same open file replaced this one. */
 		result: { diff: VersionDiff } | { error: string } | null;

@@ -42,8 +42,8 @@ export interface AppInspectAPI {
 	closeSession(sessionId: string): Promise<void>;
 	compareFiles(
 		sessionId: string,
-		otherPath: string,
-		isOtherNewer: boolean
+		oldPath: string,
+		newPath: string
 	): Promise<InvokeChannelMap["compare-files"]["result"]>;
 	closeComparison(sessionId: string): Promise<void>;
 	getLibraryGraph(sessionId: string): Promise<LibraryGraphData>;

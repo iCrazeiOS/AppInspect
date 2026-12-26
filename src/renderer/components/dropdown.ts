@@ -1,7 +1,8 @@
 /**
  * Custom dropdown layered over a hidden native <select>. The select stays the
  * source of truth (value, disabled, change events) while an option's
- * `dataset.meta` shows a right-aligned label such as a size or count.
+ * `dataset.meta` shows a right-aligned label such as a size or count, and an
+ * <optgroup> puts a heading above its options.
  */
 
 import { el } from "../utils/dom";
@@ -119,6 +120,10 @@ export class Dropdown {
 		}
 
 		for (const option of Array.from(this.select.options)) {
+			const group = option.parentElement;
+			if (group instanceof HTMLOptGroupElement && option === group.firstElementChild) {
+				menu.appendChild(el("div", "menu-heading heading", group.label));
+			}
 			const item = el("button", "menu-item");
 			item.type = "button";
 			item.setAttribute("role", "option");

@@ -16,9 +16,9 @@ type Progress = (phase: string, percent: number) => void;
 export interface ComparisonRequest {
 	/** The open file the comparison belongs to. */
 	sessionId: string;
-	/** Path of the file to compare it with. */
-	otherPath: string;
-	isOtherNewer: boolean;
+	/** Files to compare: usually that one with another, or two binaries of a folder. */
+	oldPath: string;
+	newPath: string;
 }
 
 interface BackgroundFile {
@@ -52,7 +52,7 @@ export class Comparisons {
 
 	/** Compare two files. Null when a later request for the same open file, or `close`, made this one moot. */
 	async compare(request: ComparisonRequest, progress: Progress): Promise<VersionDiff | null> {
-		const { sessionId, otherPath, isOtherNewer } = request;
+		const { sessionId, oldPath, newPath } = request;
 		this.latest.set(sessionId, request);
 		const isCurrent = () => this.latest.get(sessionId) === request;
 		const checkCurrent = () => {
@@ -63,16 +63,17 @@ export class Comparisons {
 		try {
 			// Held from the start: a tab may be closed while its file is looked at
 			const open = new Map<string, AnalysisSession>();
-			for (const path of [sessionId, otherPath]) {
+			for (const path of [oldPath, newPath]) {
 				const session = this.findOpen(path);
 				if (!session?.getResult()) continue;
 				open.set(path, session);
 				used.push(session);
 			}
-			if (!open.has(sessionId)) throw new Error("This file has to be analysed before it can be compared");
+			if (!this.findOpen(sessionId)?.getResult())
+				throw new Error("This file has to be analysed before it can be compared");
 
 			const files = await Promise.all(
-				[...new Set([sessionId, otherPath])].map(async (path) => {
+				[...new Set([oldPath, newPath])].map(async (path) => {
 					const session = open.get(path);
 					const current = await fingerprint(path);
 					// One that is gone has nothing newer to read
@@ -101,7 +102,6 @@ export class Comparisons {
 				checkCurrent();
 			}
 
-			const [oldPath, newPath] = isOtherNewer ? [sessionId, otherPath] : [otherPath, sessionId];
 			const [old, next] = [sessions.get(oldPath)!, sessions.get(newPath)!];
 			const diff = await diffSessions(old, next, {}, (phase, percent) => {
 				// Throwing is what stops the comparison

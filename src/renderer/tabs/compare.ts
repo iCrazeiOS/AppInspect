@@ -37,6 +37,7 @@ import { showToast } from "../components/toast";
 import { getActiveFileTab, getFileTab, getOpenFileTabs } from "../file-tabs";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { copyText } from "../utils/clipboard";
+import { type CompareFile, folderOf, pairWith } from "../utils/compare-files";
 import {
 	buildDiffView,
 	countsLabel,
@@ -48,7 +49,7 @@ import {
 	isSameThroughout
 } from "../utils/diff-rows";
 import { el } from "../utils/dom";
-import { formatSize, plural } from "../utils/format";
+import { formatCount, formatSize, plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 
 /** Characters of a name or value put in a row, more than fit in any window. */
@@ -82,6 +83,8 @@ type Outcome = { status: "running" } | { status: "done"; diff: VersionDiff } | {
 
 interface CompareState {
 	sessionId: string;
+	/** The open file, or one of its binaries when it is a folder. */
+	ownPath: string;
 	otherPath: string | null;
 	isOtherNewer: boolean;
 	/** Number of the latest comparison. Results of any other are out of date. */
@@ -100,7 +103,8 @@ interface CompareState {
 }
 
 const states = new Map<string, CompareState>();
-const dropdowns = new WeakMap<HTMLSelectElement, Dropdown>();
+/** Pickers by their select, with what they last offered. */
+const pickers = new WeakMap<HTMLSelectElement, { dropdown: Dropdown; offered: string }>();
 
 // ── Choosing and running ──
 
@@ -114,7 +118,7 @@ function resetFilters(state: CompareState): void {
 }
 
 async function run(state: CompareState): Promise<void> {
-	const { sessionId, otherPath, isOtherNewer } = state;
+	const { sessionId, ownPath, otherPath, isOtherNewer } = state;
 	const number = ++state.run;
 	state.openItems.clear();
 	// The scroll position kept for the tab belongs to the previous result
@@ -125,7 +129,11 @@ async function run(state: CompareState): Promise<void> {
 
 	let outcome: Outcome;
 	try {
-		const response = await window.api.compareFiles(sessionId, otherPath, isOtherNewer);
+		const response = await window.api.compareFiles(
+			sessionId,
+			isOtherNewer ? ownPath : otherPath,
+			isOtherNewer ? otherPath : ownPath
+		);
 		if (!response) return;
 		outcome =
 			"diff" in response
@@ -144,11 +152,22 @@ async function run(state: CompareState): Promise<void> {
 	}
 }
 
-function choose(state: CompareState, path: string | null): void {
-	state.otherPath = path;
+/** Compare two others. Null when there is nothing to compare with yet. */
+function choose(state: CompareState, ownPath: string, otherPath: string | null): void {
+	state.ownPath = ownPath;
+	state.otherPath = otherPath;
 	resetFilters(state);
-	if (path === null) void window.api.closeComparison(state.sessionId);
+	if (otherPath === null) void window.api.closeComparison(state.sessionId);
 	void run(state);
+}
+
+function chooseOwn(state: CompareState, path: string): void {
+	choose(state, path, pairWith(listFiles(), path, state.otherPath));
+}
+
+function chooseOther(state: CompareState, path: string | null): void {
+	const { sessionId, ownPath } = state;
+	choose(state, path === null ? ownPath : (pairWith(listFiles(), path, ownPath) ?? sessionId), path);
 }
 
 async function browse(state: CompareState, mode: "file" | "folder"): Promise<void> {
@@ -157,7 +176,7 @@ async function browse(state: CompareState, mode: "file" | "folder"): Promise<voi
 		if (!path || states.get(state.sessionId) !== state) return;
 		// Read the file again when it was already chosen: it may have been rebuilt
 		await window.api.closeComparison(state.sessionId);
-		choose(state, path);
+		chooseOther(state, path);
 	} catch (err) {
 		showToast(`File picker error: ${err instanceof Error ? err.message : String(err)}`, "error");
 	}
@@ -171,18 +190,37 @@ function swap(state: CompareState): void {
 // ── The two versions ──
 
 /** Controls that keep the keyboard focus when the sides are drawn again. */
-const SIDE_CONTROLS = [".cmp-swap", ".cmp-file-dropdown .dropdown-trigger", ".cmp-browse-file", ".cmp-browse-folder"];
+const SIDE_CONTROLS = [
+	".cmp-swap",
+	".cmp-own .dropdown-trigger",
+	".cmp-other .dropdown-trigger",
+	".cmp-browse-file",
+	".cmp-browse-folder"
+];
 
-/** Files to choose from, and names that tell them and the active file apart. */
-function listChoices({ sessionId, otherPath }: CompareState): { names: Map<string, string>; openPaths: string[] } {
-	const openPaths = getOpenFileTabs()
-		.filter((tab) => tab.sessionId !== sessionId && tab.appState === "content")
-		.map((tab) => tab.sessionId);
-	return { names: distinctNames([sessionId, ...openPaths, ...(otherPath === null ? [] : [otherPath])]), openPaths };
+/** Open files, with the binaries of folders. */
+function listFiles(): CompareFile[] {
+	return getOpenFileTabs()
+		.filter((tab) => tab.appState === "content")
+		.map(({ sessionId, analysisResult, currentBinaryIndex }) => {
+			const overview = analysisResult?.overview;
+			const binaries = overview?.sourceType === "folder" ? overview.ipa.binaries : [];
+			// A folder with one binary is as good as that binary
+			return {
+				path: sessionId,
+				binaries: binaries.length > 1 ? binaries : [],
+				viewed: binaries[currentBinaryIndex]?.path
+			};
+		});
 }
 
-/** Main binary size for a choice, from its open tab or the finished comparison. */
-function choiceSize(state: CompareState, path: string): number | undefined {
+/** Whether a file is a folder whose binaries can be compared one by one. */
+function hasBinaries(path: string): boolean {
+	return listFiles().some((file) => file.path === path && file.binaries.length > 0);
+}
+
+/** Main binary size of a file, from its open tab or the finished comparison. */
+function mainBinarySize(state: CompareState, path: string): number | undefined {
 	const openSize = getFileTab(path)?.analysisResult?.overview.ipa?.binaries?.[0]?.size;
 	if (openSize !== undefined) return openSize;
 	if (path === state.otherPath && state.outcome?.status === "done") {
@@ -192,66 +230,135 @@ function choiceSize(state: CompareState, path: string): number | undefined {
 	return undefined;
 }
 
-/** Bring names and choices up to date, keeping the elements: the picker may be in use. */
-function updateNames(state: CompareState, sides: HTMLElement): void {
-	const { sessionId, otherPath } = state;
-	const { names, openPaths } = listChoices(state);
-	sides.querySelector(".cmp-side-name")!.textContent = printable(names.get(sessionId)!);
+interface Choice {
+	value: string;
+	label: string;
+	meta?: string;
+}
 
-	const fileChoice = (path: string) => {
-		const size = choiceSize(state, path);
-		return {
-			value: path,
-			label: printable(names.get(path)!),
-			...(size === undefined ? {} : { meta: formatSize(size) })
-		};
+interface ChoiceGroup {
+	/** Heading above the choices. */
+	title?: string;
+	choices: Choice[];
+}
+
+function binaryChoices({ binaries }: CompareFile): Choice[] {
+	return binaries.map(({ name, path, size }) => ({ value: path, label: printable(name), meta: formatSize(size) }));
+}
+
+function buildPicker(className: string, label: string, onChange: (value: string) => void): HTMLElement {
+	const root = el("div", `cmp-picker ${className}`);
+	const select = el("select");
+	select.hidden = true;
+	select.setAttribute("aria-label", label);
+	select.addEventListener("change", () => onChange(select.value));
+	root.appendChild(select);
+	pickers.set(select, { dropdown: new Dropdown(select), offered: "" });
+	return root;
+}
+
+/** Change what a picker offers, unless it is the same: its menu may be open. */
+function fillPicker(root: Element, groups: ChoiceGroup[], value: string): void {
+	const select = root.querySelector("select")!;
+	const picker = pickers.get(select)!;
+	const offered = JSON.stringify([groups, value]);
+	if (picker.offered === offered) return;
+	picker.offered = offered;
+
+	const buildOption = ({ value, label, meta }: Choice): HTMLOptionElement => {
+		const option = el("option", undefined, label);
+		option.value = value;
+		if (meta) option.dataset.meta = meta;
+		return option;
 	};
-	const choices: { value: string; label: string; meta?: string }[] = [
-		{
-			value: "",
-			label:
-				otherPath !== null
-					? "No file"
-					: openPaths.length > 0
-						? "Choose an open file\u2026"
-						: "No other files open"
-		},
-		...openPaths.map(fileChoice)
-	];
-	if (otherPath !== null && !openPaths.includes(otherPath)) {
-		choices.push(fileChoice(otherPath));
-	}
-	const select = sides.querySelector<HTMLSelectElement>(".cmp-file-dropdown select")!;
-	const current = Array.from(select.options);
-	const isSame =
-		current.length === choices.length &&
-		choices.every(
-			({ value, label, meta }, i) =>
-				current[i]!.value === value &&
-				current[i]!.textContent === label &&
-				(current[i]!.dataset.meta ?? "") === (meta ?? "")
-		);
-	if (isSame) return;
 	select.replaceChildren(
-		...choices.map(({ value, label, meta }) => {
-			const option = el("option", undefined, label);
-			option.value = value;
-			if (meta) option.dataset.meta = meta;
-			return option;
+		...groups.flatMap(({ title, choices }) => {
+			if (title === undefined) return choices.map(buildOption);
+			const group = el("optgroup");
+			group.label = title;
+			group.append(...choices.map(buildOption));
+			return choices.length > 0 ? [group] : [];
 		})
 	);
-	select.value = otherPath ?? "";
-	const dropdown = dropdowns.get(select)!;
-	dropdown.disabled = choices.length === 1;
-	dropdown.refresh();
+	select.value = value;
+	picker.dropdown.disabled = select.options.length === 1;
+	picker.dropdown.refresh();
+}
+
+/** Bring names and choices up to date, keeping the elements: a picker may be in use. */
+function updateNames(state: CompareState, sides: HTMLElement): void {
+	const { sessionId, ownPath, otherPath } = state;
+	const files = listFiles();
+	const own = files.find((file) => file.path === sessionId);
+	const others = files.filter((file) => file !== own);
+	// One from disk, or from a folder that has been closed since
+	const isListed = otherPath === null || files.some((file) => file.path === otherPath) || folderOf(files, otherPath);
+	const names = distinctNames([sessionId, ...others.map((file) => file.path), ...(isListed ? [] : [otherPath!])]);
+	const nameOf = (path: string) => printable(names.get(path)!);
+
+	const ownName = sides.querySelector(".cmp-side-name");
+	if (ownName) ownName.textContent = nameOf(sessionId);
+	const ownPicker = sides.querySelector(".cmp-own");
+	if (ownPicker && own) {
+		fillPicker(
+			ownPicker,
+			[
+				{ choices: [{ value: sessionId, label: "Whole folder", meta: nameOf(sessionId) }] },
+				{ title: "Binaries", choices: binaryChoices(own) }
+			],
+			ownPath
+		);
+	}
+
+	const fileChoice = (path: string, binaries: CompareFile["binaries"] = []): Choice => {
+		const size = mainBinarySize(state, path);
+		const meta =
+			binaries.length > 0
+				? formatCount(binaries.length, "binary", "binaries")
+				: size === undefined
+					? undefined
+					: formatSize(size);
+		return { value: path, label: nameOf(path), ...(meta === undefined ? {} : { meta }) };
+	};
+	const groups: ChoiceGroup[] = [
+		...(own ? [{ title: "In this folder", choices: binaryChoices(own) }] : []),
+		{
+			title: "Open files",
+			choices: [
+				...others.map((file) => fileChoice(file.path, file.binaries)),
+				...(isListed ? [] : [fileChoice(otherPath!)])
+			]
+		},
+		...others.map((file) => ({ title: `In ${nameOf(file.path)}`, choices: binaryChoices(file) }))
+	].filter((group) => group.choices.length > 0);
+	const hasFolders = files.some((file) => file.binaries.length > 0);
+	const prompt = hasFolders ? "Choose a binary or file\u2026" : "Choose an open file\u2026";
+	const none = otherPath !== null ? "No file" : groups.length > 0 ? prompt : "No other files open";
+	fillPicker(
+		sides.querySelector(".cmp-other")!,
+		[
+			{ choices: [{ value: "", label: none }] },
+			// A heading only helps to tell kinds of choices apart
+			...(hasFolders ? groups : groups.map(({ choices }) => ({ choices })))
+		],
+		otherPath ?? ""
+	);
+}
+
+/** Where a side's file is. Binaries from archives in a folder are in the cache, so theirs is made of their name. */
+function describePath(path: string): string {
+	const folder = folderOf(listFiles(), path);
+	const binary = folder?.binaries.find((candidate) => candidate.path === path);
+	return printable(folder && binary ? `${folder.path}/${binary.name}` : path);
 }
 
 function drawSides(state: CompareState): void {
-	const { sessionId, otherPath, isOtherNewer, outcome } = state;
+	const { sessionId, ownPath, otherPath, isOtherNewer, outcome } = state;
+	const isFolder = hasBinaries(sessionId);
 
 	const buildSide = (isNew: boolean): HTMLElement => {
 		const isOther = isNew === isOtherNewer;
-		const path = isOther ? otherPath : sessionId;
+		const path = isOther ? otherPath : ownPath;
 		const side = el("div", "card cmp-side");
 		const top = el("div", "toolbar cmp-side-top");
 		top.appendChild(el("span", "heading", isNew ? "New" : "Old"));
@@ -265,27 +372,32 @@ function drawSides(state: CompareState): void {
 		}
 		side.appendChild(top);
 		if (isOther) {
-			const fileChoice = el("div", "cmp-file-dropdown");
-			const select = el("select");
-			select.hidden = true;
-			select.setAttribute("aria-label", "File to compare with");
-			select.addEventListener("change", () => choose(state, select.value || null));
-			fileChoice.appendChild(select);
-			dropdowns.set(select, new Dropdown(select));
 			const row = el("div", "toolbar");
 			const browseFile = buildButton("Browse\u2026", () => void browse(state, "file"));
 			const browseFolder = buildButton("Folder\u2026", () => void browse(state, "folder"));
 			browseFile.classList.add("cmp-browse-file");
 			browseFolder.classList.add("cmp-browse-folder");
-			row.append(fileChoice, browseFile, browseFolder);
+			row.append(
+				buildPicker("cmp-other", "What to compare with", (value) => chooseOther(state, value || null)),
+				browseFile,
+				browseFolder
+			);
 			side.appendChild(row);
+		} else if (isFolder) {
+			side.appendChild(
+				buildPicker("cmp-own", "What to compare in this folder", (value) => chooseOwn(state, value))
+			);
 		} else {
 			side.appendChild(el("div", "cmp-side-name"));
 		}
 		const pathEl = el(
 			"div",
 			"cmp-side-path note",
-			path === null ? "Another version of this file" : printable(path)
+			path !== null
+				? describePath(path)
+				: isFolder
+					? "A binary in this folder, or another version of it"
+					: "Another version of this file"
 		);
 		if (path !== null) pathEl.title = pathEl.textContent!;
 		side.appendChild(pathEl);
@@ -305,8 +417,7 @@ function drawSides(state: CompareState): void {
 	swapBtn.classList.add("cmp-swap");
 	swapBtn.setAttribute("aria-label", "Swap old and new");
 	const focused = SIDE_CONTROLS.find((control) => state.sides.querySelector(control)?.matches(":focus"));
-	const previousSelect = state.sides.querySelector<HTMLSelectElement>(".cmp-file-dropdown select");
-	if (previousSelect) dropdowns.get(previousSelect)?.close();
+	for (const select of Array.from(state.sides.querySelectorAll("select"))) pickers.get(select)?.dropdown.close();
 	state.sides.replaceChildren(buildSide(false), swapBtn, buildSide(true));
 	updateNames(state, state.sides);
 	if (focused) state.sides.querySelector<HTMLElement>(focused)?.focus();
@@ -636,16 +747,26 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 }
 
 function drawBody(state: CompareState): void {
-	const { body, outcome, otherPath, sessionId } = state;
+	const { body, outcome, ownPath, otherPath, sessionId } = state;
 	body.replaceChildren();
 	registerSearchBar(sessionId, "compare", { focus: () => {} });
 	if (!outcome) {
 		body.appendChild(
-			buildEmptyState({
-				icon: "\u21C4",
-				message: "Choose another version of this file to see what changed.",
-				action: { label: "Browse file", onClick: () => void browse(state, "file") }
-			})
+			buildEmptyState(
+				hasBinaries(sessionId)
+					? {
+							icon: "\u21C4",
+							message:
+								ownPath === sessionId
+									? "Choose two binaries in this folder, or another version of it, to see what changed."
+									: "Choose what to compare this binary with to see what changed."
+						}
+					: {
+							icon: "\u21C4",
+							message: "Choose another version of this file to see what changed.",
+							action: { label: "Browse file", onClick: () => void browse(state, "file") }
+						}
+			)
 		);
 	} else if (outcome.status === "running") {
 		body.appendChild(buildLoading("Comparing\u2026"));
@@ -662,7 +783,7 @@ function drawBody(state: CompareState): void {
 			buildEmptyState({
 				icon: "=",
 				message:
-					otherPath === sessionId
+					otherPath === ownPath
 						? "No differences. Both sides are the same file."
 						: "No differences. Everything in both versions is the same."
 			})
@@ -691,6 +812,7 @@ export function renderCompare(container: HTMLElement, sessionId: string): void {
 	} else {
 		state = {
 			sessionId,
+			ownPath: sessionId,
 			otherPath: null,
 			isOtherNewer: false,
 			run: 0,

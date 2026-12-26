@@ -36,9 +36,12 @@
   line-height: 28px;
 }
 
-.cmp-file-dropdown {
-  flex: 1 1 160px;
+.cmp-picker {
   min-width: 0;
+}
+
+.toolbar > .cmp-picker {
+  flex: 1 1 160px;
 }
 
 .cmp-filter-dropdown {

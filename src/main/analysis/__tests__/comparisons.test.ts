@@ -37,7 +37,8 @@ async function setUp(...paths: string[]) {
 		open.set(file, session);
 	}
 	const compare = async (otherPath: string, isOtherNewer = false, onProgress = () => {}) => {
-		const diff = await comparisons.compare({ sessionId: a, otherPath, isOtherNewer }, onProgress);
+		const [oldPath, newPath] = isOtherNewer ? [a, otherPath] : [otherPath, a];
+		const diff = await comparisons.compare({ sessionId: a, oldPath, newPath }, onProgress);
 		return diff && [diff.old.filePath, diff.new.filePath];
 	};
 	return { open, disposed, comparisons, compare };
@@ -93,6 +94,15 @@ describe("Comparisons", () => {
 		expect(await compare(b, true)).toEqual([a, b]);
 	});
 
+	it("compares two files for an open one that is neither, as for binaries of a folder", async () => {
+		const { comparisons } = await setUp(a);
+		const diff = await comparisons.compare({ sessionId: a, oldPath: b, newPath: c }, () => {});
+		expect([diff!.old.filePath, diff!.new.filePath]).toEqual([b, c]);
+		expect(comparisons.getSessions()).toHaveLength(2);
+		comparisons.close(a);
+		expect(comparisons.getSessions()).toEqual([]);
+	});
+
 	it("disposes of every file and stops pending comparisons on disposeAll", async () => {
 		const { comparisons, compare } = await setUp(a, b);
 		expect(await compare(c)).toEqual([c, a]);
@@ -116,7 +126,8 @@ describe("Comparisons", () => {
 		const other = machO("other", "first");
 		const { open, comparisons } = await setUp(own);
 		const compare = async (isOtherNewer: boolean) => {
-			const diff = await comparisons.compare({ sessionId: own, otherPath: other, isOtherNewer }, () => {});
+			const [oldPath, newPath] = isOtherNewer ? [own, other] : [other, own];
+			const diff = await comparisons.compare({ sessionId: own, oldPath, newPath }, () => {});
 			const strings = diff!.binaries[0]!.sections.find((section) => section.section === "strings");
 			return {
 				items: strings?.items.map((item) => `${item.change} ${item.name}`) ?? [],
