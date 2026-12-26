@@ -390,17 +390,17 @@ function drawSides(state: CompareState): void {
 		} else {
 			side.appendChild(el("div", "cmp-side-name"));
 		}
-		const pathEl = el(
-			"div",
-			"cmp-side-path note",
-			path !== null
-				? describePath(path)
-				: isFolder
-					? "A binary in this folder, or another version of it"
-					: "Another version of this file"
+		side.appendChild(
+			el(
+				"div",
+				"cmp-side-path note",
+				path !== null
+					? describePath(path)
+					: isFolder
+						? "A binary in this folder, or another version of it"
+						: "Another version of this file"
+			)
 		);
-		if (path !== null) pathEl.title = pathEl.textContent!;
-		side.appendChild(pathEl);
 		if (described?.hasChangedSinceOpened) {
 			side.appendChild(
 				el(

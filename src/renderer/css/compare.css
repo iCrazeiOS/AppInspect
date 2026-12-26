@@ -21,8 +21,7 @@
 }
 
 .cmp-side-about,
-.cmp-side-name,
-.cmp-side-path {
+.cmp-side-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -34,6 +33,10 @@
   font-weight: 600;
   /* As tall as the choice of file in the other card */
   line-height: 28px;
+}
+
+.cmp-side-path {
+  overflow-wrap: anywhere;
 }
 
 .cmp-picker {
