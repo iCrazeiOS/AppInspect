@@ -224,7 +224,7 @@ function drawSides(state: CompareState): void {
 		}
 		side.appendChild(top);
 		if (isOther) {
-			const select = el("select", "binary-dropdown cmp-file-select");
+			const select = el("select", "cmp-select cmp-file-select");
 			select.setAttribute("aria-label", "File to compare with");
 			select.addEventListener("change", () => choose(state, select.value || null));
 			const row = el("div", "cmp-side-choice");
@@ -399,7 +399,7 @@ function buildSelect<T extends string>(
 	selected: T | null,
 	onChange: (value: T | null) => void
 ): HTMLSelectElement {
-	const select = el("select", "binary-dropdown cmp-filter-select");
+	const select = el("select", "cmp-select cmp-filter-select");
 	select.setAttribute("aria-label", label);
 	for (const { value, label } of [{ value: "", label: all }, ...options]) {
 		const option = el("option", undefined, label);

@@ -10,6 +10,7 @@ import {
 	type SectionName
 } from "../shared/ipc-types";
 import type { BinaryInfo, StringEntry } from "../shared/types";
+import { Dropdown } from "./components";
 import { showToast } from "./components/toast";
 import {
 	addFileTab as addFileTabToBar,
@@ -83,8 +84,10 @@ const deferredBannerFill = $<HTMLDivElement>("#deferred-banner-fill");
 const tabContent = $<HTMLDivElement>("#tab-content");
 const binarySelector = $<HTMLDivElement>("#binary-selector");
 const binaryDropdown = $<HTMLSelectElement>("#binary-dropdown");
+const binarySelect = new Dropdown(binaryDropdown);
 const archSelector = $<HTMLDivElement>("#arch-selector");
 const archDropdown = $<HTMLSelectElement>("#arch-dropdown");
+const archSelect = new Dropdown(archDropdown);
 const sidebarFooter = $<HTMLDivElement>("#sidebar-footer");
 const btnExport = $<HTMLButtonElement>("#btn-export");
 const exportMenu = $<HTMLDivElement>("#export-menu");
@@ -203,8 +206,8 @@ function focusTabContent(tabId: string): boolean {
 /** Build ordered list of focusable sidebar elements (selectors, tabs, export). */
 function getSidebarFocusables(): HTMLElement[] {
 	const items: HTMLElement[] = [];
-	if (!binarySelector.classList.contains("hidden")) items.push(binaryDropdown);
-	if (!archSelector.classList.contains("hidden")) items.push(archDropdown);
+	if (!binarySelector.classList.contains("hidden")) items.push(binarySelect.trigger);
+	if (!archSelector.classList.contains("hidden")) items.push(archSelect.trigger);
 	tabButtons.forEach((btn) => {
 		if (!btn.classList.contains("hidden")) items.push(btn);
 	});
@@ -785,6 +788,7 @@ function populateBinarySelector(binaries: BinaryInfo[]): void {
 	binaryDropdown.innerHTML = "";
 
 	if (!binaries || binaries.length <= 1) {
+		binarySelect.refresh();
 		binarySelector.classList.add("hidden");
 		return;
 	}
@@ -794,11 +798,11 @@ function populateBinarySelector(binaries: BinaryInfo[]): void {
 		const opt = document.createElement("option");
 		opt.value = String(i);
 		opt.textContent = `${bin.name}  [${binaryTypeBadge(bin.type)}]`;
-		opt.dataset.binType = bin.type;
+		opt.dataset.meta = formatSize(bin.size);
 		binaryDropdown.appendChild(opt);
 	}
 
-	binaryDropdown.value = String(tab?.currentBinaryIndex ?? 0);
+	binarySelect.value = String(tab?.currentBinaryIndex ?? 0);
 	binarySelector.classList.remove("hidden");
 }
 
@@ -818,11 +822,11 @@ function clearAllTabContent(): void {
 function updateBinarySwitchLoading(): void {
 	const tab = getActiveFileTab();
 	const switching = tab?.switchingBinary === true;
-	binaryDropdown.disabled = switching;
-	archDropdown.disabled = switching;
+	binarySelect.disabled = switching;
+	archSelect.disabled = switching;
 	if (tab) {
-		binaryDropdown.value = String(tab.currentBinaryIndex);
-		archDropdown.value = String(tab.currentArchIndex);
+		binarySelect.value = String(tab.currentBinaryIndex);
+		archSelect.value = String(tab.currentArchIndex);
 	}
 
 	let overlay = document.getElementById("binary-loading-overlay");
@@ -869,7 +873,10 @@ async function applyBinaryResult(tab: FileTabState, result: AnalysisSummary): Pr
 	updateTabsForResult(result);
 	const fatArchs = result.overview?.fatArchs as FatArchInfo[] | undefined;
 	if (fatArchs) populateArchSelector(fatArchs);
-	else archSelector.classList.add("hidden");
+	else {
+		archSelect.close();
+		archSelector.classList.add("hidden");
+	}
 	await switchSectionTab(tab.currentSectionTab);
 }
 
@@ -967,6 +974,7 @@ function populateArchSelector(fatArchs: FatArchInfo[]): void {
 	archDropdown.innerHTML = "";
 
 	if (!fatArchs || fatArchs.length <= 1) {
+		archSelect.refresh();
 		archSelector.classList.add("hidden");
 		return;
 	}
@@ -975,11 +983,12 @@ function populateArchSelector(fatArchs: FatArchInfo[]): void {
 		const arch = fatArchs[i]!;
 		const opt = document.createElement("option");
 		opt.value = String(i);
-		opt.textContent = `${cpuLabel(arch.cputype, arch.cpusubtype)}  (${formatSize(arch.size)})`;
+		opt.textContent = cpuLabel(arch.cputype, arch.cpusubtype);
+		opt.dataset.meta = formatSize(arch.size);
 		archDropdown.appendChild(opt);
 	}
 
-	archDropdown.value = String(tab?.currentArchIndex ?? 0);
+	archSelect.value = String(tab?.currentArchIndex ?? 0);
 	archSelector.classList.remove("hidden");
 }
 
@@ -1069,6 +1078,8 @@ function activatePanels(sessionId: string | null): void {
 function hideFileControls(): void {
 	binarySelector.classList.add("hidden");
 	archSelector.classList.add("hidden");
+	binarySelect.close();
+	archSelect.close();
 	updateExportVisibility(false);
 }
 
@@ -1095,11 +1106,13 @@ function switchFileTab(sessionId: string): void {
 		if (tab.analysisResult.overview?.ipa?.binaries) {
 			populateBinarySelector(tab.analysisResult.overview.ipa.binaries);
 		} else {
+			binarySelect.close();
 			binarySelector.classList.add("hidden");
 		}
 		if (tab.analysisResult.overview?.fatArchs) {
 			populateArchSelector(tab.analysisResult.overview.fatArchs as FatArchInfo[]);
 		} else {
+			archSelect.close();
 			archSelector.classList.add("hidden");
 		}
 

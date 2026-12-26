@@ -86,6 +86,29 @@
   min-width: 0;
 }
 
+.cmp-select {
+  -webkit-app-region: no-drag;
+  width: 100%;
+  padding: 6px 8px;
+  background-color: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: var(--font-stack);
+  cursor: pointer;
+  outline: none;
+}
+
+.cmp-select:focus {
+  border-color: var(--accent);
+}
+
+.cmp-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .cmp-file-select {
   flex: 1 1 80px;
   width: auto;

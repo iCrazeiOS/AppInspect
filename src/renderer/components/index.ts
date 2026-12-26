@@ -1,5 +1,6 @@
 export type { Column } from "./data-table";
 export { DataTable } from "./data-table";
+export { Dropdown } from "./dropdown";
 export type { EmptyStateOptions } from "./empty-state";
 export { EmptyState } from "./empty-state";
 export type {
