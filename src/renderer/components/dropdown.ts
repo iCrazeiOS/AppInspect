@@ -15,10 +15,14 @@ export class Dropdown {
 
 		const trigger = document.createElement("button");
 		trigger.type = "button";
-		trigger.id = `${select.id}-trigger`;
+		if (select.id) trigger.id = `${select.id}-trigger`;
 		trigger.className = "dropdown-trigger";
 		trigger.setAttribute("aria-haspopup", "listbox");
 		trigger.setAttribute("aria-expanded", "false");
+		const ariaLabel = select.getAttribute("aria-label");
+		if (ariaLabel) trigger.setAttribute("aria-label", ariaLabel);
+		this.disabledState = select.disabled;
+		trigger.disabled = select.disabled;
 		this.trigger = trigger;
 		select.insertAdjacentElement("afterend", trigger);
 

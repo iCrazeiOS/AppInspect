@@ -20,7 +20,7 @@ import {
 	shorten
 } from "../../shared/diff-format";
 import type { SectionName } from "../../shared/ipc-types";
-import { EmptyState, SearchBar, VirtualList } from "../components";
+import { Dropdown, EmptyState, SearchBar, VirtualList } from "../components";
 import { showToast } from "../components/toast";
 import { getActiveFileTab, getFileTab, getOpenFileTabs } from "../file-tabs";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
@@ -36,7 +36,7 @@ import {
 	isSameThroughout
 } from "../utils/diff-rows";
 import { el } from "../utils/dom";
-import { plural } from "../utils/format";
+import { formatSize, plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 
 const ROW_HEIGHT = 28;
@@ -85,6 +85,7 @@ interface CompareState {
 }
 
 const states = new Map<string, CompareState>();
+const dropdowns = new WeakMap<HTMLSelectElement, Dropdown>();
 
 // ── Choosing and running ──
 
@@ -155,7 +156,7 @@ function swap(state: CompareState): void {
 // ── The two versions ──
 
 /** Controls that keep the keyboard focus when the sides are drawn again. */
-const SIDE_CONTROLS = [".cmp-swap", ".cmp-file-select", ".cmp-browse-file", ".cmp-browse-folder"];
+const SIDE_CONTROLS = [".cmp-swap", ".cmp-file-dropdown .dropdown-trigger", ".cmp-browse-file", ".cmp-browse-folder"];
 
 function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
 	const element = el("button", className, label);
@@ -172,37 +173,69 @@ function listChoices({ sessionId, otherPath }: CompareState): { names: Map<strin
 	return { names: distinctNames([sessionId, ...openPaths, ...(otherPath === null ? [] : [otherPath])]), openPaths };
 }
 
+/** Main binary size for a choice, from its open tab or the finished comparison. */
+function choiceSize(state: CompareState, path: string): number | undefined {
+	const openSize = getFileTab(path)?.analysisResult?.overview.ipa?.binaries?.[0]?.size;
+	if (openSize !== undefined) return openSize;
+	if (path === state.otherPath && state.outcome?.status === "done") {
+		const main = state.outcome.diff.binaries[0];
+		return (state.isOtherNewer ? main?.new : main?.old)?.size;
+	}
+	return undefined;
+}
+
 /** Bring names and choices up to date, keeping the elements: the picker may be in use. */
 function updateNames(state: CompareState, sides: HTMLElement): void {
 	const { sessionId, otherPath } = state;
 	const { names, openPaths } = listChoices(state);
 	sides.querySelector(".cmp-side-name")!.textContent = printable(names.get(sessionId)!);
 
-	const choices: [value: string, label: string][] = [
-		[
-			"",
-			otherPath !== null ? "No file" : openPaths.length > 0 ? "Choose an open file\u2026" : "No other files open"
-		],
-		...openPaths.map((path): [string, string] => [path, printable(names.get(path)!)])
+	const fileChoice = (path: string) => {
+		const size = choiceSize(state, path);
+		return {
+			value: path,
+			label: printable(names.get(path)!),
+			...(size === undefined ? {} : { meta: formatSize(size) })
+		};
+	};
+	const choices: { value: string; label: string; meta?: string }[] = [
+		{
+			value: "",
+			label:
+				otherPath !== null
+					? "No file"
+					: openPaths.length > 0
+						? "Choose an open file\u2026"
+						: "No other files open"
+		},
+		...openPaths.map(fileChoice)
 	];
 	if (otherPath !== null && !openPaths.includes(otherPath)) {
-		choices.push([otherPath, printable(names.get(otherPath)!)]);
+		choices.push(fileChoice(otherPath));
 	}
-	const select = sides.querySelector<HTMLSelectElement>(".cmp-file-select")!;
+	const select = sides.querySelector<HTMLSelectElement>(".cmp-file-dropdown select")!;
 	const current = Array.from(select.options);
 	const isSame =
 		current.length === choices.length &&
-		choices.every(([value, label], i) => current[i]!.value === value && current[i]!.textContent === label);
+		choices.every(
+			({ value, label, meta }, i) =>
+				current[i]!.value === value &&
+				current[i]!.textContent === label &&
+				(current[i]!.dataset.meta ?? "") === (meta ?? "")
+		);
 	if (isSame) return;
 	select.replaceChildren(
-		...choices.map(([value, label]) => {
+		...choices.map(({ value, label, meta }) => {
 			const option = el("option", undefined, label);
 			option.value = value;
+			if (meta) option.dataset.meta = meta;
 			return option;
 		})
 	);
 	select.value = otherPath ?? "";
-	select.disabled = choices.length === 1;
+	const dropdown = dropdowns.get(select)!;
+	dropdown.disabled = choices.length === 1;
+	dropdown.refresh();
 }
 
 function drawSides(state: CompareState): void {
@@ -224,12 +257,16 @@ function drawSides(state: CompareState): void {
 		}
 		side.appendChild(top);
 		if (isOther) {
-			const select = el("select", "cmp-select cmp-file-select");
+			const fileChoice = el("div", "cmp-file-dropdown");
+			const select = el("select");
+			select.hidden = true;
 			select.setAttribute("aria-label", "File to compare with");
 			select.addEventListener("change", () => choose(state, select.value || null));
+			fileChoice.appendChild(select);
+			dropdowns.set(select, new Dropdown(select));
 			const row = el("div", "cmp-side-choice");
 			row.append(
-				select,
+				fileChoice,
 				button("cmp-btn cmp-browse-file", "Browse\u2026", () => void browse(state, "file")),
 				button("cmp-btn cmp-browse-folder", "Folder\u2026", () => void browse(state, "folder"))
 			);
@@ -256,6 +293,8 @@ function drawSides(state: CompareState): void {
 	swapBtn.title = "Swap old and new";
 	swapBtn.setAttribute("aria-label", "Swap old and new");
 	const focused = SIDE_CONTROLS.find((control) => state.sides.querySelector(control)?.matches(":focus"));
+	const previousSelect = state.sides.querySelector<HTMLSelectElement>(".cmp-file-dropdown select");
+	if (previousSelect) dropdowns.get(previousSelect)?.close();
 	state.sides.replaceChildren(buildSide(false), swapBtn, buildSide(true));
 	updateNames(state, state.sides);
 	if (focused) state.sides.querySelector<HTMLElement>(focused)?.focus();
@@ -395,20 +434,25 @@ function copyRow(row: DiffRow, target: HTMLElement): void {
 function buildSelect<T extends string>(
 	label: string,
 	all: string,
-	options: { value: T; label: string }[],
+	options: { value: T; label: string; meta?: string }[],
 	selected: T | null,
 	onChange: (value: T | null) => void
-): HTMLSelectElement {
-	const select = el("select", "cmp-select cmp-filter-select");
+): HTMLElement {
+	const root = el("div", "cmp-filter-dropdown");
+	const select = el("select");
+	select.hidden = true;
 	select.setAttribute("aria-label", label);
-	for (const { value, label } of [{ value: "", label: all }, ...options]) {
+	for (const { value, label, meta } of [{ value: "", label: all }, ...options]) {
 		const option = el("option", undefined, label);
 		option.value = value;
+		if (meta) option.dataset.meta = meta;
 		select.appendChild(option);
 	}
 	select.value = selected ?? "";
 	select.addEventListener("change", () => onChange((select.value || null) as T | null));
-	return select;
+	root.appendChild(select);
+	new Dropdown(select);
+	return root;
 }
 
 function drawDiff(state: CompareState, diff: VersionDiff): void {
@@ -454,11 +498,27 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 			const isRepeated = titles.indexOf(group.title) !== titles.lastIndexOf(group.title);
 			return printable(isRepeated ? `${group.title} (${group.place ?? group.title})` : group.title);
 		};
+		const binarySizes = new Map<string, string>();
+		for (const [index, binary] of diff.binaries.entries()) {
+			const oldSize = binary.old?.size;
+			const newSize = binary.new?.size;
+			const size = newSize ?? oldSize;
+			if (size === undefined) continue;
+			const meta =
+				oldSize !== undefined && newSize !== undefined && oldSize !== newSize
+					? `${formatSize(oldSize)} \u2192 ${formatSize(newSize)}`
+					: formatSize(size);
+			binarySizes.set(`binary-${index}`, meta);
+		}
 		tools.appendChild(
 			buildSelect(
 				"Filter by binary",
 				"All binaries",
-				filterable.map((group) => ({ value: group.key, label: label(group) })),
+				filterable.map((group) => ({
+					value: group.key,
+					label: label(group),
+					meta: binarySizes.get(group.key)
+				})),
 				state.group,
 				(group) => {
 					state.group = group;
