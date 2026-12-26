@@ -943,6 +943,9 @@ export function renderObjC(
 	// ── Panel resize drag logic ──
 	/** Minimum width the middle (methods) panel is allowed to shrink to. */
 	const MIN_MIDDLE = 360;
+	/** Width bounds for the class list panel. */
+	const MIN_LEFT = 260;
+	const MAX_LEFT = 560;
 
 	/**
 	 * Compute the maximum width a side panel may occupy right now,
@@ -958,11 +961,13 @@ export function renderObjC(
 					: 0
 				: leftPanel.getBoundingClientRect().width;
 		// ~10px accounts for the resize handles
-		return Math.max(180, containerW - siblingW - MIN_MIDDLE - 10);
+		const available = Math.max(180, containerW - siblingW - MIN_MIDDLE - 10);
+		return side === "left" ? Math.min(MAX_LEFT, available) : available;
 	}
 
 	initPanelResize(leftHandle, () => leftPanel, {
 		side: "left",
+		min: MIN_LEFT,
 		max: () => panelMax("left"),
 		storageKey: "panels:classes:left",
 		activeClass: "cls-resize-handle--active"
