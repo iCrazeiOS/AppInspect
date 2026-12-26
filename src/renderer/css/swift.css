@@ -73,18 +73,24 @@
   box-sizing: border-box;
 }
 
+.cls-rows.swift-rows {
+  width: 100%;
+}
+
 .swift-row {
   gap: 8px;
 }
 
 .swift-row-name {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .swift-row-meta {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--text-muted);
 }

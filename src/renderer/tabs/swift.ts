@@ -347,7 +347,7 @@ export function renderSwift(
 	scrollContainer.appendChild(spacer);
 
 	const rowContainer = document.createElement("div");
-	rowContainer.className = "cls-rows";
+	rowContainer.className = "cls-rows swift-rows";
 	scrollContainer.appendChild(rowContainer);
 
 	let filterTerm = "";
@@ -832,8 +832,15 @@ export function renderSwift(
 
 			const meta = document.createElement("span");
 			meta.className = "swift-row-meta";
-			meta.textContent = type.fieldCount > 0 ? String(type.fieldCount) : "";
-			meta.title = type.fieldCount > 0 ? formatCount(type.fieldCount, "field") : "";
+			if (type.fieldCount > 0) {
+				const isEnum = type.kind === "enum";
+				meta.textContent = isEnum
+					? formatCount(type.fieldCount, "case")
+					: formatCount(type.fieldCount, "property", "properties");
+				meta.title = isEnum
+					? formatCount(type.fieldCount, "enum case")
+					: formatCount(type.fieldCount, "stored property", "stored properties");
+			}
 			row.appendChild(meta);
 
 			row.addEventListener("click", () => {
