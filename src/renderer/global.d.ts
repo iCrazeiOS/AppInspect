@@ -27,8 +27,8 @@ export interface AppInspectAPI {
 		cpuType?: number,
 		cpuSubtype?: number
 	): Promise<AnalysisSummary>;
-	/** JSON text of the `SectionData`. Null when it could not be read. */
-	getSectionData(sessionId: string, section: SectionName): Promise<string | null>;
+	/** The `SectionData` for `joinJson`. Null when it could not be read. */
+	getSectionData(sessionId: string, section: SectionName): Promise<string[] | null>;
 	exportJSON(sessionId: string, sections?: SectionName[]): Promise<{ success: boolean; path?: string }>;
 	exportHeaders(sessionId: string): Promise<{ success: boolean; path?: string; files?: number }>;
 	exportAsar(sessionId: string): Promise<{ success: boolean; path?: string; files?: number; skipped?: number }>;
@@ -40,14 +40,14 @@ export interface AppInspectAPI {
 	setSettings(settings: AppSettings): Promise<void>;
 	getCacheInfo(): Promise<InvokeChannelMap["get-cache-info"]["result"]>;
 	clearCache(): Promise<InvokeChannelMap["clear-cache"]["result"]>;
-	/** JSON texts of `CrossBinarySearchResult` arrays. */
+	/** `CrossBinarySearchResult[]` for `joinJson`. Null when the search failed. */
 	searchAllBinaries(
 		sessionId: string,
 		query: string,
 		section: SearchableSection,
 		isRegex?: boolean,
 		caseSensitive?: boolean
-	): Promise<string[]>;
+	): Promise<string[] | null>;
 	closeSession(sessionId: string): Promise<void>;
 	compareFiles(
 		sessionId: string,

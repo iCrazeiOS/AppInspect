@@ -29,7 +29,7 @@ import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
 import { isInsideAny } from "../util/safe-path";
 import { writeFileChunks } from "../util/write-chunks";
-import { sectionsAnswered, writeSearchResults, writeSection } from "./json-text";
+import { sectionsAnswered, writeJson, writeSection } from "./json-text";
 
 /**
  * Deep-clone an object, converting all BigInt values to numbers.
@@ -225,13 +225,13 @@ export function registerIPCHandlers(): void {
 		return writeSection({ section, data: getSectionData(result, section) } as SectionData);
 	});
 
-	handleSession("search-all-binaries", [], async (args, event) => {
+	handleSession("search-all-binaries", null, async (args, event) => {
 		const { sessionId, query, section, isRegex, caseSensitive } = args;
 		const progress = progressSender(event, sessionId);
 		const results = await getSession(sessionId).searchAllBinaries(query, section, progress, isRegex, caseSensitive);
 		// Clears the tab's loading state set by the indexing progress events
 		event.sender.send("analysis-complete", { sessionId });
-		return writeSearchResults(results);
+		return writeJson(results);
 	});
 
 	handle("get-library-graph", async ({ sessionId }) =>

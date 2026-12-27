@@ -14,13 +14,13 @@ function stubSearch(search: () => Promise<string[]>): void {
 }
 
 describe("a search of every binary", () => {
-	it("has the results of every text it is sent", async () => {
-		stubSearch(async () => [JSON.stringify([match, match]), JSON.stringify([match])]);
+	it("has the results it is sent", async () => {
+		stubSearch(async () => [JSON.stringify([match, match])]);
 		const cross = await new Promise<CrossBinarySearch>((resolve) => {
 			const search = new CrossBinarySearch("s", "symbols", 2, () => search.results.length > 0 && resolve(search));
 			search.search("Bar", false, false);
 		});
-		expect(cross.results).toEqual([match, match, match]);
+		expect(cross.results).toEqual([match, match]);
 	});
 });
 

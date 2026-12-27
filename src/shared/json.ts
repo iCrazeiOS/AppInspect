@@ -1,6 +1,9 @@
 /** Array items serialised at a time. */
 const ITEMS_PER_CHUNK = 500;
 
+/** Array items in one text of `splitJson`. Many short texts take longer to reach the window. */
+const ITEMS_PER_TEXT = 2000;
+
 /** Objects nested deeper than this are serialised whole. */
 const MAX_CHUNK_DEPTH = 4;
 
@@ -53,6 +56,43 @@ export function* jsonChunks(value: unknown, isPretty: boolean, depth = 0): Gener
 		const text = stringify(value, isPretty);
 		yield isPretty && depth > 0 ? text.replaceAll("\n", newline) : text;
 	}
+}
+
+/** Items for the array in a value that the keys of `path` lead to. */
+type ArrayPart = [path: string[], items: unknown[]];
+
+/**
+ * `value` as JSON texts for `joinJson`: one without the items of its long arrays, then those, some at a
+ * time. A single text can get too long for a string, and takes twice the memory if just one character is
+ * not Latin.
+ */
+export function* splitJson(value: unknown): Generator<string> {
+	const arrays: ArrayPart[] = [];
+	const shorten = (item: unknown, path: string[]): unknown => {
+		if (Array.isArray(item) && item.length > ITEMS_PER_TEXT) {
+			arrays.push([path, item]);
+			return [];
+		}
+		if (path.length >= MAX_CHUNK_DEPTH || !isPlainObject(item)) return item;
+		return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, shorten(child, [...path, key])]));
+	};
+	yield stringify(shorten(value, []), false);
+	for (const [path, items] of arrays) {
+		for (let i = 0; i < items.length; i += ITEMS_PER_TEXT) {
+			const part: ArrayPart = [path, items.slice(i, i + ITEMS_PER_TEXT)];
+			yield stringify(part, false);
+		}
+	}
+}
+
+/** The value that `splitJson` wrote. */
+export function joinJson<T>([first, ...parts]: readonly string[]): T {
+	const value = JSON.parse(first!);
+	for (const text of parts) {
+		const [path, items]: ArrayPart = JSON.parse(text);
+		path.reduce((parent, key) => parent[key], value).push(...items);
+	}
+	return value;
 }
 
 /**

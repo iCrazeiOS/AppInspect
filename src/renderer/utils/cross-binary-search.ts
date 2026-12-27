@@ -1,6 +1,7 @@
 /** Search of a section in every binary of the open file, turned on with the "All" button of a search bar. */
 
 import type { CrossBinarySearchResult, SearchableSection } from "../../shared/ipc-types";
+import { joinJson } from "../../shared/json";
 import { buildHint, buildLoading } from "../components/elements";
 import { buildSearchToggle, type SearchBar } from "../components/search-bar";
 import { el } from "./dom";
@@ -101,7 +102,7 @@ export class CrossBinarySearch {
 					isRegex,
 					caseSensitive
 				);
-				results = texts.flatMap((text): CrossBinarySearchResult[] => JSON.parse(text));
+				if (texts) results = joinJson(texts);
 			} catch (err) {
 				console.error("[AppInspect] Search of all binaries failed:", err);
 			}

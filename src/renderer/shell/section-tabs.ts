@@ -2,6 +2,7 @@
 
 import { errorMessage } from "../../shared/error";
 import type { AnalysisSummary, SectionData, SectionName } from "../../shared/ipc-types";
+import { joinJson } from "../../shared/json";
 import { buildEmptyState, buildLoading, closeDropdown } from "../components";
 import { showToast } from "../components/toast";
 import { activeFileTabId, type FileTabState, getActiveFileTab, getFileTab } from "../file-tabs";
@@ -170,8 +171,8 @@ export function updateSectionTabLoading(): void {
 
 async function fetchSection(sessionId: string, section: SectionName): Promise<SectionData | null> {
 	// Parsed here because the preload script could only pass on a copy of the object, which takes far longer
-	const text = await window.api.getSectionData(sessionId, section);
-	return text === null ? null : JSON.parse(text);
+	const texts = await window.api.getSectionData(sessionId, section);
+	return texts && joinJson<SectionData>(texts);
 }
 
 async function loadTabData(tabId: string): Promise<void> {

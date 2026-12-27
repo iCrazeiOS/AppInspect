@@ -1,33 +1,38 @@
 /**
- * Large answers to the window as JSON text, which it has several times sooner than the objects: those
- * are copied value by value on their way through the preload script. Others get their turn while the text
- * is written.
+ * Large answers to the window as JSON texts, which it has several times sooner than the objects: those
+ * are copied value by value on their way through the preload script. Others get their turn while they
+ * are written.
  */
 
-import type { CrossBinarySearchResult, SectionData } from "../../shared/ipc-types";
-import { jsonChunks } from "../../shared/json";
+import type { SectionData } from "../../shared/ipc-types";
+import { splitJson } from "../../shared/json";
 import { runStepsInSlices, type Steps, yieldToEventLoop } from "../util/steps";
 
-function* collect(chunks: Iterable<string>): Steps<string[]> {
+function* collect(texts: Iterable<string>): Steps<string[]> {
 	const collected: string[] = [];
-	for (const chunk of chunks) {
-		collected.push(chunk);
+	for (const text of texts) {
+		collected.push(text);
 		yield;
 	}
 	return collected;
 }
 
+/** Texts that the window puts together with `joinJson`. */
+export function writeJson(value: unknown): Promise<string[]> {
+	return runStepsInSlices(collect(splitJson(value)));
+}
+
 let answered: Promise<void> = Promise.resolve();
 
 /**
- * The text of a section. The deferred scan can add strings to one while it is written, which does no
+ * `writeJson` for a section. The deferred scan can add strings to one while it is written, which does no
  * harm: the window is sent those as well.
  */
-export async function writeSection(section: SectionData): Promise<string> {
-	const chunks = runStepsInSlices(collect(jsonChunks(section, false)));
-	// A turn later, the text is on its way to the window
-	answered = Promise.allSettled([answered, chunks]).then(yieldToEventLoop);
-	return (await chunks).join("");
+export function writeSection(section: SectionData): Promise<string[]> {
+	const texts = writeJson(section);
+	// A turn later, they are on their way to the window
+	answered = Promise.allSettled([answered, texts]).then(yieldToEventLoop);
+	return texts;
 }
 
 /**
@@ -36,17 +41,4 @@ export async function writeSection(section: SectionData): Promise<string> {
  */
 export function sectionsAnswered(): Promise<void> {
 	return answered;
-}
-
-const RESULTS_PER_TEXT = 500;
-
-function* searchResultTexts(results: readonly CrossBinarySearchResult[]): Generator<string> {
-	for (let i = 0; i < results.length; i += RESULTS_PER_TEXT) {
-		yield JSON.stringify(results.slice(i, i + RESULTS_PER_TEXT));
-	}
-}
-
-/** Search results as the texts of several arrays, since there can be too many for a single string. */
-export function writeSearchResults(results: readonly CrossBinarySearchResult[]): Promise<string[]> {
-	return runStepsInSlices(collect(searchResultTexts(results)));
 }

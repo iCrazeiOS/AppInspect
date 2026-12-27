@@ -76,17 +76,19 @@ const api = {
 		calls.push(["getSectionData", sessionId, section]);
 		if (section === "strings") {
 			const strings = [{ value: `string of ${sessionId}`, sectionSource: "__cstring", offset: 1 }];
-			return JSON.stringify({ section, data: { binary: strings, localisation: [] } });
+			return [JSON.stringify({ section, data: { binary: strings, localisation: [] } })];
 		}
 		if (section === "security") {
-			return JSON.stringify({
-				section,
-				data: { findings: [], hardening: summary(sessionId).overview.hardening }
-			});
+			return [
+				JSON.stringify({
+					section,
+					data: { findings: [], hardening: summary(sessionId).overview.hardening }
+				})
+			];
 		}
 		if (section === "overview") {
 			const { overview, hooks, electron } = summary(sessionId);
-			return JSON.stringify({ section, data: { ...overview, hooks, electron } });
+			return [JSON.stringify({ section, data: { ...overview, hooks, electron } })];
 		}
 		return null;
 	},
