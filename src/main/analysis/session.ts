@@ -127,7 +127,12 @@ function parseFilterPlist(buf: Buffer): Record<string, unknown> {
 	} catch (err) {
 		const text = decodeBomText(buf);
 		if (isBinaryPlist(buf) || text.includes("<plist")) throw err;
-		const parsed = parseOpenStepPlist(text);
+		const trimmed = text.trimStart();
+		// Some old filters omit the braces around the top-level dictionary.
+		let parsed = parseOpenStepPlist(text);
+		if (!parsed.ok && !trimmed.startsWith("{") && !trimmed.startsWith("(")) {
+			parsed = parseOpenStepPlist(`{${text}}`);
+		}
 		if (!parsed.ok) throw new Error(parsed.error);
 		if (typeof parsed.data === "string" || Array.isArray(parsed.data)) throw new Error("Plist is not a dictionary");
 		return parsed.data;
