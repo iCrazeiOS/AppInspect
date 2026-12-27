@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import plist from "plist";
 
+import { buildPlistXml } from "../../parser/plist-xml";
 import { detectElectron } from "../detect";
 
 const SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
@@ -90,7 +90,7 @@ function makeApp(name: string, options: AppOptions = {}): string {
 	writeFileSync(path.join(frameworkRoot, "Electron Framework"), fuseWire());
 	writeFileSync(
 		path.join(frameworkRoot, "Resources", "Info.plist"),
-		plist.build({ CFBundleVersion: options.electronVersion ?? "40.4.0" })
+		buildPlistXml({ CFBundleVersion: options.electronVersion ?? "40.4.0" })
 	);
 
 	if (options.asar !== null) {
@@ -136,7 +136,7 @@ function makeApp(name: string, options: AppOptions = {}): string {
 				}
 			};
 		}
-		writeFileSync(path.join(contents, "Info.plist"), plist.build(plistData));
+		writeFileSync(path.join(contents, "Info.plist"), buildPlistXml(plistData));
 	}
 
 	return root;
@@ -192,7 +192,7 @@ describe("detectElectron", () => {
 		writeFileSync(path.join(resources, archName), DEFAULT_ASAR.buffer);
 		writeFileSync(
 			path.join(root, "Contents", "Info.plist"),
-			plist.build({
+			buildPlistXml({
 				ElectronAsarIntegrity: {
 					"Resources/app.asar": { algorithm: "SHA256", hash: stub.headerHash },
 					[`Resources/${archName}`]: {

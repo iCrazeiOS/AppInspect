@@ -13,7 +13,7 @@
 
 import { parseSignerName } from "./cms";
 import { readCString } from "./load-commands";
-import { parseXmlPlist } from "./plist";
+import { parsePlistXml } from "./plist-xml";
 import type { Result } from "./result";
 
 // ── Magic Constants ──────────────────────────────────────────────────
@@ -90,7 +90,7 @@ function parseEntitlementsBlob(
 	const xmlString = new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + blobStart + 8, xmlLength));
 
 	try {
-		const parsed = parseXmlPlist(xmlString);
+		const parsed = parsePlistXml(xmlString);
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 			return { entitlements: parsed as Record<string, unknown>, raw: xmlString };
 		}

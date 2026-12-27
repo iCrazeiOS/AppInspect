@@ -53,7 +53,7 @@ Do not teach the parsers about the cache where the rebuilt file can look like an
 
 ### Parsers (`src/main/parser/`)
 
-One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts` (with `constant-tracker.ts` and its per-architecture decoders `arm64-constants.ts` and `x86-64-constants.ts`, and `arm64-tag-ranges.ts` which picks the functions worth following), `imported-calls.ts` (with `arm64-stubs.ts`), `objc.ts`, `swift.ts`, `codesign.ts` (with `cms.ts` for the signer), `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
+One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts` (with `constant-tracker.ts` and its per-architecture decoders `arm64-constants.ts` and `x86-64-constants.ts`, and `arm64-tag-ranges.ts` which picks the functions worth following), `imported-calls.ts` (with `arm64-stubs.ts`), `objc.ts`, `swift.ts`, `codesign.ts` (with `cms.ts` for the signer), `plist.ts` (with a reader per format: `plist-xml.ts`, `plist-binary.ts` and `plist-openstep.ts`), `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
 
 ### Caching
 
@@ -192,7 +192,6 @@ Use `process.platform` checks when platform-specific behaviour is needed. Never 
 
 - `electron` — desktop framework
 - `@modelcontextprotocol/sdk` — MCP server (AI agent integration)
-- `bplist-parser` + `plist` — binary/XML plist parsing
 - `fflate` — ZIP compression/decompression (dev dependency, used in tests)
 - `electron-builder` — packaging. It has hundreds of dependencies, so it lives in `packaging/` with its own lockfile and only the `dist` scripts install it. Update it with `bun update --cwd packaging`
 

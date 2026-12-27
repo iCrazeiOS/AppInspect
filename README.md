@@ -352,7 +352,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed development guidelines.
 - **TypeScript** — full codebase, strict mode
 - **Bun** — bundler and package manager
 - **Biome** — linting and formatting
-- **bplist-parser** / **plist** — binary and XML plist parsing
 - **@modelcontextprotocol/sdk** — MCP server for AI agent integration
 - **swift-demangle-wasm** — Swift symbol demangling (WebAssembly)
 - **highlight.js** / **Prettier** — syntax highlighting and Beautify in file previews

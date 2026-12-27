@@ -7,10 +7,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import bplist from "bplist-parser";
-import plist from "plist";
 import { errorMessage } from "../../shared/error";
-import { parseSimplePlistXml } from "./plist-xml";
+import { parseBinaryPlist } from "./plist-binary";
+import { buildPlistXml, parsePlistXml } from "./plist-xml";
 import type { Result } from "./result";
 
 // ── Info.plist Types ──────────────────────────────────────────────────
@@ -49,35 +48,6 @@ const PROFILE_PATHS = ["embedded.mobileprovision", path.join("..", "embedded.pro
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-/**
- * Suppress xmldom's console warnings/errors during a callback.
- * The `plist` package uses xmldom which dumps parse warnings to the console
- * for malformed XML — this silences them.
- */
-function silenceXmldom<T>(fn: () => T): T {
-	const origWarn = console.warn;
-	const origError = console.error;
-	console.warn = (...args: unknown[]) => {
-		if (typeof args[0] === "string" && args[0].includes("[xmldom")) return;
-		origWarn.apply(console, args);
-	};
-	console.error = (...args: unknown[]) => {
-		if (typeof args[0] === "string" && args[0].includes("[xmldom")) return;
-		origError.apply(console, args);
-	};
-	try {
-		return fn();
-	} finally {
-		console.warn = origWarn;
-		console.error = origError;
-	}
-}
-
-/** Parse an XML plist. Throws when it is malformed. */
-export function parseXmlPlist(xml: string): unknown {
-	return parseSimplePlistXml(xml) ?? silenceXmldom(() => plist.parse(xml));
-}
-
 /** Decode text by its byte order mark: UTF-16 in either order, otherwise UTF-8. */
 export function decodeBomText(buf: Buffer): string {
 	if (buf[0] === 0xff && buf[1] === 0xfe) return buf.toString("utf16le", 2);
@@ -90,25 +60,9 @@ export function decodeBomText(buf: Buffer): string {
 	return buf.toString("utf-8");
 }
 
-/**
- * Parse a plist buffer, trying binary format first, then XML.
- */
+/** Parse a binary or XML plist whose value is a dictionary. Throws when it is anything else. */
 export function parsePlistBuffer(buf: Buffer): Record<string, unknown> {
-	// Try binary plist first
-	try {
-		const parsed = bplist.parseBuffer(buf);
-		if (Array.isArray(parsed) && parsed.length > 0) {
-			return parsed[0] as Record<string, unknown>;
-		}
-	} catch {
-		// Not binary plist — fall through to XML
-	}
-
-	// Try XML plist
-	const xmlString = decodeBomText(buf);
-	// The XML parser is slow to reject the old-style .strings files that callers try here
-	if (!xmlString.includes("<plist")) throw new Error("Not a plist");
-	const parsed = parseXmlPlist(xmlString);
+	const parsed = isBinaryPlist(buf) ? parseBinaryPlist(buf) : parsePlistXml(decodeBomText(buf));
 	if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 		return parsed as Record<string, unknown>;
 	}
@@ -123,15 +77,12 @@ export function isBinaryPlist(buf: Buffer): boolean {
 
 /**
  * Render a binary plist as XML so it can be shown in a text preview.
- * Returns null when the buffer is not a binary plist or cannot be serialised.
+ * Returns null when the buffer is not a binary plist or is malformed.
  */
 export function binaryPlistToXml(buf: Buffer): string | null {
 	if (!isBinaryPlist(buf)) return null;
 	try {
-		const parsed = bplist.parseBuffer(buf) as unknown[];
-		const value = parsed[0];
-		if (value === undefined) return null;
-		return plist.build(value as Parameters<typeof plist.build>[0]);
+		return buildPlistXml(parseBinaryPlist(buf));
 	} catch {
 		return null;
 	}
@@ -218,7 +169,7 @@ export function parseMobileprovision(executableDir: string): Result<Mobileprovis
 		}
 
 		const xmlString = buf.toString("utf8", xmlStart, xmlEnd + "</plist>".length);
-		const parsed = parseXmlPlist(xmlString) as Record<string, unknown>;
+		const parsed = parsePlistXml(xmlString) as Record<string, unknown>;
 
 		const data: MobileprovisionData = {
 			TeamIdentifier: parsed.TeamIdentifier as string[] | undefined,

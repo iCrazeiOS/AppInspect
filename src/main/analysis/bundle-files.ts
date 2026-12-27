@@ -7,6 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { bigintReplacer } from "../../shared/json";
 import type { LocalisationString, SecurityFinding } from "../../shared/types";
 import { decodeBomText, parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
@@ -111,7 +112,7 @@ function* readFiles(appBundlePath: string, plists: PlistCache, list: ListDir = l
 				// Try parsing plists (.plist, .strings can be binary or XML plist format)
 				const parsed = parsePlist(fullPath, rawBuf, plists);
 				if (parsed !== null) {
-					content = JSON.stringify(parsed, null, 2);
+					content = JSON.stringify(parsed, bigintReplacer, 2);
 				} else if (hasBinaryContent(rawBuf)) {
 					// Skip other binary files (compiled nibs embedded with wrong extension, etc.)
 					continue;
