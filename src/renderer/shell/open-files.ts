@@ -186,11 +186,14 @@ export async function startAnalysis(filePath: string, images?: string[]): Promis
 
 	hideFileControls();
 
+	// It may be closed at any time, and the same file opened again in another tab
+	const isClosed = () => getFileTab(filePath) !== tab;
 	try {
 		const available = images ? null : await window.api.listCacheImages(filePath);
+		if (isClosed()) return;
 		if (available) {
 			const chosen = await chooseImages(tab.displayName, available);
-			if (getFileTab(filePath) !== tab) return;
+			if (isClosed()) return;
 			if (!chosen) {
 				closeFileTab(filePath);
 				return;
@@ -198,6 +201,7 @@ export async function startAnalysis(filePath: string, images?: string[]): Promis
 			images = chosen;
 		}
 		const response = await window.api.analyseFile(filePath, images);
+		if (isClosed()) return;
 		if (!response) {
 			tab.appState = "error";
 			tabLoadProgress.delete(filePath);
@@ -243,6 +247,7 @@ export async function startAnalysis(filePath: string, images?: string[]): Promis
 		}
 		if (activeFileTabId && activeFileTabId !== filePath) refreshCompareFiles(activeFileTabId);
 	} catch (err) {
+		if (isClosed()) return;
 		const message = errorMessage(err);
 		tab.appState = "error";
 		tabLoadProgress.delete(filePath);

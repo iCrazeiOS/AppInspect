@@ -214,6 +214,7 @@ async function loadTabData(tabId: string): Promise<void> {
 	setSectionTabLoading(tab.sessionId, tabId, true);
 	try {
 		const sectionData = await fetchSection(tab.sessionId, section);
+		if (getFileTab(tab.sessionId) !== tab) return;
 
 		// The user may have switched file tabs while the data was in flight. The
 		// shared panel now belongs to another tab, so leave this section unmounted
@@ -233,6 +234,7 @@ async function loadTabData(tabId: string): Promise<void> {
 			}
 		}
 	} catch (err) {
+		if (getFileTab(tab.sessionId) !== tab) return;
 		const message = errorMessage(err);
 		showToast(`Failed to load ${tabId} tab: ${message}`, "error");
 		console.error(`[AppInspect] Failed to load tab data for ${tabId}:`, err);

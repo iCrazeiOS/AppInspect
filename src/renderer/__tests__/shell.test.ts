@@ -209,6 +209,47 @@ describe("opening and closing files", () => {
 		expect([isShown("#empty-state"), isShown("#sidebar-footer")]).toEqual([true, false]);
 	});
 
+	it("ignores what comes in for a tab that was closed, also when its file is open again", async () => {
+		const { analyseFile, getSectionData } = api;
+		const isLoading = () => isShown("#loading-screen") && isShown(".file-tab-loading");
+		const close = () => openTabs()[0]!.querySelector<HTMLElement>(".close-btn")!.click();
+		const answers: ((answer: Awaited<ReturnType<typeof analyseFile>>) => void)[] = [];
+		api.analyseFile = () => new Promise((resolve) => answers.push(resolve));
+		try {
+			for (const answer of [{ sessionId: "/a", result: summary("/a") }, null]) {
+				answers.length = 0;
+				await open("/a");
+				close();
+				await open("/a");
+				expect(isLoading()).toBe(true);
+				answers[0]!(answer);
+				await settle();
+				expect(isLoading()).toBe(true);
+				answers[1]!({ sessionId: "/a", result: summary("/a") });
+				await settle();
+				expect(isShown("#tab-content")).toBe(true);
+				close();
+			}
+
+			// The same goes for its sections
+			api.analyseFile = analyseFile;
+			let answerSection = () => {};
+			api.getSectionData = (...args) =>
+				new Promise((resolve) => {
+					answerSection = () => resolve(getSectionData(...args));
+				});
+			await open("/a");
+			await showSection("strings");
+			close();
+			await open("/a");
+			answerSection();
+			await settle();
+			expect($("#tab-strings").childElementCount).toBe(0);
+		} finally {
+			Object.assign(api, { analyseFile, getSectionData });
+		}
+	});
+
 	it("keeps each file's section and content while another is shown", async () => {
 		await open("/a");
 		await showSection("strings");
