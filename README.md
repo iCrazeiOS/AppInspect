@@ -1,6 +1,6 @@
 # AppInspect
 
-A desktop app for analysing iOS and macOS binaries. Open an IPA, DEB, macOS .app bundle, .xcframework, bare Mach-O/dylib, static library, or a folder and inspect its internals — headers, strings, classes, symbols, entitlements, security findings, and more.
+A desktop app for analysing iOS and macOS binaries. Open an IPA, DEB, macOS .app bundle, .xcframework, bare Mach-O/dylib, static library, dyld_shared_cache, or a folder and inspect its internals — headers, strings, classes, symbols, entitlements, security findings, and more.
 
 Cross-platform for macOS, Windows, and Linux. Built with Electron and TypeScript. All analysis runs locally, offline, with no network requests.
 
@@ -15,6 +15,7 @@ Cross-platform for macOS, Windows, and Linux. Built with Electron and TypeScript
 - **Mach-O / dylib** — analyses bare binaries directly (32-bit and 64-bit, fat/universal)
 - **Static library (`.a`)** — extracts the archive's object files (thin or universal) and lets you switch between them; relocations are applied so classes, Swift types, conformances and string references resolve as in a linked binary
 - **XCFramework** — opens `.xcframework` directories or zipped ones (e.g. SwiftPM binary targets), lists every platform slice from `Info.plist`, and lets you switch between the dynamic slices and the object files of static-library slices
+- **dyld_shared_cache** — opens the system libraries of iOS, macOS and watchOS: pick one or more from the list, and each is rebuilt as a standalone Mach-O with its pointers, imports, Objective-C names and local symbols restored. Reads caches of every release from iOS 6 on, in one file or split into sub-caches, which have to be in the same folder
 - **Folder** — scans any directory for Mach-O binaries (extensionless executables, dylibs, and binaries inside `.app`/`.framework` bundles) and extracts any `.deb` packages and static libraries found inside; every discovered binary is selectable
 
 File type is detected automatically by magic bytes.
@@ -43,7 +44,7 @@ File type is detected automatically by magic bytes.
 ### Other capabilities
 
 - **Tabbed multi-file sessions** — open multiple files simultaneously in separate tabs, each with independent analysis state (scroll position, filters, search, and tree expansions are per tab)
-- **Multi-binary switching** — select between main app, frameworks, extensions, Watch apps, App Clips, multiple dylibs in a DEB, or every binary found in a folder
+- **Multi-binary switching** — select between main app, frameworks, extensions, Watch apps, App Clips, multiple dylibs in a DEB, the chosen libraries of a dyld_shared_cache, or every binary found in a folder
 - **Cross-binary search** — search Objective-C classes and methods, Swift types, strings, symbols, or libraries across all binaries in a container at once
 - **Fat binary architecture selector** — choose which slice to analyse in universal binaries
 - **Jailbreak tweak detection** — identifies binaries linking hooking frameworks (Substrate, Libhooker, Substitute, ElleKit) and marks them as tweaks in the dependency graph
@@ -162,7 +163,8 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 
 | Tool | Description |
 |------|-------------|
-| `analyse_file` | Analyse a file (IPA, Mach-O, DEB, .app, .xcframework, static library) or folder. Must be called before any other tool except `diff_files`. Optional `arch` picks a fat-binary slice (`arm64`, `arm64e`, `x86_64`, `x86_64h`, `armv7`, ...). |
+| `analyse_file` | Analyse a file (IPA, Mach-O, DEB, .app, .xcframework, static library, dyld_shared_cache) or folder. Must be called before any other tool except `diff_files` and `list_cache_images`. A dyld_shared_cache needs `images`, the install paths or names of the libraries to open. Optional `arch` picks a fat-binary slice (`arm64`, `arm64e`, `x86_64`, `x86_64h`, `armv7`, ...). |
+| `list_cache_images` | Install paths of the libraries in a dyld_shared_cache. Optional `filter`, `offset`, `limit` |
 | `get_overview` | Analysis summary — header, hardening, build version, hooks, frameworks |
 | `get_section` | Detailed data for a section (see below). Supports `filter`, `offset`, `limit` for large datasets, `namesOnly` and `names` for `objc` and `swift`, and `references` to list the functions that use each string. |
 | `get_endpoints` | URLs in the active binary and the bundle's text files, sorted by host, with URL schemes and associated domains. Optional `filter`, `offset`, `limit` |
@@ -173,7 +175,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 | `read_asar_file` | Read a file from `app.asar` by archive-relative path (text up to `maxBytes`, 512 KB default and 32 MB max; images and other binary content return metadata only). Optional `maxBytes` |
 | `extract_asar` | Extract every file from `app.asar` into an `outputDir`, preserving archive paths (packed, unpacked and linked entries). Returns written/skipped counts |
 | `search` | Cross-binary search across all binaries in the loaded container. `section`: `objc` (class names and method selectors), `strings`, `symbols`, `libraries`, `swift` (Swift type full names). Optional `isRegex`, `caseSensitive`, `offset`, `limit` |
-| `diff_files` | Compare two versions of an app or binary (`oldPath`, `newPath`). Returns the number of changes per section and binary, or the changes themselves with `section`. Optional `filter`, `change` (`added`, `removed`, `changed`, `renamed`, `unpaired`), `binary`, `offset`, `limit`, `arch` |
+| `diff_files` | Compare two versions of an app or binary (`oldPath`, `newPath`). Returns the number of changes per section and binary, or the changes themselves with `section`. Optional `filter`, `change` (`added`, `removed`, `changed`, `renamed`, `unpaired`), `binary`, `offset`, `limit`, `arch`, and `images` for a dyld_shared_cache |
 | `get_library_graph` | Dependency graph across all binaries (nodes + edges). Optional `category` (`system`, `framework`, `swift`, `embedded`) |
 | `search_hex` | Find a byte pattern (hex, or `text:` prefix for a string) in a binary; returns file offsets. Optional `regionOffset`, `regionSize`, `caseInsensitive`, `binary` |
 | `read_hex` | Read raw hex bytes from the binary. Supports offset, length, and hexdump or raw output format. |
@@ -181,7 +183,7 @@ Verify with `opencode mcp list` — the server should show as **connected**.
 
 **`get_section` sections:** `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `security`, `files`, `hooks`, `size`
 
-Every tool except `analyse_file` and `diff_files` accepts an optional `path` parameter to target a specific analysis session. When omitted, it defaults to the last analysed file.
+Every tool except `analyse_file`, `diff_files` and `list_cache_images` accepts an optional `path` parameter to target a specific analysis session. When omitted, it defaults to the last analysed file.
 
 `get_overview`, `get_section`, `read_hex`, and `search_hex` also accept an optional `binary` index (from `overview.ipa.binaries`) to query any binary in the container directly, without `switch_binary` changing the active one.
 
@@ -209,11 +211,11 @@ Subagent B: get_section({ section: "symbols", path: "/tmp/App2.ipa" })
 
 - All analysis runs locally, offline, with no network requests
 - The app does not need to be open — the MCP server is fully standalone
-- The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file` and `diff_files` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
+- The server reads whatever local path you ask it to analyse, running with your privileges. To confine `analyse_file`, `diff_files` and `list_cache_images` to a directory tree, start it with `APPINSPECT_ALLOW_ROOT=/path/to/root`.
 - Large sections (strings, symbols, objc, swift, libraries) support pagination via `offset` and `limit` (default: 200 items) and text filtering via `filter`. Both apply to every list in the section, with the number of matches per list in `totals`
 - `objc` and `swift` entries carry every member, so list them with `namesOnly: true` first, then fetch the ones you need with `names: ["ClassName"]` (exact match)
 - Symbol entries include a `demangled` field with the readable name for Swift symbols; the original `name` is preserved as-is
-- Extracted IPA/DEB content and content-hash-verified inline Swift string scan results are cached in `~/.appinspect/cache/`
+- Extracted IPA/DEB content, libraries of a dyld_shared_cache and content-hash-verified inline Swift string scan results are cached in `~/.appinspect/cache/`
 - Settings are shared with the desktop app (`~/.appinspect/appinspect-settings.json`), with sensible defaults if no settings file exists
 
 ## CLI
@@ -239,6 +241,7 @@ bun run cli -- /path/App.ipa --arch x86_64 --json     # analyse the x86_64 slice
 bun run cli -- /path/App.ipa --binary 1 --arch arm64e --sarif  # both are composable
 bun run cli -- diff /path/Old.ipa /path/New.ipa       # compare two versions
 bun run cli -- headers /path/App.ipa --out headers    # export Objective-C headers
+bun run cli -- /path/dyld_shared_cache_arm64e --image UIKitCore  # analyse a system library
 ```
 
 `appinspect <file> [options]`
@@ -249,6 +252,7 @@ bun run cli -- headers /path/App.ipa --out headers    # export Objective-C heade
 | `--sarif` | Emit a SARIF 2.1.0 report of the security findings |
 | `--section <name>` | Restrict analysis and `--json` output to a section (repeatable), running only the parsers it needs; not accepted with `--sarif`: `overview`, `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `hooks`, `security`, `files`, `size` |
 | `--binary <index>` | Analyse a specific binary index instead of the main one |
+| `--image <name>` | Open this library of a dyld_shared_cache (repeatable), by install path or the end of one, such as its file name. Required for one |
 | `--arch <name>` | Analyse a specific architecture slice of a fat binary: `x86`, `armv6`, `armv7`, `armv7s`, `armv7k`, `x86_64`, `x86_64h`, `arm64`, `arm64v8`, `arm64e`, `arm64e.x1`, `arm64_32` (default: arm64 when present, otherwise the first slice) |
 | `--out <path>` | Write output to a file (overwrites an existing file; default: stdout) |
 | `--no-clobber` | Refuse to write to an `--out` path that exists (exits 1) |
@@ -261,7 +265,7 @@ bun run cli -- headers /path/App.ipa --out headers    # export Objective-C heade
 
 `appinspect diff <old> <new> [options]`
 
-Prints what was added, removed, changed and renamed between two files of any supported kind, with long lists cut short. `--json` emits everything instead. `--section`, `--arch`, `--out`, `--no-clobber`, `--no-pretty` and `--quiet` work as above; `--sarif`, `--binary` and `--fail-on` do not apply. To analyse a file that is itself called `diff` or `headers`, write `./diff` or `./headers`.
+Prints what was added, removed, changed and renamed between two files of any supported kind, with long lists cut short. `--json` emits everything instead. `--section`, `--image`, `--arch`, `--out`, `--no-clobber`, `--no-pretty` and `--quiet` work as above; `--sarif`, `--binary` and `--fail-on` do not apply. To analyse a file that is itself called `diff`, `headers` or `images`, write `./diff` for example.
 
 - Main executables are compared with each other, and other binaries with the one at the same path, or the only one of that name. Each pair is compared on an architecture both have, arm64 if possible; it is an error when no pair has one
 - Addresses, offsets and order are ignored. A changed UUID is shown but not counted. A binary whose bytes differ without a difference to list is pointed out, and so is a changed architecture of a universal binary other than the one compared
@@ -273,7 +277,13 @@ Prints what was added, removed, changed and renamed between two files of any sup
 
 `appinspect headers <file> --out <folder> [options]`
 
-Writes a `.h` file for every Objective-C class, category and protocol of every binary in the file, with a folder for each binary, running only the parsers that takes. The objects of a static library share a folder. `--binary` picks a single binary, and `--arch`, `--no-clobber` and `--quiet` work as above. What was written for each binary goes to stdout, with those skipped because they are encrypted or cannot be read; it exits 1 when that leaves nothing to write.
+Writes a `.h` file for every Objective-C class, category and protocol of every binary in the file, with a folder for each binary, running only the parsers that takes. The objects of a static library share a folder. `--binary` picks a single binary, and `--image`, `--arch`, `--no-clobber` and `--quiet` work as above. What was written for each binary goes to stdout, with those skipped because they are encrypted or cannot be read; it exits 1 when that leaves nothing to write.
+
+### Listing the libraries of a dyld_shared_cache
+
+`appinspect images <dyld_shared_cache>`
+
+Prints the install path of each, one per line, to pick those to pass as `--image`.
 
 ### Output & exit codes
 
@@ -283,7 +293,7 @@ The machine-readable payload goes to stdout (or `--out <path>`); progress goes t
 |-----------|---------|
 | `0` | Success, or no findings at/above `--fail-on`. A diff exits 0 whether or not there are differences |
 | `1` | Analysis failure |
-| `2` | Usage error (unknown flags, missing file) |
+| `2` | Usage error (unknown flags, missing file, a dyld_shared_cache without a usable `--image`) |
 | `3` | A finding at/above `--fail-on` exists |
 
 ## Project structure
@@ -294,6 +304,7 @@ src/
   main/              # Electron main process
     analysis/        # Orchestrator, security scan engine, version diff
     deb/             # DEB archive extraction
+    dyld-cache/      # dyld_shared_cache reading, and rebuilding of its libraries
     electron/        # Electron detection, ASAR parsing, fuse + archive scanning
     export/          # JSON, SARIF, ObjC header and diff text export
     ipc/             # IPC handlers

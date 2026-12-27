@@ -23,7 +23,7 @@ Three Electron processes with strict context isolation:
 - **Renderer** (`src/renderer/`) — vanilla TypeScript DOM manipulation, no framework
 - **Preload** (`src/preload/`) — typed `window.api` bridge via contextBridge
 - **MCP** (`src/mcp/`) — standalone MCP server for AI agents (runs under Bun, no Electron). **Important:** After running `bun run build:mcp`, you must restart Claude Code (or the MCP client) to pick up changes — the server process keeps running old code until restarted. If MCP tool results don't reflect your code changes, this is likely why.
-- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF, a version diff as text or JSON, or Objective-C headers (runs under Bun, no Electron)
+- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF, a version diff as text or JSON, Objective-C headers, or the images of a dyld_shared_cache (runs under Bun, no Electron)
 - **Shared** (`src/shared/`) — types (`types.ts`, `ipc-types.ts`) and helpers shared across all processes
 
 IPC: renderer invokes main via typed channels defined in `src/shared/ipc-types.ts`. Main sends progress/completion/error events back. Invoke channels are typed in `InvokeChannelMap`; event payloads are `ProgressPayload`, `AnalysisCompletePayload` and `AnalysisErrorPayload`.
@@ -39,6 +39,17 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 Things only some callers need are worked out on demand and shared: which functions use each string (`string-references.ts`, built at most once per binary and also used by the security scan), endpoints (`endpoints.ts`, with URLs collected while bundle files are scanned for secrets), and the metadata for header export (`export/header-folders.ts`). Do not add another pass over the code or the bundle's files where an existing one can be shared.
 
 The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
+
+### dyld_shared_cache (`src/main/dyld-cache/`)
+
+A cache holds thousands of libraries, called images here and in the CLI and MCP server. `AnalysisSession.setImages` says which to open. Without a usable choice `analyseFile` throws `ImageChoiceError`, to which the CLI and MCP server add how to make one; the GUI asks first (`shell/image-picker.ts`). `extractor.ts` finds images by name and writes each to the cache folder at its install path, so the rest of the pipeline sees ordinary Mach-O files.
+
+- `cache-file.ts` reads the format by address: headers of every release, sub-caches, local symbols
+- `slide-info.ts` decodes the packed pointers, whose format has five versions
+- `image-index.ts` finds which image an address belongs to, and its symbol there
+- `rebuild-image.ts` turns an image back into a file: plain pointers, bind opcodes for imports, and a segment with the names, selectors and protocols that images share in the cache
+
+Do not teach the parsers about the cache where the rebuilt file can look like any other instead. `__tests__/cache-fixture.ts` writes small caches in the layouts of five releases; add one for a new layout, and check changes against real caches too.
 
 ### Parsers (`src/main/parser/`)
 
@@ -80,7 +91,7 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 
 ### Shell
 
-`src/renderer/index.ts` only wires things together. What is around the tabs is in `src/renderer/shell/`, by job: `open-files.ts` (opening, switching and closing files), `section-tabs.ts` (switching and loading sections), `binary-selectors.ts`, `panels.ts`, `deferred-scan.ts`, `settings-panel.ts`, `export-menu.ts`, `keyboard.ts` and others. `__tests__/shell.test.ts` drives the real page in happy-dom; extend it when changing how files, binaries or sections are switched.
+`src/renderer/index.ts` only wires things together. What is around the tabs is in `src/renderer/shell/`, by job: `open-files.ts` (opening, switching and closing files), `section-tabs.ts` (switching and loading sections), `binary-selectors.ts`, `image-picker.ts`, `panels.ts`, `deferred-scan.ts`, `settings-panel.ts`, `export-menu.ts`, `keyboard.ts` and others. `__tests__/shell.test.ts` drives the real page in happy-dom; extend it when changing how files, binaries or sections are switched.
 
 ### Layout
 
@@ -151,6 +162,7 @@ Framework: `bun:test` (`describe`, `it`, `expect`). Tests live in `__tests__/` d
 - `src/main/parser/__tests__/` — parser unit tests (fixtures in `fixtures.ts`)
 - `src/main/analysis/__tests__/` — security scan tests
 - `src/main/ipa/__tests__/` — IPA extraction tests
+- `src/main/dyld-cache/__tests__/` — dyld_shared_cache tests (synthetic caches in `cache-fixture.ts`)
 
 When adding new features or modifying analysis logic, add or update corresponding tests. New scan/analysis features must also be exposed via the MCP server (`src/mcp/`) so AI agents can access them.
 
