@@ -23,12 +23,12 @@ Three Electron processes with strict context isolation:
 - **Renderer** (`src/renderer/`) — vanilla TypeScript DOM manipulation, no framework
 - **Preload** (`src/preload/`) — typed `window.api` bridge via contextBridge
 - **MCP** (`src/mcp/`) — standalone MCP server for AI agents (runs under Bun, no Electron). **Important:** After running `bun run build:mcp`, you must restart Claude Code (or the MCP client) to pick up changes — the server process keeps running old code until restarted. If MCP tool results don't reflect your code changes, this is likely why.
-- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF, or a version diff as text or JSON (runs under Bun, no Electron)
+- **CLI** (`src/cli/`) — headless entry point that emits JSON or SARIF, a version diff as text or JSON, or Objective-C headers (runs under Bun, no Electron)
 - **Shared** (`src/shared/`) — types (`types.ts`, `ipc-types.ts`) and helpers shared across all processes
 
 IPC: renderer invokes main via typed channels defined in `src/shared/ipc-types.ts`. Main sends progress/completion/error events back. Invoke channels are typed in `InvokeChannelMap`; event payloads are `ProgressPayload`, `AnalysisCompletePayload` and `AnalysisErrorPayload`.
 
-Analysis data is split into **sections** (`overview`, `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `hooks`, `security`, `files`, `size`), named by `SectionName` in `ipc-types.ts`. Everything outside the renderer (IPC, session, JSON export, CLI `--section`, MCP `get_section`/`search`) calls them sections; "tab" is reserved for renderer UI, where each section is shown in a tab.
+Analysis data is split into **sections** (`overview`, `strings`, `headers`, `libraries`, `symbols`, `objc`, `swift`, `entitlements`, `infoPlist`, `electron`, `hooks`, `security`, `files`, `size`), named by `SectionName` in `ipc-types.ts`. Everything outside the renderer (IPC, session, JSON export, CLI `--section`, MCP `get_section`/`search`) calls them sections; "tab" is reserved for renderer UI, where each section is shown in a tab. The Signing tab shows the `entitlements` section, and Strings also shows endpoints, which are not a section but come from `AnalysisSession.getEndpoints()`.
 
 ### Analysis pipeline
 
@@ -36,11 +36,13 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 
 `diffSessions` (`diff-session.ts`) compares two analysed sessions: it pairs their binaries, reduces one pair at a time to snapshots without addresses, and compares those with the pure functions in `diff.ts`. `diff-renames.ts` matches types an obfuscator renamed and `diff-files.ts` compares bundle files. The result (`VersionDiff` in `src/shared/diff.ts`) is plain JSON. The GUI runs it through `Comparisons` (`comparisons.ts`), which analyses files that are not open in sessions of their own and drops results that are out of date.
 
+Things only some callers need are worked out on demand and shared: which functions use each string (`string-references.ts`, built at most once per binary and also used by the security scan), endpoints (`endpoints.ts`, with URLs collected while bundle files are scanned for secrets), and the metadata for header export (`export/header-folders.ts`). Do not add another pass over the code or the bundle's files where an existing one can be shared.
+
 The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
 
 ### Parsers (`src/main/parser/`)
 
-One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts` (with `constant-tracker.ts` and its per-architecture decoders `arm64-constants.ts` and `x86-64-constants.ts`, and `arm64-tag-ranges.ts` which picks the functions worth following), `objc.ts`, `swift.ts`, `codesign.ts`, `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
+One module per format or metadata kind: `macho.ts`, `load-commands.ts`, `chained-fixups.ts`, `classic-fixups.ts`, `object-relocations.ts`, `symbols.ts`, `strings.ts`, `swift-small-strings.ts` (with `constant-tracker.ts` and its per-architecture decoders `arm64-constants.ts` and `x86-64-constants.ts`, and `arm64-tag-ranges.ts` which picks the functions worth following), `imported-calls.ts` (with `arm64-stubs.ts`), `objc.ts`, `swift.ts`, `codesign.ts` (with `cms.ts` for the signer), `plist.ts`, `xrefs.ts`, `ar.ts`, plus small helpers. They operate on `DataView` with explicit endianness and use `BigInt` for addresses/offsets.
 
 ### Caching
 
@@ -57,14 +59,14 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 | Button, icon button, full-width button | `buildButton` (`variant`: `accent` for a tab's main action, `icon`, `block`) |
 | Figures at the top of a tab | `buildStats` |
 | Box with a title | `buildCard`, in a `.card-grid` when there are several |
-| Label and value | `buildKV` (text values copy from their context menu) |
+| Label and value | `buildKV` (text values copy from their context menu), `buildRows` for several |
 | Status, e.g. "Encrypted" / name, e.g. a class or flag | `buildBadge` / `buildTag`, `buildTagList` |
 | Pass or fail | `buildCheck` |
 | Switch between views or sort orders | `Segmented` |
 | Filters that toggle | `FilterChips` |
 | Pick one of many | `Dropdown` |
 | Search | `SearchBar`, with `buildSearchToggle` for extra toggles |
-| Searchable, sortable table | `SearchTable` (includes filters and searching all binaries) |
+| Searchable, sortable table | `SearchTable` (includes filters and searching all binaries; `onOpen` on a column makes it links) |
 | Long list or tree | `VirtualList` |
 | Searchable list of types | `TypeList`, with `CollapsibleList` for shorter lists under it |
 | Resizable panels | `SplitView` |
@@ -75,6 +77,10 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 | Waiting | `buildLoading` |
 | Copying, notifications | `copyText`, `makeCopyable` (`utils/clipboard.ts`), `showToast` |
 | Plain elements | `el` (`utils/dom.ts`) |
+
+### Shell
+
+`src/renderer/index.ts` only wires things together. What is around the tabs is in `src/renderer/shell/`, by job: `open-files.ts` (opening, switching and closing files), `section-tabs.ts` (switching and loading sections), `binary-selectors.ts`, `panels.ts`, `deferred-scan.ts`, `settings-panel.ts`, `export-menu.ts`, `keyboard.ts` and others. `__tests__/shell.test.ts` drives the real page in happy-dom; extend it when changing how files, binaries or sections are switched.
 
 ### Layout
 

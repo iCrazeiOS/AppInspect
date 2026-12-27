@@ -2,7 +2,10 @@
 
 import type { SecurityFinding, StringEntry } from "../../shared/types";
 
-/** What only a jailbreak brings along: its apps, folders and libraries, and tools to change how apps run. */
+/**
+ * What only a jailbreak brings along: its apps, folders and libraries, and tools to change how apps run.
+ * Spells out the capitals in use, as ignoring case takes several times as long on a large script.
+ */
 const INDICATORS = new RegExp(
 	[
 		"\\b(?:cydia|sileo|zbra|filza|undecimus|activator)://",
@@ -11,11 +14,10 @@ const INDICATORS = new RegExp(
 		"(?<![\\w.-])(?:/private)?/var/jb(?![\\w-])",
 		"(?<![\\w.-])(?:/private)?/var/(?:lib|cache|tmp)/cydia",
 		"/\\.(?:installed_(?:unc0ver|dopamine|palera1n)|bootstrapped_electra|cydia_no_stash)",
-		"(?:lib|cydia|mobile)substrate|substrate(?:loader|inserter|bootstrap)|libsubstitute|substituteloader",
-		"ellekit|libhooker|tweakinject|libcycript|cynject|sslkillswitch",
-		"fridagadget|(?<![a-z])frida(?![a-z])"
-	].join("|"),
-	"i"
+		"(?:lib|[Cc]ydia|[Mm]obile)[Ss]ubstrate|Substrate(?:Loader|Inserter|Bootstrap)|libsubstitute|SubstituteLoader",
+		"[Ee]lle[Kk]it|libhooker|TweakInject|libcycript|cynject|SSLKillSwitch",
+		"FridaGadget|(?<![A-Za-z])(?:frida|Frida|FRIDA)(?![A-Za-z])"
+	].join("|")
 );
 
 /** Paths that jailbreak checks look for too, but that say nothing by themselves. */
@@ -84,7 +86,7 @@ export function checkJailbreakStrings(strings: readonly StringEntry[]): Security
 /** Check a text file. Gives one finding for all that is in it. */
 export function checkJailbreakText(content: string, source: string): SecurityFinding[] {
 	if (!INDICATORS.test(content)) return [];
-	const matches = content.matchAll(new RegExp(INDICATORS, "gi"));
+	const matches = content.matchAll(new RegExp(INDICATORS, "g"));
 	return [buildFinding(new Set(Array.from(matches, ([match]) => match)), { source })];
 }
 

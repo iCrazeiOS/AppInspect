@@ -1,7 +1,7 @@
 /**
  * Cross-tab navigation for Security findings: typed targets, a pending-target
  * store consumed by the destination tab at render time, and the host callback
- * that index.ts registers to drive section-tab switching.
+ * that `shell/open-files.ts` registers to drive section-tab switching.
  */
 
 /** Section tab ids exactly as used by `data-tab` in index.html. */
@@ -30,7 +30,7 @@ type NavigationHost = (sessionId: string, target: NavigationTarget) => void;
 
 let host: NavigationHost | null = null;
 
-/** Called once from index.ts. Keeps the DOM/index.ts knowledge out of this module. */
+/** Keeps knowledge of the page out of this module. Null when there is no page. */
 export function registerNavigationHost(fn: NavigationHost | null): void {
 	host = fn;
 }

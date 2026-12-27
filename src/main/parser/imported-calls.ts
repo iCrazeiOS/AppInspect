@@ -57,9 +57,12 @@ export function findImportedCalls(
 
 	const calls: ImportedCall[] = [];
 	const start = Number(text.address);
-	const end = Math.min(text.size, view.byteLength - text.offset) - 3;
-	for (let at = 0; at < end; at += 4) {
-		const insn = view.getUint32(text.offset + at, true);
+	// Much faster than a DataView. Instructions are always aligned, and every platform the app runs on is little-endian
+	const count = Math.max(0, Math.floor(Math.min(text.size, view.byteLength - text.offset) / 4));
+	const code = text.offset % 4 === 0 ? new Uint32Array(buffer, text.offset, count) : [];
+	for (let i = 0; i < code.length; i++) {
+		const insn = code[i]!;
+		const at = i * 4;
 		// BL, or B for a call that a function ends with
 		if ((insn & 0x7c000000) !== 0x14000000) continue;
 		const symbol = targets.get(start + at + signExtend(insn & 0x03ffffff, 26) * 4);
