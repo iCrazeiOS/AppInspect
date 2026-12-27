@@ -80,11 +80,11 @@ export function readFilePreview(
 	maxBytes: number,
 	includeImage = false
 ): FilePreviewContent | null {
-	const target = realPath(filePath);
-	if (!isInsideAny(allowedRoots.map(realPath), target)) return null;
-
 	try {
 		return withoutAsar(() => {
+			const target = realPath(filePath);
+			if (!isInsideAny(allowedRoots.map(realPath), target)) return null;
+
 			const stat = fs.statSync(target);
 			if (!stat.isFile()) return null;
 

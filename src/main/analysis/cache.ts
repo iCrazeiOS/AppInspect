@@ -13,6 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../parser/swift-small-strings";
+import { withoutAsar } from "../util/no-asar";
 
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
 
@@ -323,7 +324,7 @@ export interface CacheClearResult {
 async function sizeOf(target: string): Promise<number> {
 	let stat: fs.Stats;
 	try {
-		stat = await fs.promises.lstat(target);
+		stat = await withoutAsar(() => fs.promises.lstat(target));
 	} catch {
 		return 0;
 	}
@@ -331,7 +332,7 @@ async function sizeOf(target: string): Promise<number> {
 
 	let names: string[];
 	try {
-		names = await fs.promises.readdir(target);
+		names = await withoutAsar(() => fs.promises.readdir(target));
 	} catch {
 		return 0;
 	}
@@ -342,7 +343,7 @@ async function sizeOf(target: string): Promise<number> {
 
 async function listEntries(baseDir: string): Promise<string[]> {
 	try {
-		return await fs.promises.readdir(baseDir);
+		return await withoutAsar(() => fs.promises.readdir(baseDir));
 	} catch {
 		return []; // cache dir doesn't exist yet
 	}
@@ -387,7 +388,7 @@ export async function clearCache(options: {
 		}
 		if (entry.includes("-tmp-")) {
 			try {
-				const stat = await fs.promises.lstat(entryPath);
+				const stat = await withoutAsar(() => fs.promises.lstat(entryPath));
 				if (Date.now() - stat.mtimeMs < TEMP_GRACE_MS) {
 					result.keptRecentTemp++;
 					continue;
@@ -399,7 +400,7 @@ export async function clearCache(options: {
 
 		const bytes = await sizeOf(entryPath);
 		try {
-			if (!options.dryRun) await fs.promises.rm(entryPath, { recursive: true, force: true });
+			if (!options.dryRun) await withoutAsar(() => fs.promises.rm(entryPath, { recursive: true, force: true }));
 			result.removedEntries++;
 			result.removedBytes += bytes;
 		} catch {

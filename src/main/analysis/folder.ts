@@ -15,6 +15,7 @@ import type { BinaryInfo } from "../ipa/extractor";
 import { discoverAppBundle, discoverBinaries, extractIPA } from "../ipa/extractor";
 import { isMachOFile } from "../parser/macho";
 import { isStaticLibraryFile, listStaticLibraryMembers } from "../static-library/extractor";
+import { withoutAsar } from "../util/no-asar";
 import { yieldToEventLoop } from "./binary-pipeline";
 import { extractToCache, getCacheDir } from "./cache";
 import { extractDebToCache, extractStaticLibraryToCache } from "./containers/shared";
@@ -131,7 +132,7 @@ export async function discoverFolderBinaries(
 	async function walk(dir: string): Promise<void> {
 		let entries: fs.Dirent[];
 		try {
-			entries = await fs.promises.readdir(dir, { withFileTypes: true });
+			entries = await withoutAsar(() => fs.promises.readdir(dir, { withFileTypes: true }));
 		} catch {
 			return;
 		}

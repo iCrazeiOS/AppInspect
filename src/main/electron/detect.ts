@@ -12,6 +12,7 @@ import * as path from "node:path";
 
 import type { ElectronAsarIntegrity, ElectronInfo, ElectronIntegrityIssue, PlistValue } from "../../shared/types";
 import { parsePlistBuffer } from "../parser/plist";
+import { withoutAsar } from "../util/no-asar";
 import { type AsarArchive, readAsarFile, readAsarHeader } from "./asar";
 import { readFuses } from "./fuses";
 
@@ -185,6 +186,11 @@ function asarNames(): string[] {
 }
 
 export function detectElectron(appRoot: string, isMacOS: boolean): ElectronInfo | null {
+	// Electron crashes when its own support for archives meets a damaged one
+	return withoutAsar(() => detect(appRoot, isMacOS));
+}
+
+function detect(appRoot: string, isMacOS: boolean): ElectronInfo | null {
 	const candidates = resourcesDirs(appRoot);
 	if (!isMacOS) candidates.reverse();
 	const asarPath = candidates
