@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,13 +9,9 @@ import { ImageChoiceError, listCacheImages } from "../extractor";
 import { BASE, BASE_ALIAS, DEMO, LAYOUTS, writeCache } from "./cache-fixture";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-dyld-"));
-const { HOME, USERPROFILE } = process.env;
-beforeAll(() => {
-	process.env.HOME = process.env.USERPROFILE = path.join(root, "home");
-});
+const cacheDirs: string[] = [];
 afterAll(() => {
-	Object.assign(process.env, { HOME, USERPROFILE });
-	fs.rmSync(root, { recursive: true, force: true });
+	for (const dir of [root, ...cacheDirs]) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 let folders = 0;
@@ -25,7 +21,9 @@ const create = (name: keyof typeof LAYOUTS) => writeCache(path.join(root, String
 async function open(cache: string, images: string[], isLenient = false) {
 	const session = new AnalysisSession();
 	session.setImages(images, { isLenient });
-	return { session, result: await session.analyseFile(cache, () => {}) };
+	const result = await session.analyseFile(cache, () => {});
+	cacheDirs.push(...session.getCacheDirs());
+	return { session, result };
 }
 
 describe("dyld_shared_cache", () => {

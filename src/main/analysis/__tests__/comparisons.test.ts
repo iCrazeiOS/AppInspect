@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { CPU_TYPE_ARM64 } from "../../../shared/arch";
 import { BASE, DEMO, writeCache } from "../../dyld-cache/__tests__/cache-fixture";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import { getCacheDir } from "../cache";
 import { Comparisons } from "../comparisons";
 import { AnalysisSession } from "../session";
 
@@ -168,5 +169,6 @@ describe("Comparisons", () => {
 		const diff = await comparisons.compare({ sessionId, oldPath, newPath: sessionId }, () => {});
 		expect(diff!.binaries.map(({ name, status }) => [name, status])).toEqual([["Demo", "compared"]]);
 		expect(diff!.old.hasChangedSinceOpened).toBeUndefined();
+		for (const cache of caches) fs.rmSync(getCacheDir(cache), { recursive: true, force: true });
 	});
 });
