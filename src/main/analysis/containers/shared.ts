@@ -41,7 +41,8 @@ export async function scanAdditionalBinaries(
 	progressCallback: ProgressCallback,
 	startPercent: number,
 	endPercent: number,
-	preferredArch?: ArchPreference
+	preferredArch?: ArchPreference,
+	signal?: AbortSignal
 ): Promise<Map<number, SecurityFinding[]>> {
 	const findings = new Map<number, SecurityFinding[]>();
 	if (!loadSettings().scanAllBinaries || binaries.length <= 1) return findings;
@@ -69,7 +70,7 @@ export async function scanAdditionalBinaries(
 				pipelineProgress,
 				preferredArch?.cpuType,
 				preferredArch?.cpuSubtype,
-				SECURITY_ONLY
+				{ ...SECURITY_ONLY, signal }
 			);
 			if (deferred) {
 				deferred.onProgress = ({ percent }) => {
@@ -79,6 +80,7 @@ export async function scanAdditionalBinaries(
 			}
 			findings.set(i, tagWithBinary(extraResult.security.findings, bin, bundlePath));
 		} catch {
+			signal?.throwIfAborted();
 			// Non-critical: skip binaries that fail
 		} finally {
 			progressCallback(phase, end);
@@ -119,17 +121,20 @@ export function assembleBinaryList(binaries: BinaryInfo[]): ContainerBinary[] {
  * and return its control metadata and binaries. `onExtract` runs only when the
  * package is actually unpacked. Throws when extraction fails.
  */
-export async function extractDebToCache(debPath: string, onExtract?: () => void): Promise<DEBExtractionResult> {
+export async function extractDebToCache(
+	debPath: string,
+	{ onExtract, signal }: { onExtract?: () => void; signal?: AbortSignal } = {}
+): Promise<DEBExtractionResult> {
 	const cacheDir = getCacheDir(debPath);
 	const ext = await extractToCache(cacheDir, (dest) => {
 		onExtract?.();
-		return extractDEB(debPath, dest);
+		return extractDEB(debPath, dest, signal);
 	});
 	if (!ext.cached && !ext.result.success) throw new Error(ext.result.error);
 
 	// Re-derive metadata from the stable cache directory (also supplies dataDir on a hit).
 	// Data is already extracted, so this just parses control + discovers binaries.
-	const extraction = await extractDEB(debPath, cacheDir);
+	const extraction = await extractDEB(debPath, cacheDir, signal);
 	if (!extraction.success) throw new Error(extraction.error);
 	return extraction;
 }

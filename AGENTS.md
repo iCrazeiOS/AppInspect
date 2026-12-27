@@ -40,6 +40,8 @@ Things only some callers need are worked out on demand and shared: which functio
 
 The main process answers the window while it analyses, also when it prepares other images of a cache in the background, so nothing may keep it busy for more than a few milliseconds. Anything whose time grows with the size of a file is a generator that yields as it goes (`Steps` in `src/main/util/steps.ts`): the pipeline runs it with `runStepsInSlices`, and tests with `runSteps`. Analyses overlap this way, so keep no state for one in a module. Slower steps report progress via callback.
 
+Closing a file stops what is worked out for it: `AnalysisSession.dispose` aborts the session's `signal`, which makes that throw. Pass it to `runStepsInSlices`, `runSystemTool` and `analyseBinaryFile`, and check it in a `catch` that goes on without what failed. The same file may be open again by then, so the IPC handlers send events with `sender`, and the renderer compares the tab itself after waiting, not its session id.
+
 ### dyld_shared_cache (`src/main/dyld-cache/`)
 
 A cache holds thousands of libraries, called images here and in the CLI and MCP server. `AnalysisSession.setImages` says which to open. Without a usable choice `analyseFile` throws `ImageChoiceError`, to which the CLI and MCP server add how to make one; the GUI asks first (`shell/image-picker.ts`). `extractor.ts` finds images by name and writes each to the cache folder at its install path, so the rest of the pipeline sees ordinary Mach-O files.

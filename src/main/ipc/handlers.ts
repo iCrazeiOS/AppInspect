@@ -65,26 +65,33 @@ function handle<C extends Channel>(channel: C, handler: Handler<C>): void {
 /** Channels about one open file. */
 type SessionChannel = { [C in Channel]: Params<C> extends { sessionId: string } ? C : never }[Channel];
 
-/** `handle` for one open file: a failure is shown in its tab, and the renderer gets `fallback`. */
+/** `handle` for one open file: a failure is shown in its tab if that is still open, and the renderer gets `fallback`. */
 function handleSession<C extends SessionChannel>(channel: C, fallback: Result<C>, handler: Handler<C>): void {
 	const guarded = async (args: Params<C>, event: IpcMainInvokeEvent) => {
+		const send = sender(event, (args as { sessionId: string }).sessionId);
 		try {
 			return await handler(args, event);
 		} catch (err) {
-			sendError(event, (args as { sessionId: string }).sessionId, err);
+			send("analysis-error", { message: errorMessage(err) });
 			return fallback;
 		}
 	};
 	handle(channel, guarded as Handler<C>);
 }
 
-function sendError(event: IpcMainInvokeEvent, sessionId: string, err: unknown): void {
-	event.sender.send("analysis-error", { sessionId, message: errorMessage(err) });
+type Send = (channel: string, payload?: object) => void;
+
+/** Sends events about an open file until it is closed. By then, another tab may have opened the same file. */
+function sender(event: IpcMainInvokeEvent, sessionId: string): Send {
+	const session = sessions.get(sessionId);
+	return (channel, payload) => {
+		if (sessions.get(sessionId) === session) event.sender.send(channel, { sessionId, ...payload });
+	};
 }
 
 /** Passes the progress of an open file's analysis on to the renderer. */
-function progressSender(event: IpcMainInvokeEvent, sessionId: string): (phase: string, percent: number) => void {
-	return (phase, percent) => event.sender.send("update-progress", { sessionId, phase, percent, message: phase });
+function progressSender(send: Send): (phase: string, percent: number) => void {
+	return (phase, percent) => send("update-progress", { phase, percent, message: phase });
 }
 
 function getSession(sessionId: string): AnalysisSession {
@@ -188,40 +195,41 @@ export function registerIPCHandlers(): void {
 
 	handle("analyse-file", async (args, event) => {
 		const sessionId = args.path;
+		// There is one if it failed before, or if the window was reloaded
+		closeSession(sessionId);
+		const session = new AnalysisSession();
+		sessions.set(sessionId, session);
+		const send = sender(event, sessionId);
 		try {
-			const session = new AnalysisSession();
 			// The GUI renders the Overview summary first; the expensive inline
 			// Swift string scan runs after the response and is awaited by
 			// get-section-data/export/binary-switch consumers.
 			session.setDeferredInlineStrings(true);
 			session.setDeferredProgressListener(async (progress) => {
 				if (progress.done) await sectionsAnswered();
-				// It may have been closed meanwhile
-				if (sessions.get(sessionId) !== session) return;
-				event.sender.send("deferred-progress", { sessionId, ...progress });
+				send("deferred-progress", progress);
 			});
 			session.setImages(args.images ?? []);
-			sessions.set(sessionId, session);
 			comparisons.noteOpening(session, args.path);
-			const result = await session.analyseFile(args.path, progressSender(event, sessionId));
+			const result = await session.analyseFile(args.path, progressSender(send));
 
 			const summary = summarise(result);
-			event.sender.send("analysis-complete", { sessionId });
+			send("analysis-complete");
 			session.startDeferredWork();
 			void session.prepareImages();
 			return { sessionId, result: summary };
 		} catch (err) {
-			sendError(event, sessionId, err);
+			send("analysis-error", { message: errorMessage(err) });
 			return null;
 		}
 	});
 
 	handleSession("analyse-binary", null, async ({ sessionId, binaryIndex, cpuType, cpuSubtype }, event) => {
 		const session = getSession(sessionId);
-		const progress = progressSender(event, sessionId);
-		const summary = summarise(await session.analyseBinary(binaryIndex, progress, cpuType, cpuSubtype));
+		const send = sender(event, sessionId);
+		const summary = summarise(await session.analyseBinary(binaryIndex, progressSender(send), cpuType, cpuSubtype));
 		await sectionsAnswered();
-		event.sender.send("analysis-complete", { sessionId });
+		send("analysis-complete");
 		session.startDeferredWork();
 		return summary;
 	});
@@ -241,10 +249,11 @@ export function registerIPCHandlers(): void {
 
 	handleSession("search-all-binaries", null, async (args, event) => {
 		const { sessionId, query, section, isRegex, caseSensitive } = args;
-		const progress = progressSender(event, sessionId);
+		const send = sender(event, sessionId);
+		const progress = progressSender(send);
 		const results = await getSession(sessionId).searchAllBinaries(query, section, progress, isRegex, caseSensitive);
 		// Clears the tab's loading state set by the indexing progress events
-		event.sender.send("analysis-complete", { sessionId });
+		send("analysis-complete");
 		return writeJson(results);
 	});
 
@@ -263,14 +272,15 @@ export function registerIPCHandlers(): void {
 	// ── Comparison ──
 	handle("compare-files", async (args, event) => {
 		const { sessionId } = args;
+		const send = sender(event, sessionId);
 		try {
-			const diff = await comparisons.compare(args, progressSender(event, sessionId));
+			const diff = await comparisons.compare(args, progressSender(send));
 			if (!diff) return null;
-			event.sender.send("analysis-complete", { sessionId });
+			send("analysis-complete");
 			return { diff };
 		} catch (err) {
 			// The Compare tab shows the message in place of the result
-			event.sender.send("analysis-complete", { sessionId });
+			send("analysis-complete");
 			return { error: errorMessage(err) };
 		}
 	});

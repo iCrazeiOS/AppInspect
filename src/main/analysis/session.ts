@@ -218,12 +218,12 @@ export class AnalysisSession {
 		binaryIndex: number;
 		binaryResult: BinaryAnalysisResult;
 		complete: () => Promise<void>;
-		cancel: () => void;
 		promise: Promise<void> | null;
 		timer: ReturnType<typeof setTimeout> | null;
 	} | null = null;
-	/** Set on session close so background work does not start and late results are ignored. */
-	private disposed = false;
+	private readonly disposal = new AbortController();
+	/** Aborted on session close. Everything that takes a while gets it, and stops. */
+	private readonly signal = this.disposal.signal;
 	/** Receives deferred scan updates for the GUI. */
 	private deferredProgressListener: ((progress: DeferredSectionProgress) => void) | null = null;
 
@@ -288,7 +288,7 @@ export class AnalysisSession {
 	/** Schedule pending deferred work on the next tick (after the current IPC response is sent). */
 	startDeferredWork(): void {
 		const work = this.deferredWork;
-		if (!work || work.promise || work.timer !== null || this.disposed) return;
+		if (!work || work.promise || work.timer !== null || this.signal.aborted) return;
 		this.deferredProgressListener?.({
 			phase: "Scanning inline strings...",
 			percent: 0,
@@ -310,7 +310,7 @@ export class AnalysisSession {
 		if (this.result?.overview.sourceType !== "dyldcache") return;
 		await this.ensureComplete();
 		for (const binaryIndex of this.binaries.keys()) {
-			if (this.disposed) return;
+			if (this.signal.aborted) return;
 			if (this.keptAnalyses.some((kept) => kept.binaryIndex === binaryIndex)) continue;
 			const count = this.keptAnalyses.length;
 			this.preparing = { binaryIndex, analysis: this.resolveAnalysis(binaryIndex) };
@@ -332,13 +332,12 @@ export class AnalysisSession {
 		await this.runDeferredWork(work);
 	}
 
-	/** Stop background work that has not started, ignore any in-flight completion and delete temporary files. */
+	/** Stop whatever is under way, which makes the calls waiting for it fail, and delete temporary files. */
 	dispose(): void {
-		this.disposed = true;
+		this.disposal.abort(new Error("The file was closed"));
 		this.deferredProgressListener = null;
 		const work = this.deferredWork;
 		if (work?.timer != null) clearTimeout(work.timer);
-		work?.cancel();
 		this.deferredWork = null;
 		this.openedFiles.clear();
 	}
@@ -354,6 +353,7 @@ export class AnalysisSession {
 					completed = true;
 				}
 			} catch (err) {
+				if (this.signal.aborted) return;
 				// The rest of the analysis stands without the deferred strings
 				console.error("[AppInspect] Deferred inline string scan failed:", err);
 				if (this.deferredWork === work && this.result) {
@@ -363,7 +363,7 @@ export class AnalysisSession {
 			} finally {
 				if (this.deferredWork === work) {
 					this.deferredWork = null;
-					if (!this.disposed) {
+					if (!this.signal.aborted) {
 						this.deferredProgressListener?.({
 							phase: "Scanning inline strings...",
 							percent: 100,
@@ -404,7 +404,8 @@ export class AnalysisSession {
 
 	/** Skip flags matching the requested sections, honouring their dependencies. */
 	private scanOptions(requested: ReadonlySet<SectionName> | null = this.requestedSections): ScanOptions {
-		if (!requested) return {};
+		const { signal } = this;
+		if (!requested) return { signal };
 		const needs = (...sections: SectionName[]) => sections.some((section) => requested.has(section));
 		const symbols = needs("symbols", "overview", "security", "size", "hooks", "objc", "swift");
 		const objc = needs("objc", "size", "hooks");
@@ -415,6 +416,7 @@ export class AnalysisSession {
 		const hooks = needs("hooks");
 		const size = needs("size");
 		return {
+			signal,
 			skipStrings: !strings,
 			skipSymbols: !symbols,
 			skipObjC: !objc,
@@ -480,12 +482,11 @@ export class AnalysisSession {
 			binaryIndex,
 			binaryResult,
 			complete: deferred.complete,
-			cancel: deferred.cancel,
 			promise: null,
 			timer: null
 		};
 		deferred.onProgress = (progress) => {
-			if (this.deferredWork !== work || this.disposed) return;
+			if (this.deferredWork !== work || this.signal.aborted) return;
 			if (this.activeBinaryIndex === binaryIndex && this.result) {
 				this.result.strings = binaryResult.strings;
 			}
@@ -709,7 +710,7 @@ export class AnalysisSession {
 			() => {},
 			header.cputype,
 			header.cpusubtype,
-			STRING_XREFS_ONLY
+			{ ...STRING_XREFS_ONLY, signal: this.signal }
 		);
 		return xrefs ?? new Map();
 	}
@@ -868,7 +869,8 @@ export class AnalysisSession {
 							skipSecurity: true,
 							skipHooks: true,
 							skipSize: true,
-							isArchOptional: true
+							isArchOptional: true,
+							signal: this.signal
 						}
 					));
 				index.set(i, {
@@ -882,6 +884,7 @@ export class AnalysisSession {
 					swiftAddresses: result.swift.types.map((t) => t.descriptorAddress)
 				});
 			} catch {
+				this.signal.throwIfAborted();
 				index.set(i, {
 					objc: [],
 					objcMethods: [],
@@ -966,7 +969,7 @@ export class AnalysisSession {
 		const cacheDir = getCacheDir(ipaPath);
 		const ext = await extractToCache(cacheDir, (dest) => {
 			progressCallback("Extracting IPA...", 0);
-			return extractIPA(ipaPath, dest);
+			return extractIPA(ipaPath, dest, this.signal);
 		});
 		if (ext.cached) {
 			progressCallback("Using cached extraction...", 4);
@@ -1047,7 +1050,8 @@ export class AnalysisSession {
 					appBundlePath,
 					binaryResult.buildVersion?.platform,
 					list,
-					this.preferredArch ?? undefined
+					this.preferredArch ?? undefined,
+					this.signal
 				))
 			);
 		}
@@ -1159,8 +1163,6 @@ export class AnalysisSession {
 			if (requiredArch) this.setPreferredArch(requiredArch);
 			if (deferred) this.adoptDeferredWork(binaryIndex, binaryResult, deferred);
 			else this.keepAnalysis(binaryIndex, binaryResult);
-		} else {
-			deferred?.cancel();
 		}
 		return result;
 	}
@@ -1275,13 +1277,14 @@ export class AnalysisSession {
 
 	/** Note what could not be read of the container, and the sections that leaves incomplete. */
 	private fail(message: string, sections: SectionName[], err: unknown): void {
+		this.signal.throwIfAborted();
 		this.containerErrors.push({ message, detail: errorMessage(err), sections });
 	}
 
 	/** Run a step that the rest of the analysis can do without. */
 	private async attempt<T>(message: string, sections: SectionName[], fallback: T, steps: Steps<T>): Promise<T> {
 		try {
-			return await runStepsInSlices(steps);
+			return await runStepsInSlices(steps, this.signal);
 		} catch (err) {
 			this.fail(message, sections, err);
 			return fallback;
@@ -1332,7 +1335,8 @@ export class AnalysisSession {
 				progressCallback,
 				startPercent,
 				endPercent,
-				this.preferredArch ?? undefined
+				this.preferredArch ?? undefined,
+				this.signal
 			);
 			if (this.binaryFindings.size > 0) {
 				this.binaryFindings.set(0, tagWithBinary(mainResult.security.findings, this.binaries[0]!, bundlePath));
@@ -1423,7 +1427,10 @@ export class AnalysisSession {
 		this.filePath = debPath;
 
 		// Step 1: Extract DEB (skip if a valid cache exists)
-		const extraction = await extractDebToCache(debPath, () => progressCallback("Extracting DEB package...", 0));
+		const extraction = await extractDebToCache(debPath, {
+			onExtract: () => progressCallback("Extracting DEB package...", 0),
+			signal: this.signal
+		});
 
 		this.extractedDir = extraction.extractedDir;
 		this.appBundlePath = extraction.dataDir;
@@ -1453,11 +1460,14 @@ export class AnalysisSession {
 			progressCallback("Scanning package files...", 72);
 			await yieldToEventLoop();
 			packageFindings = await runStepsInSlices(
-				this.scanFiles(extraction.dataDir, extraction.dataDir, plists, list)
+				this.scanFiles(extraction.dataDir, extraction.dataDir, plists, list),
+				this.signal
 			);
 			progressCallback("Checking debug artifacts...", 78);
 			await yieldToEventLoop();
-			packageFindings.push(...(await runStepsInSlices(findBundleDebugArtifacts(extraction.dataDir, list))));
+			packageFindings.push(
+				...(await runStepsInSlices(findBundleDebugArtifacts(extraction.dataDir, list), this.signal))
+			);
 		}
 		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback, 84, 94);
 
@@ -1604,11 +1614,13 @@ export class AnalysisSession {
 				// Unpacked `Resources/app` build. Any generic bundle scan covers its secrets too.
 				progressCallback("Scanning Electron app directory...", percent);
 				await yieldToEventLoop();
-				const appFiles = await runStepsInSlices(readAppDirectoryTextFiles(info.appPath));
+				const appFiles = await runStepsInSlices(readAppDirectoryTextFiles(info.appPath), this.signal);
 				this.electronFindings = [
 					...this.electronFindings,
-					...(hasBundleScan ? [] : await runStepsInSlices(scanBundleFileContents(appFiles, this.fileUrls))),
-					...(await runStepsInSlices(scanElectronText(info, appFiles)))
+					...(hasBundleScan
+						? []
+						: await runStepsInSlices(scanBundleFileContents(appFiles, this.fileUrls), this.signal)),
+					...(await runStepsInSlices(scanElectronText(info, appFiles), this.signal))
 				];
 				return info;
 			}
@@ -1621,13 +1633,13 @@ export class AnalysisSession {
 				return info;
 			}
 			this.asarArchive = parsed.data;
-			const files = await runStepsInSlices(readAsarTextFiles(parsed.data));
+			const files = await runStepsInSlices(readAsarTextFiles(parsed.data), this.signal);
 			const unpackedHtml = readAsarUnpackedHtmlFiles(parsed.data);
 			const textFiles = [...files, ...unpackedHtml];
 			this.electronFindings = [
 				...this.electronFindings,
-				...(await runStepsInSlices(scanBundleFileContents(files, this.fileUrls))),
-				...(await runStepsInSlices(scanElectronText(info, textFiles)))
+				...(await runStepsInSlices(scanBundleFileContents(files, this.fileUrls), this.signal)),
+				...(await runStepsInSlices(scanElectronText(info, textFiles), this.signal))
 			];
 		} catch (err) {
 			this.fail("The Electron app could not be scanned", ["electron", "security"], err);
@@ -1722,7 +1734,8 @@ export class AnalysisSession {
 					bundlePath,
 					binaryResult.buildVersion?.platform,
 					list,
-					this.preferredArch ?? undefined
+					this.preferredArch ?? undefined,
+					this.signal
 				))
 			);
 		}
@@ -1976,7 +1989,7 @@ export class AnalysisSession {
 		this.filePath = folderPath;
 		this.appBundlePath = folderPath;
 
-		const binaries = await discoverFolderBinaries(folderPath, progressCallback);
+		const binaries = await discoverFolderBinaries(folderPath, progressCallback, this.signal);
 		this.binaries = binaries;
 		this.searchIndex = null;
 
@@ -2089,11 +2102,15 @@ export class AnalysisSession {
 
 	// ── Unified file analysis entry point ────────────────────────────
 
-	/** Analyse any supported input — auto-detects type and dispatches to the right method. */
+	/** Analyse any supported input — auto-detects type and dispatches to the right method. Fails once disposed of. */
 	async analyseFile(
 		inputPath: string,
-		progressCallback: (phase: string, percent: number) => void
+		onProgress: (phase: string, percent: number) => void
 	): Promise<AnalysisResult> {
+		const progressCallback: ProgressCallback = (phase, percent) => {
+			this.signal.throwIfAborted();
+			onProgress(phase, percent);
+		};
 		// Paths found inside are compared with one another, so all have to start the same way
 		const filePath = path.resolve(inputPath);
 		if (this.deferredWork?.timer != null) clearTimeout(this.deferredWork.timer);

@@ -226,7 +226,8 @@ export async function checkPrivacyManifests(
 	bundlePath: string,
 	platform: number | undefined,
 	listEntries: ListDir = listDir,
-	preferredArch?: ArchPreference
+	preferredArch?: ArchPreference,
+	signal?: AbortSignal
 ): Promise<SecurityFinding[]> {
 	if (platform === undefined || !IOS_PLATFORMS.has(platform)) return [];
 
@@ -236,6 +237,7 @@ export async function checkPrivacyManifests(
 		// Apps for older systems embed Apple's Swift runtime, which is not theirs to declare
 		if (/^libswift.*\.dylib$/.test(path.basename(binary.path))) continue;
 		await yieldToEventLoop();
+		signal?.throwIfAborted();
 		const bundle = owningBundle(bundleRelativePath(bundlePath, binary.path));
 		const declared = manifests.filter((manifest) => owningBundle(manifest.path) === bundle);
 		const apis = new Set(declared.flatMap((manifest) => manifest.apis));

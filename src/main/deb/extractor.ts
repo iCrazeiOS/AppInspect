@@ -96,7 +96,7 @@ function parseControlFile(text: string): DEBControlInfo {
 
 // ── Tar extraction helpers ─────────────────────────────────────────
 
-async function extractTar(tarPath: string, destDir: string): Promise<void> {
+async function extractTar(tarPath: string, destDir: string, signal: AbortSignal | undefined): Promise<void> {
 	fs.mkdirSync(destDir, { recursive: true });
 
 	// On Windows, use bsdtar from System32 (supports gz/xz/lzma/bz2/zst via libarchive).
@@ -106,7 +106,7 @@ async function extractTar(tarPath: string, destDir: string): Promise<void> {
 			? path.join(process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe")
 			: "tar";
 
-	await runSystemTool(tarBin, ["xf", tarPath, "-C", destDir], { timeoutMs: 60000 });
+	await runSystemTool(tarBin, ["xf", tarPath, "-C", destDir], { timeoutMs: 60000, signal });
 }
 
 // ── Binary discovery ───────────────────────────────────────────────
@@ -194,7 +194,12 @@ function discoverDEBBinaries(dataDir: string): DEBBinaryInfo[] {
 
 // ── Main extraction ────────────────────────────────────────────────
 
-export async function extractDEB(debPath: string, destDir: string): Promise<DEBExtractionResult | DEBExtractionError> {
+/** Extract a DEB package, or read one extracted to `destDir` before. Fails once `signal` is aborted. */
+export async function extractDEB(
+	debPath: string,
+	destDir: string,
+	signal?: AbortSignal
+): Promise<DEBExtractionResult | DEBExtractionError> {
 	try {
 		const buf = fs.readFileSync(debPath);
 		const members = parseARMembers(buf);
@@ -226,7 +231,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 				return { success: false, error: "Unsafe path in .deb archive" };
 			}
 			try {
-				await extractTar(dataTarPath, dataDir);
+				await extractTar(dataTarPath, dataDir, signal);
 			} catch (err) {
 				const msg = errorMessage(err);
 				return { success: false, error: `Failed to extract data archive: ${msg}` };
@@ -257,7 +262,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 			if (controlTarPath) {
 				const controlDir = path.join(destDir, "control-extracted");
 				try {
-					await extractTar(controlTarPath, controlDir);
+					await extractTar(controlTarPath, controlDir, signal);
 					// Archives listing it as "control" or "./control" both extract to the same path
 					const controlFilePath = path.join(controlDir, "control");
 					if (fs.existsSync(controlFilePath)) {
@@ -266,6 +271,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 						control = parseControlFile(fs.readFileSync(controlFilePath, "utf-8"));
 					}
 				} catch (err) {
+					signal?.throwIfAborted();
 					// Non-fatal: we can still analyse binaries without control metadata
 					const msg = errorMessage(err);
 					console.warn(`[DEB] Failed to parse control: ${msg}`);

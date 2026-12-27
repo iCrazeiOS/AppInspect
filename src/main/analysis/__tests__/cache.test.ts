@@ -303,7 +303,7 @@ describe("cachedSwiftSmallStrings", () => {
 	it("does not cache a scan that is given up", async () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
-		let turns = 0;
+		const controller = new AbortController();
 		const steps = cachedSwiftSmallStrings(
 			binary,
 			slice,
@@ -311,7 +311,9 @@ describe("cachedSwiftSmallStrings", () => {
 			cacheable(() => hits),
 			cacheDir
 		);
-		expect(await runStepsInSlices(steps, () => ++turns > 1)).toBeNull();
+		const scan = runStepsInSlices(steps, controller.signal);
+		controller.abort();
+		await expect(scan).rejects.toThrow();
 		expect(fs.existsSync(cacheDir)).toBe(false);
 	});
 });

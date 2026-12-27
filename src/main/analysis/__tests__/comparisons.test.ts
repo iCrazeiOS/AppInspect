@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -80,6 +80,41 @@ describe("Comparisons", () => {
 		expect(await stopped).toBeNull();
 		expect(late).toEqual([]);
 		expect(comparisons.getSessions()).toEqual([]);
+	});
+
+	it("stops analysing the other file when the comparison is closed", async () => {
+		const { comparisons, compare } = await setUp(a);
+		const reports: string[] = [];
+		const { analyseFile } = AnalysisSession.prototype;
+		const analyse = spyOn(AnalysisSession.prototype, "analyseFile").mockImplementation(function (
+			this: AnalysisSession,
+			file
+		) {
+			return analyseFile.call(this, file, (phase) => {
+				reports.push(phase);
+				if (reports.length === 3) comparisons.close(a);
+			});
+		});
+		try {
+			expect(await compare(c)).toBeNull();
+			await expect(analyse.mock.results[0]!.value).rejects.toThrow();
+			expect(reports).toHaveLength(3);
+		} finally {
+			analyse.mockRestore();
+		}
+	});
+
+	it("disposes of a file at once when only a comparison that was closed still reads it", async () => {
+		const { open, disposed, comparisons, compare } = await setUp(a, b);
+		const result = compare(b);
+		const session = open.get(b)!;
+		open.delete(b);
+		comparisons.disposeWhenIdle(session);
+		expect(disposed).toEqual([]);
+		comparisons.close(a);
+		expect(disposed).toEqual([b]);
+		expect(await result).toBeNull();
+		expect(disposed).toEqual([b]);
 	});
 
 	it("disposes of a file closed during a comparison only once that is done", async () => {

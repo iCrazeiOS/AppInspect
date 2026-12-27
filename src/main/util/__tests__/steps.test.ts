@@ -26,8 +26,20 @@ describe("runStepsInSlices", () => {
 		expect(turns).toBeGreaterThan(2);
 	});
 
-	it("gives up when asked to", async () => {
-		let steps = 0;
-		expect(await runStepsInSlices(busy(5000), () => ++steps > 3)).toBeNull();
+	it("stops when aborted, and lets the computation clean up", async () => {
+		const controller = new AbortController();
+		let state = "running";
+		const steps = (function* () {
+			try {
+				yield* busy(5000);
+				state = "done";
+			} finally {
+				if (state === "running") state = "cleaned up";
+			}
+		})();
+		setTimeout(() => controller.abort(new Error("stopped")), 20);
+		await expect(runStepsInSlices(steps, controller.signal)).rejects.toThrow("stopped");
+		expect(state).toBe("cleaned up");
+		await expect(runStepsInSlices(busy(1), controller.signal)).rejects.toThrow("stopped");
 	});
 });

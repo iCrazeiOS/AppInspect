@@ -65,10 +65,10 @@ function addBinary(
 }
 
 /** Extract a DEB and return its binaries named relative to the package. */
-async function discoverDebBinaries(debPath: string, root: string): Promise<BinaryInfo[]> {
+async function discoverDebBinaries(debPath: string, root: string, signal?: AbortSignal): Promise<BinaryInfo[]> {
 	let result: DEBExtractionResult;
 	try {
-		result = await extractDebToCache(debPath);
+		result = await extractDebToCache(debPath, { signal });
 	} catch {
 		return [];
 	}
@@ -82,9 +82,9 @@ async function discoverDebBinaries(debPath: string, root: string): Promise<Binar
 }
 
 /** Extract an IPA and return its app-bundle binaries named relative to the archive. */
-async function discoverIpaBinaries(ipaPath: string, root: string): Promise<BinaryInfo[]> {
+async function discoverIpaBinaries(ipaPath: string, root: string, signal?: AbortSignal): Promise<BinaryInfo[]> {
 	const cacheDir = getCacheDir(ipaPath);
-	const extraction = await extractToCache(cacheDir, (dest) => extractIPA(ipaPath, dest));
+	const extraction = await extractToCache(cacheDir, (dest) => extractIPA(ipaPath, dest, signal));
 	if (!extraction.cached && !extraction.result.success) return [];
 
 	const appBundlePath = discoverAppBundle(cacheDir);
@@ -121,7 +121,8 @@ async function discoverStaticLibraryMembers(libPath: string, root: string): Prom
  */
 export async function discoverFolderBinaries(
 	rootPath: string,
-	progressCallback: (phase: string, percent: number) => void
+	progressCallback: (phase: string, percent: number) => void,
+	signal?: AbortSignal
 ): Promise<BinaryInfo[]> {
 	const binaries: BinaryInfo[] = [];
 	const seenRealPaths = new Set<string>();
@@ -139,6 +140,7 @@ export async function discoverFolderBinaries(
 		entries.sort((a, b) => a.name.localeCompare(b.name));
 
 		for (const entry of entries) {
+			signal?.throwIfAborted();
 			if (entry.name.startsWith(".")) continue;
 			const fullPath = path.join(dir, entry.name);
 
@@ -185,7 +187,7 @@ export async function discoverFolderBinaries(
 		const debPath = debPaths[i]!;
 		progressCallback(`Extracting ${path.basename(debPath)}...`, Math.round((i / debPaths.length) * 5));
 		await yieldToEventLoop();
-		for (const binary of await discoverDebBinaries(debPath, rootPath)) {
+		for (const binary of await discoverDebBinaries(debPath, rootPath, signal)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
 		}
 	}
@@ -194,7 +196,7 @@ export async function discoverFolderBinaries(
 		const ipaPath = ipaPaths[i]!;
 		progressCallback(`Extracting ${path.basename(ipaPath)}...`, 5 + Math.round((i / ipaPaths.length) * 5));
 		await yieldToEventLoop();
-		for (const binary of await discoverIpaBinaries(ipaPath, rootPath)) {
+		for (const binary of await discoverIpaBinaries(ipaPath, rootPath, signal)) {
 			addBinary(binaries, seenRealPaths, binary.name, binary.path, binary.type);
 		}
 	}
@@ -208,5 +210,6 @@ export async function discoverFolderBinaries(
 		}
 	}
 
+	signal?.throwIfAborted();
 	return binaries.sort((a, b) => TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type] || a.name.localeCompare(b.name));
 }

@@ -5,6 +5,8 @@ export interface SystemExecOptions {
 	timeoutMs: number;
 	/** Non-zero exit codes that still mean success. */
 	okExitCodes?: number[];
+	/** Hard-kills the tool when aborted. */
+	signal?: AbortSignal;
 }
 
 /** PIDs of extraction tools currently running. */
@@ -75,7 +77,9 @@ export function runSystemTool(command: string, args: string[], options: SystemEx
 			? [command, args]
 			: ["/bin/sh", ["-c", WATCHDOG_SCRIPT, command, String(process.pid), ...args]];
 
+	const { signal } = options;
 	return new Promise((resolve, reject) => {
+		signal?.throwIfAborted();
 		const child = spawn(file, fileArgs, {
 			timeout: options.timeoutMs,
 			killSignal: "SIGKILL",
@@ -91,10 +95,16 @@ export function runSystemTool(command: string, args: string[], options: SystemEx
 			if (stderr.length < 4096) stderr += chunk.toString();
 		});
 
+		const kill = () => {
+			if (child.pid !== undefined) killProcessTree(child.pid);
+		};
+		signal?.addEventListener("abort", kill);
+
 		let settled = false;
 		const finish = (err?: Error) => {
 			if (settled) return;
 			settled = true;
+			signal?.removeEventListener("abort", kill);
 			if (child.pid !== undefined) activePids.delete(child.pid);
 			if (err) reject(err);
 			else resolve();

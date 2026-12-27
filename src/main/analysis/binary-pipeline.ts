@@ -128,6 +128,8 @@ export interface ScanOptions {
 	withStringXrefs?: boolean;
 	/** Read the default slice when the binary lacks the requested architecture, instead of throwing. */
 	isArchOptional?: boolean;
+	/** Stops the analysis and what it deferred, which then throw, when aborted. */
+	signal?: AbortSignal;
 }
 
 /** Progress of deferred binary work: inline string hits and how far the scan has got. */
@@ -142,8 +144,6 @@ export interface DeferredProgress {
 export interface DeferredBinaryWork {
 	/** Finish the deferred work and update `result` in place. Idempotent. */
 	complete(): Promise<void>;
-	/** Stop the scan if it is still running (best effort). */
-	cancel(): void;
 	/** Called as hits arrive; absent when nobody wants progress. */
 	onProgress?: (progress: DeferredProgress) => void;
 }
@@ -220,14 +220,18 @@ async function runBinaryAnalysis(
 	options: ScanOptions,
 	deferInlineStrings: boolean
 ): Promise<BinaryAnalysisOutcome> {
+	const { signal } = options;
 	const errors: AnalysisFailure[] = [];
 	const fail = (message: string, sections: SectionName[], err: unknown): void => {
+		// Nothing is wrong with the binary then
+		signal?.throwIfAborted();
 		// The security scan runs twice when inline strings come later
 		if (errors.some((failure) => failure.message === message)) return;
 		errors.push({ message, detail: errorMessage(err), sections });
 	};
 	let lastPhase = "Reading binary...";
 	const progress = (phase: string, percent: number): void => {
+		signal?.throwIfAborted();
 		lastPhase = phase;
 		progressCallback(phase, percent);
 	};
@@ -482,7 +486,8 @@ async function runBinaryAnalysis(
 					lcResult.chainedFixupsInfo.size,
 					lcResult.segments,
 					machoFile.littleEndian
-				)
+				),
+				signal
 			);
 			rebaseMap = fixups.rebaseMap;
 			bindMap = fixups.bindMap;
@@ -530,9 +535,10 @@ async function runBinaryAnalysis(
 				cachedSwiftSmallStrings(binaryPath, slice, buffer, () =>
 					scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts, onProgress)
 				);
-			const smallStrings = deferInlineStrings ? [] : await runStepsInSlices(scanSmallStrings());
+			const smallStrings = deferInlineStrings ? [] : await runStepsInSlices(scanSmallStrings(), signal);
 			const rawStrings = await runStepsInSlices(
-				extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, smallStrings)
+				extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, smallStrings),
+				signal
 			);
 			strings = convertStrings(rawStrings);
 			if (deferInlineStrings) deferredScan = scanSmallStrings;
@@ -566,11 +572,12 @@ async function runBinaryAnalysis(
 						: null,
 					machoFile.littleEndian,
 					machoFile.is64Bit
-				)
+				),
+				signal
 			);
 			if (!options.skipSymbols) {
 				symbols = convertSymbols(rawSymbols);
-				await runStepsInSlices(demangle(symbols));
+				await runStepsInSlices(demangle(symbols), signal);
 			}
 		} catch (err) {
 			fail("The symbol table could not be read", ["symbols", "security"], err);
@@ -593,7 +600,8 @@ async function runBinaryAnalysis(
 					bindMap,
 					lcResult.libraries.map((library) => library.name),
 					rawSymbols
-				)
+				),
+				signal
 			);
 			classes = objcMeta.classes;
 			categories = objcMeta.categories;
@@ -616,9 +624,10 @@ async function runBinaryAnalysis(
 			machoFile.is64Bit
 		);
 		await runStepsInSlices(
-			enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors)
+			enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors),
+			signal
 		);
-		await runStepsInSlices(refineMethodTypes(classes, categories, protocolDetails));
+		await runStepsInSlices(refineMethodTypes(classes, categories, protocolDetails), signal);
 	}
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)
@@ -636,7 +645,8 @@ async function runBinaryAnalysis(
 					rebaseMap,
 					symbols,
 					(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
-				)
+				),
+				signal
 			);
 		} catch (err) {
 			fail("Swift metadata could not be read", ["swift"], err);
@@ -680,7 +690,8 @@ async function runBinaryAnalysis(
 					machoFile.is64Bit,
 					header.cputype,
 					(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
-				)
+				),
+				signal
 			);
 		} catch (err) {
 			fail("The size breakdown could not be worked out", ["size"], err);
@@ -765,7 +776,8 @@ async function runBinaryAnalysis(
 				machoFile!.header.cputype,
 				machoFile!.is64Bit,
 				onProgress
-			)
+			),
+			signal
 		);
 		return stringXrefs;
 	};
@@ -813,11 +825,12 @@ async function runBinaryAnalysis(
 					onProgress: reportProgress
 						? (percent) => report("Running security scan...", 64 + percent * 0.16)
 						: undefined
-				})
+				}),
+				signal
 			);
 
 			if (denyAttach === undefined) {
-				denyAttach = isEncrypted ? null : await runStepsInSlices(findDenyAttach(arm64Image));
+				denyAttach = isEncrypted ? null : await runStepsInSlices(findDenyAttach(arm64Image), signal);
 			}
 			if (denyAttach) {
 				findings.push({
@@ -863,7 +876,7 @@ async function runBinaryAnalysis(
 							symbol,
 							caller: findFunction(address)
 						}));
-						const related = await runStepsInSlices(findRelatedCalls(strings, xrefs, relatedCalls));
+						const related = await runStepsInSlices(findRelatedCalls(strings, xrefs, relatedCalls), signal);
 						if (related.length > 0) jailbreakFinding.evidence += `, ${related.join(", ")}`;
 					}
 
@@ -915,7 +928,6 @@ async function runBinaryAnalysis(
 	let deferred: DeferredBinaryWork | null = null;
 	if (deferredScan) {
 		const scanSmallStrings = deferredScan;
-		let cancelled = false;
 		let completion: Promise<void> | null = null;
 		let percent = 0;
 		let lastNotify = 0;
@@ -944,27 +956,23 @@ async function runBinaryAnalysis(
 			for (const entry of changed) pending.set(entry.value, { ...entry });
 		};
 		const deferredWork: DeferredBinaryWork = {
-			cancel: () => {
-				cancelled = true;
-			},
 			complete: () => {
 				if (completion) return completion;
 				completion = (async () => {
-					let hits: SmallStringHit[] | null;
+					let hits: SmallStringHit[];
 					try {
 						const scan = scanSmallStrings((scanPercent, newHits) => {
 							mergeHits(newHits);
 							percent = Math.max(percent, scanPercent);
 							flush(false);
 						});
-						hits = await runStepsInSlices(scan, () => cancelled);
+						hits = await runStepsInSlices(scan, signal);
 					} catch (err) {
 						// Everything else is already complete, so keep it
 						fail("Short Swift strings in code could not be read", ["strings", "security"], err);
 						console.error("[AppInspect] Inline string scan failed:", err);
 						return;
 					}
-					if (hits === null || cancelled) return;
 					mergeHits(hits);
 					percent = 100;
 					flush(true);

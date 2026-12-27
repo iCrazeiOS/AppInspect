@@ -136,6 +136,7 @@ export class Comparisons {
 	close(sessionId: string): void {
 		this.latest.delete(sessionId);
 		this.closeBackground(sessionId);
+		for (const session of this.closing) this.disposeWhenIdle(session);
 	}
 
 	/** Stop every comparison and let go of every file kept for one. */
@@ -143,9 +144,12 @@ export class Comparisons {
 		for (const sessionId of new Set([...this.latest.keys(), ...this.background.keys()])) this.close(sessionId);
 	}
 
-	/** Dispose of a session, after any comparison still reading it. */
+	/** Dispose of an open file's session, after any comparison that still needs it. */
 	disposeWhenIdle(session: AnalysisSession): void {
-		if ([...this.reading.values()].some((used) => used.includes(session))) {
+		const isNeeded = [...this.reading].some(
+			([request, used]) => this.latest.get(request.sessionId) === request && used.includes(session)
+		);
+		if (isNeeded) {
 			this.closing.add(session);
 			return;
 		}
@@ -192,7 +196,8 @@ export class Comparisons {
 		for (const [key, file] of [...files]) {
 			if (path !== undefined && key !== path) continue;
 			files.delete(key);
-			this.disposeWhenIdle(file.session);
+			// Whatever still reads it has been given up
+			file.session.dispose();
 		}
 		if (files.size === 0) this.background.delete(sessionId);
 	}

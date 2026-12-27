@@ -25,20 +25,20 @@ export function runSteps<T>(steps: Steps<T>): T {
 	}
 }
 
-/**
- * Compute it with a turn for the event loop every few milliseconds. Gives it up, for null, once
- * `shouldStop` says so.
- */
-export async function runStepsInSlices<T>(steps: Steps<T>): Promise<T>;
-export async function runStepsInSlices<T>(steps: Steps<T>, shouldStop: () => boolean): Promise<T | null>;
-export async function runStepsInSlices<T>(steps: Steps<T>, shouldStop = () => false): Promise<T | null> {
+/** Compute it with a turn for the event loop every few milliseconds. Throws once `signal` is aborted. */
+export async function runStepsInSlices<T>(steps: Steps<T>, signal?: AbortSignal): Promise<T> {
+	signal?.throwIfAborted();
 	let sliceEnd = performance.now() + SLICE_MS;
 	for (;;) {
-		if (shouldStop()) return null;
 		const step = steps.next();
 		if (step.done) return step.value;
 		if (performance.now() < sliceEnd) continue;
 		await yieldToEventLoop();
+		if (signal?.aborted) {
+			// Gives it the chance to close files
+			steps.return(undefined as T);
+			throw signal.reason;
+		}
 		sliceEnd = performance.now() + SLICE_MS;
 	}
 }

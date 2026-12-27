@@ -25,14 +25,18 @@ export interface ExtractionError {
 
 /**
  * Extract an IPA file (ZIP archive) to a destination directory.
- * Uses async system tools so the main thread stays responsive.
+ * Uses async system tools so the main thread stays responsive. Fails once `signal` is aborted.
  */
-export async function extractIPA(ipaPath: string, destDir: string): Promise<ExtractionResult | ExtractionError> {
+export async function extractIPA(
+	ipaPath: string,
+	destDir: string,
+	signal?: AbortSignal
+): Promise<ExtractionResult | ExtractionError> {
 	try {
 		// Ensure destDir exists
 		fs.mkdirSync(destDir, { recursive: true });
 
-		const result = await extractWithSystem(ipaPath, destDir);
+		const result = await extractWithSystem(ipaPath, destDir, signal);
 		// Archive-supplied symlinks must not survive into the analysis phase,
 		// where discovery reads paths that follow links. Remove any that escape
 		// the extraction directory (broken ones included) and keep analysing.
@@ -55,7 +59,11 @@ function psLiteral(value: string): string {
 	return value.replace(/'/g, "''");
 }
 
-async function extractWithSystem(ipaPath: string, destDir: string): Promise<ExtractionResult | ExtractionError> {
+async function extractWithSystem(
+	ipaPath: string,
+	destDir: string,
+	signal: AbortSignal | undefined
+): Promise<ExtractionResult | ExtractionError> {
 	const args: string[] = [];
 	let cmd: string;
 	let okExitCodes: number[] | undefined;
@@ -95,7 +103,7 @@ async function extractWithSystem(ipaPath: string, destDir: string): Promise<Extr
 	}
 
 	try {
-		await runSystemTool(cmd, args, { timeoutMs: 120000, okExitCodes });
+		await runSystemTool(cmd, args, { timeoutMs: 120000, okExitCodes, signal });
 		return { success: true, extractedDir: destDir };
 	} catch (err) {
 		const message = errorMessage(err);
