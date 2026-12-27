@@ -30,6 +30,11 @@ describe("Logos symbols", () => {
 		expect(detectHooks([symbol(name)], [], []).hookedClasses).toEqual([expected]);
 	});
 
+	it("prefers classes found at hook call sites over the string guess", () => {
+		const hooks = detectHooks([SUBSTRATE], [], [string("SpringBoard"), string("NSBundle")], ["Bomb", "Player"]);
+		expect(hooks.hookedClasses).toEqual(["Bomb", "Player"]);
+	});
+
 	it("replaces the guess from strings", () => {
 		const symbols = [
 			SUBSTRATE,

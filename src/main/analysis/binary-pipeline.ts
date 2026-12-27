@@ -35,6 +35,7 @@ import { buildFixupMap } from "../parser/chained-fixups";
 import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
+import { findHookedObjCClasses } from "../parser/hook-targets";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
@@ -64,7 +65,7 @@ import {
 	convertSymbols,
 	mergeSwiftSmallStringHits
 } from "./conversion";
-import { detectHooks } from "./hook-detection";
+import { detectHooks, MESSAGE_HOOK_SYMBOLS } from "./hook-detection";
 import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
@@ -224,6 +225,7 @@ async function runBinaryAnalysis(
 	let teamId: string | null = null;
 	let findings: SecurityFinding[] = [];
 	let hooks: HookInfo = { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] };
+	let codeHookedClasses: string[] = [];
 	let hardening: BinaryHardening = {
 		pie: null,
 		arc: null,
@@ -806,7 +808,23 @@ async function runBinaryAnalysis(
 
 	// Step 13: Detect hooks
 	if (!options.skipHooks) {
-		hooks = detectHooks(symbols, classes, strings);
+		if (symbols.some((symbol) => symbol.type === "imported" && MESSAGE_HOOK_SYMBOLS.has(symbol.name))) {
+			try {
+				codeHookedClasses = findHookedObjCClasses(
+					buffer,
+					segments,
+					bindMap,
+					machoFile.littleEndian,
+					header.cputype,
+					MESSAGE_HOOK_SYMBOLS,
+					funcStarts
+				);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				errors.push(`Hook target analysis error: ${msg}`);
+			}
+		}
+		hooks = detectHooks(symbols, classes, strings, codeHookedClasses);
 	}
 
 	const out = result();
@@ -872,7 +890,7 @@ async function runBinaryAnalysis(
 					flush(true);
 					await runSecurityPass(false);
 					if (!options.skipHooks) {
-						hooks = detectHooks(symbols, classes, strings);
+						hooks = detectHooks(symbols, classes, strings, codeHookedClasses);
 					}
 					out.strings = strings;
 					out.security = { findings, hardening };
