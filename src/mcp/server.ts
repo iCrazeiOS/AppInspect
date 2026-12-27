@@ -21,6 +21,7 @@ import { z } from "zod";
 import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
+import { getSectionData } from "../main/analysis/section-data";
 import { fingerprint } from "../main/util/fingerprint";
 import { isReallyInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
@@ -39,7 +40,6 @@ import {
 	DEFAULT_LIMIT,
 	DETAIL_SECTION_NAMES,
 	DIFF_PACKAGE,
-	getSectionData,
 	isPaginatedSection,
 	nonNegativeInt,
 	ok,
@@ -222,7 +222,7 @@ server.registerTool(
 		const result = await session.analyseFile(path, noop);
 		sessions.set(path, session);
 		lastPath = path;
-		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
+		return ok(getSectionData(result, "overview"));
 	}
 );
 
@@ -238,7 +238,7 @@ server.registerTool(
 	},
 	async ({ binary, path }) => {
 		const cached = await resolveResult(path, binary);
-		return ok({ ...cached.overview, hooks: cached.hooks, electron: cached.electron });
+		return ok(getSectionData(cached, "overview"));
 	}
 );
 
@@ -495,7 +495,7 @@ server.registerTool(
 		const session = getSession(path);
 		const preference = resolveArch(arch);
 		const result = await session.analyseBinary(binaryIndex, noop, preference?.cpuType, preference?.cpuSubtype);
-		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
+		return ok(getSectionData(result, "overview"));
 	}
 );
 

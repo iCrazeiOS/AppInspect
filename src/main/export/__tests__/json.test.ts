@@ -5,7 +5,10 @@
 import { describe, expect, it } from "bun:test";
 import type { AnalysisResult, BinaryHardening, MachOHeader, PlistValue } from "../../../shared/types";
 import { EMPTY_SIZE_BREAKDOWN } from "../../analysis/size-breakdown";
-import { exportAnalysis } from "../json";
+import { exportAnalysisChunks } from "../json";
+
+const exportAnalysis = (...args: Parameters<typeof exportAnalysisChunks>) =>
+	[...exportAnalysisChunks(...args)].join("");
 
 const HEADER: MachOHeader = {
 	magic: 0xfeedfacf,

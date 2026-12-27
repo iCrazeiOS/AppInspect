@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { errorMessage } from "../../shared/error";
 
 import type { AsarEntry } from "../../shared/types";
 import type { Result } from "../parser/result";
@@ -184,7 +185,7 @@ function readAt(filePath: string, offset: number, length: number, sharedFd: numb
 		}
 		return { ok: true, data };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { ok: false, error: `Failed to read ASAR data: ${message}` };
 	} finally {
 		if (fd !== null && fd !== sharedFd) {
@@ -364,7 +365,7 @@ function parseAsarHeader(archivePath: string): Result<AsarArchive> {
 		try {
 			parsed = JSON.parse(json.toString("utf8"));
 		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
+			const message = errorMessage(err);
 			return { ok: false, error: `Invalid ASAR header JSON: ${message}` };
 		}
 		if (!isRecord(parsed)) {
@@ -391,7 +392,7 @@ function parseAsarHeader(archivePath: string): Result<AsarArchive> {
 			}
 		};
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { ok: false, error: `Failed to read ASAR header: ${message}` };
 	} finally {
 		if (fd !== null) {
@@ -477,7 +478,7 @@ function readAsarEntry(
 		if (!data.ok) return data;
 		return { ok: true, data: { data: data.data, truncated: record.size > toRead } };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { ok: false, error: `Failed to read ASAR file: ${message}` };
 	}
 }
@@ -506,7 +507,7 @@ function extractArchive(archive: AsarArchive, outputDir: string): Result<AsarExt
 	try {
 		fs.mkdirSync(root, { recursive: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { ok: false, error: `Failed to create output directory: ${message}` };
 	}
 

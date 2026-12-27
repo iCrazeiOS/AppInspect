@@ -11,8 +11,8 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-
 import { formatArch } from "../../shared/arch";
+import { errorMessage } from "../../shared/error";
 import { AR_MAGIC, hasArMagic, parseArArchive } from "../parser/ar";
 import { FAT_MAGIC, MACHO_MAGICS, MH_MAGIC, MH_MAGIC_64, parseFatHeader } from "../parser/macho";
 
@@ -127,7 +127,7 @@ export async function extractStaticLibrary(libraryPath: string, destDir: string)
 	try {
 		bytes = fs.readFileSync(libraryPath);
 	} catch (err) {
-		return { success: false, error: err instanceof Error ? err.message : String(err) };
+		return { success: false, error: errorMessage(err) };
 	}
 
 	let slices: Slice[];
@@ -187,7 +187,7 @@ export async function extractStaticLibrary(libraryPath: string, destDir: string)
 			fs.writeFileSync(path.join(destDir, name), out);
 		}
 	} catch (err) {
-		return { success: false, error: err instanceof Error ? err.message : String(err) };
+		return { success: false, error: errorMessage(err) };
 	}
 	return { success: true };
 }

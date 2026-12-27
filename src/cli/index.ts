@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 /**
  * AppInspect CLI
  *
@@ -17,6 +18,7 @@ import { gatherChunks, writeFileChunks } from "../main/util/write-chunks";
 import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { printable } from "../shared/diff-format";
+import { errorMessage } from "../shared/error";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { jsonChunks } from "../shared/json";
 import type { AnalysisResult } from "../shared/types";
@@ -184,7 +186,7 @@ async function writeOutput(output: Iterable<string>, options: CliOptions): Promi
 		try {
 			writeFileChunks(options.out, output, options.noClobber ? "wx" : "w");
 		} catch (err) {
-			process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+			process.stderr.write(`error: ${errorMessage(err)}\n`);
 			return 1;
 		}
 		return 0;
@@ -222,7 +224,7 @@ async function runDiff(
 			}
 		})();
 	} catch (err) {
-		process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+		process.stderr.write(`error: ${errorMessage(err)}\n`);
 		return 1;
 	}
 	return writeOutput(output, options);
@@ -294,7 +296,7 @@ async function main(argv: string[]): Promise<number> {
 			);
 		}
 	} catch (err) {
-		process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+		process.stderr.write(`error: ${errorMessage(err)}\n`);
 		return 1;
 	}
 

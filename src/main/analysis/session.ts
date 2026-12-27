@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type ArchPreference, archMatches, selectSlice } from "../../shared/arch";
 import { printable } from "../../shared/diff-format";
+import { errorMessage } from "../../shared/error";
 import {
 	FILE_PREVIEW_BYTES,
 	FILE_PREVIEW_FULL_BYTES,
@@ -276,7 +277,7 @@ export class AnalysisSession {
 				}
 			} catch (err) {
 				// The rest of the analysis stands without the deferred strings
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				console.error(`[AppInspect] Deferred inline string scan failed: ${message}`);
 			} finally {
 				if (this.deferredWork === work) {
@@ -833,7 +834,7 @@ export class AnalysisSession {
 					errors.push(`Info.plist: ${plistResult.error}`);
 				}
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Info.plist error: ${msg}`);
 			}
 		}
@@ -870,7 +871,7 @@ export class AnalysisSession {
 			try {
 				bundleFindings = scanBundleFiles(appBundlePath, plists, list);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Bundle file scan error: ${msg}`);
 			}
 
@@ -880,7 +881,7 @@ export class AnalysisSession {
 			try {
 				bundleArtifactFindings = findBundleDebugArtifacts(appBundlePath, list);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Debug artifact scan error: ${msg}`);
 			}
 
@@ -903,7 +904,7 @@ export class AnalysisSession {
 			try {
 				localisationStrings = extractLocalisationStrings(appBundlePath, plists, list);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Localisation extraction error: ${msg}`);
 			}
 		}
@@ -1204,7 +1205,7 @@ export class AnalysisSession {
 			if (!Array.isArray(filter?.Bundles)) return hooks;
 			return { ...hooks, targetBundles: filter.Bundles.filter((bundle) => typeof bundle === "string") };
 		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
+			const message = errorMessage(err);
 			console.error(printable(`[AppInspect] Failed to parse tweak filter: ${message} (at ${filterPath})`));
 			return hooks;
 		}
@@ -1421,7 +1422,7 @@ export class AnalysisSession {
 				...scanElectronText(info, textFiles)
 			];
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			console.warn(`[electron] Electron scan failed: ${msg}`);
 		} finally {
 			// Electron sources are relative to the directory holding the app code
@@ -1478,7 +1479,7 @@ export class AnalysisSession {
 					console.warn(`[plist] ${plistResult.error} (at ${plistDir})`);
 				}
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				console.warn(`[plist] Failed to read ${plistDir}: ${msg}`);
 				// Try the .app root as fallback
 				try {
@@ -1653,7 +1654,7 @@ export class AnalysisSession {
 				this.staticLibraries.set(cacheDir, binaryPath);
 				members = listStaticLibraryMembers(cacheDir);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				console.warn(`[xcframework] ${msg} (at ${binaryPath})`);
 			}
 			for (const member of members) {

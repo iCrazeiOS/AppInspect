@@ -8,8 +8,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-
 import initSwiftDemangle from "swift-demangle-wasm/dist/index.browser.js";
+import { errorMessage } from "../../shared/error";
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -45,7 +45,7 @@ export async function initSwiftDemangler(): Promise<boolean> {
 				demangler = await initSwiftDemangle({ module });
 				return true;
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				console.error(`[swift-demangle] failed to initialise: ${msg}`);
 				return false;
 			}

@@ -3,6 +3,7 @@
  * beautification, full-content loading and zoom controls.
  */
 
+import { errorMessage } from "../../shared/error";
 import { FILE_PREVIEW_BYTES, FILE_PREVIEW_FULL_BYTES, FILE_PREVIEW_IMAGE_BYTES } from "../../shared/file-preview";
 import type { FilePreviewContent } from "../../shared/types";
 import { type BeautifyParser, beautifyParser, beautifyText, prettyPrintJson } from "../utils/beautify";
@@ -310,7 +311,7 @@ export class FilePreviewPane {
 			this.renderPreviewContent(result, path, FILE_PREVIEW_FULL_BYTES);
 		} catch (err) {
 			if (requestId !== this.requestId || this.currentPath !== path || !dom.body.isConnected) return;
-			showToast(`Could not load the full file: ${err instanceof Error ? err.message : String(err)}`);
+			showToast(`Could not load the full file: ${errorMessage(err)}`);
 			button.disabled = false;
 			button.textContent = "Load full content";
 		}
@@ -441,9 +442,7 @@ export class FilePreviewPane {
 		} catch (err) {
 			if (requestId !== this.requestId || !dom.body.isConnected) return;
 			dom.body.innerHTML = "";
-			dom.body.appendChild(
-				buildHint(`Could not read this file: ${err instanceof Error ? err.message : String(err)}`)
-			);
+			dom.body.appendChild(buildHint(`Could not read this file: ${errorMessage(err)}`));
 		}
 	}
 }

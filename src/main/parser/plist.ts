@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import bplist from "bplist-parser";
 import plist from "plist";
+import { errorMessage } from "../../shared/error";
 import { parseSimplePlistXml } from "./plist-xml";
 import type { Result } from "./result";
 
@@ -185,7 +186,7 @@ export function parseInfoPlist(appBundlePath: string): Result<InfoPlistData> | n
 
 		return { ok: true, data };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { ok: false, error: `Failed to parse Info.plist: ${message}` };
 	}
 }
@@ -231,7 +232,7 @@ export function parseMobileprovision(appBundlePath: string): Result<Mobileprovis
 
 		return { ok: true, data };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return {
 			ok: false,
 			error: `Failed to parse mobileprovision: ${message}`

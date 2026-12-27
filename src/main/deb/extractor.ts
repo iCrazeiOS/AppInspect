@@ -13,6 +13,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { errorMessage } from "../../shared/error";
 import type { DEBControlInfo } from "../../shared/types";
 import { type ArMember, parseArArchive } from "../parser/ar";
 import { isMachOFile } from "../parser/macho";
@@ -227,7 +228,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 			try {
 				await extractTar(dataTarPath, dataDir);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				return { success: false, error: `Failed to extract data archive: ${msg}` };
 			}
 		}
@@ -266,7 +267,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 					}
 				} catch (err) {
 					// Non-fatal: we can still analyse binaries without control metadata
-					const msg = err instanceof Error ? err.message : String(err);
+					const msg = errorMessage(err);
 					console.warn(`[DEB] Failed to parse control: ${msg}`);
 				}
 			}
@@ -292,7 +293,7 @@ export async function extractDEB(debPath: string, destDir: string): Promise<DEBE
 			extractedDir: destDir
 		};
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const msg = errorMessage(err);
 		return { success: false, error: `Failed to extract .deb: ${msg}` };
 	}
 }

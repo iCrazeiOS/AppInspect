@@ -17,7 +17,6 @@ export type NavigationTarget =
 			fuse?: string;
 			sourceMap?: string;
 	  }
-	| { sectionTab: "entitlements"; kind: "entitlement"; key: string }
 	| {
 			sectionTab: "overview";
 			kind: "hardening";

@@ -2,6 +2,7 @@
 /// <reference path="./global.d.ts" />
 
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../shared/arch";
+import { errorMessage } from "../shared/error";
 import {
 	type AnalysisSummary,
 	type DeferredProgressPayload,
@@ -729,7 +730,7 @@ async function loadTabData(tabId: string): Promise<void> {
 			}
 		}
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		showToast(`Failed to load ${tabId} tab: ${message}`, "error");
 		console.error(`[AppInspect] Failed to load tab data for ${tabId}:`, err);
 	} finally {
@@ -867,7 +868,7 @@ async function handleBinaryChange(): Promise<void> {
 	} catch (err) {
 		if (!switched) tab.currentBinaryIndex = prevIndex;
 		if (getFileTab(tab.sessionId) !== tab) return;
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		showToast(`Binary switch failed: ${message}`, "error");
 		console.error("[AppInspect] Binary switch failed:", err);
 	} finally {
@@ -962,7 +963,7 @@ async function handleArchChange(): Promise<void> {
 	} catch (err) {
 		tab.currentArchIndex = prevIdx;
 		if (getFileTab(tab.sessionId) !== tab) return;
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		showToast(`Architecture switch failed: ${message}`, "error");
 	} finally {
 		setBinarySwitching(tab, false);
@@ -1222,7 +1223,7 @@ async function startAnalysis(filePath: string): Promise<void> {
 		}
 		if (activeFileTabId && activeFileTabId !== filePath) refreshCompareFiles(activeFileTabId);
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		tab.appState = "error";
 		tabLoadProgress.delete(filePath);
 		setTabLoading(filePath, false);
@@ -1239,7 +1240,7 @@ async function handleOpenIPA(): Promise<void> {
 			await startAnalysis(filePath);
 		}
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		showToast(`File picker error: ${message}`, "error");
 		console.error("[AppInspect] File picker error:", err);
 	}
@@ -1252,7 +1253,7 @@ async function handleOpenFolder(): Promise<void> {
 			await startAnalysis(folderPath);
 		}
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		showToast(`Folder picker error: ${message}`, "error");
 		console.error("[AppInspect] Folder picker error:", err);
 	}

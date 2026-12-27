@@ -19,6 +19,7 @@ import {
 	SECTION_TITLES,
 	shorten
 } from "../../shared/diff-format";
+import { errorMessage } from "../../shared/error";
 import type { SectionName } from "../../shared/ipc-types";
 import {
 	buildButton,
@@ -142,7 +143,7 @@ async function run(state: CompareState): Promise<void> {
 				? { status: "done", diff: response.diff }
 				: { status: "failed", message: response.error };
 	} catch (err) {
-		outcome = { status: "failed", message: err instanceof Error ? err.message : String(err) };
+		outcome = { status: "failed", message: errorMessage(err) };
 	}
 	// The tab was closed, or the choice of files changed meanwhile
 	if (states.get(sessionId) !== state || state.run !== number) return;
@@ -180,7 +181,7 @@ async function browse(state: CompareState, mode: "file" | "folder"): Promise<voi
 		await window.api.closeComparison(state.sessionId);
 		chooseOther(state, path);
 	} catch (err) {
-		showToast(`File picker error: ${err instanceof Error ? err.message : String(err)}`, "error");
+		showToast(`File picker error: ${errorMessage(err)}`, "error");
 	}
 }
 

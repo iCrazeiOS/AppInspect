@@ -16,7 +16,7 @@ const graphs = new Map<string, { element: HTMLElement; cleanup: () => void }>();
 
 function classifyLibrary(name: string): "system" | "swift" | "embedded" {
 	if (name.startsWith("/usr/lib/swift") || name.includes("libswift")) return "swift";
-	if (name.startsWith("/") || name.startsWith("@rpath/libswift")) return "system";
+	if (name.startsWith("/")) return "system";
 	return "embedded";
 }
 

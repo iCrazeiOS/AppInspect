@@ -70,8 +70,3 @@ export function exportAnalysisChunks(
 
 	return jsonChunks(wrapper, isPretty);
 }
-
-/** `exportAnalysisChunks` as one string. */
-export function exportAnalysis(result: AnalysisResult, sections?: SectionName[]): string {
-	return [...exportAnalysisChunks(result, sections)].join("");
-}

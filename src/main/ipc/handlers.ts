@@ -8,16 +8,16 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
-import { entitlementsToObject } from "../../shared/entitlements";
+import { errorMessage } from "../../shared/error";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
-import type { AnalysisSummary, InvokeChannelMap, SectionName } from "../../shared/ipc-types";
+import type { AnalysisSummary, InvokeChannelMap, SectionData } from "../../shared/ipc-types";
 import { bigintReplacer } from "../../shared/json";
-import type { AnalysisResult, AppSettings } from "../../shared/types";
+import type { AnalysisResult } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
-import type { SearchableSection } from "../analysis/orchestrator";
 import { AnalysisSession, Comparisons, isSupportedFile } from "../analysis/orchestrator";
 import { sectionAvailability } from "../analysis/section-availability";
+import { getSectionData } from "../analysis/section-data";
 import { buildHeaders } from "../export/headers";
 import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
@@ -41,10 +41,56 @@ function summarise(result: AnalysisResult): AnalysisSummary {
 const sessions = new Map<string, AnalysisSession>();
 const comparisons = new Comparisons((path) => sessions.get(path));
 
+type Channel = keyof InvokeChannelMap;
+type Params<C extends Channel> = InvokeChannelMap[C]["params"];
+type Result<C extends Channel> = InvokeChannelMap[C]["result"];
+/** Handlers of channels without a result need no return. */
+type Handler<C extends Channel> =
+	undefined extends Result<C>
+		? (args: Params<C>, event: IpcMainInvokeEvent) => void | Promise<void>
+		: (args: Params<C>, event: IpcMainInvokeEvent) => Result<C> | Promise<Result<C>>;
+
+function handle<C extends Channel>(channel: C, handler: Handler<C>): void {
+	ipcMain.handle(channel, (event, args: Params<C>) => handler(args, event));
+}
+
+/** Channels about one open file. */
+type SessionChannel = { [C in Channel]: Params<C> extends { sessionId: string } ? C : never }[Channel];
+
+/** `handle` for one open file: a failure is shown in its tab, and the renderer gets `fallback`. */
+function handleSession<C extends SessionChannel>(channel: C, fallback: Result<C>, handler: Handler<C>): void {
+	const guarded = async (args: Params<C>, event: IpcMainInvokeEvent) => {
+		try {
+			return await handler(args, event);
+		} catch (err) {
+			sendError(event, (args as { sessionId: string }).sessionId, err);
+			return fallback;
+		}
+	};
+	handle(channel, guarded as Handler<C>);
+}
+
+function sendError(event: IpcMainInvokeEvent, sessionId: string, err: unknown): void {
+	event.sender.send("analysis-error", { sessionId, message: errorMessage(err) });
+}
+
+/** Passes the progress of an open file's analysis on to the renderer. */
+function progressSender(event: IpcMainInvokeEvent, sessionId: string): (phase: string, percent: number) => void {
+	return (phase, percent) => event.sender.send("update-progress", { sessionId, phase, percent, message: phase });
+}
+
 function getSession(sessionId: string): AnalysisSession {
 	const session = sessions.get(sessionId);
 	if (!session) throw new Error(`No session for ${sessionId}. Analyse a file first.`);
 	return session;
+}
+
+/** The active binary's result, once everything in it is final. */
+async function getCompleteResult(session: AnalysisSession): Promise<AnalysisResult> {
+	await session.ensureComplete();
+	const result = session.getResult();
+	if (!result) throw new Error("No analysis result available");
+	return result;
 }
 
 function closeSession(sessionId: string): void {
@@ -88,9 +134,29 @@ function senderWindow(event: IpcMainInvokeEvent): BrowserWindow {
 	return win;
 }
 
+/** Ask for a folder to export into. Null when cancelled. */
+async function pickExportFolder(event: IpcMainInvokeEvent, title: string, message: string): Promise<string | null> {
+	const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
+		title,
+		message,
+		buttonLabel: "Export",
+		properties: ["openDirectory", "createDirectory", "promptToCreate"]
+	});
+	return canceled ? null : (filePaths[0] ?? null);
+}
+
+/** File name to suggest for a JSON export: the app or input file, and the binary where that adds something. */
+function exportFileName(result: AnalysisResult, binaryName: string): string {
+	const { ipa, filePath } = result.overview;
+	const inputName = ipa.appName || path.basename(filePath, path.extname(filePath));
+	return binaryName && binaryName !== inputName
+		? `${inputName}-${binaryName}-export.json`
+		: `${inputName}-export.json`;
+}
+
 export function registerIPCHandlers(): void {
-	// ── analyse-file (unified: IPA, Mach-O, or DEB) ──
-	ipcMain.handle("analyse-file", async (event, args: { path: string }) => {
+	// ── Analysis ──
+	handle("analyse-file", async (args, event) => {
 		const sessionId = args.path;
 		try {
 			const session = new AnalysisSession();
@@ -103,441 +169,142 @@ export function registerIPCHandlers(): void {
 			});
 			sessions.set(sessionId, session);
 			comparisons.noteOpening(session, args.path);
-			const result = await session.analyseFile(args.path, (phase, percent) => {
-				event.sender.send("update-progress", {
-					sessionId,
-					phase,
-					percent,
-					message: phase
-				});
-			});
+			const result = await session.analyseFile(args.path, progressSender(event, sessionId));
 
 			const summary = summarise(result);
 			event.sender.send("analysis-complete", { sessionId });
 			session.startDeferredWork();
 			return { sessionId, result: summary };
 		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
+			sendError(event, sessionId, err);
 			return null;
 		}
 	});
 
-	// ── analyse-binary ──
-	ipcMain.handle(
-		"analyse-binary",
-		async (event, args: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number }) => {
-			const { sessionId } = args;
-			try {
-				const session = getSession(sessionId);
-				const result = await session.analyseBinary(
-					args.binaryIndex,
-					(phase, percent) => {
-						event.sender.send("update-progress", {
-							sessionId,
-							phase,
-							percent,
-							message: phase
-						});
-					},
-					args.cpuType,
-					args.cpuSubtype
-				);
+	handleSession("analyse-binary", null, async ({ sessionId, binaryIndex, cpuType, cpuSubtype }, event) => {
+		const session = getSession(sessionId);
+		const progress = progressSender(event, sessionId);
+		const summary = summarise(await session.analyseBinary(binaryIndex, progress, cpuType, cpuSubtype));
+		event.sender.send("analysis-complete", { sessionId });
+		session.startDeferredWork();
+		return summary;
+	});
 
-				const summary = summarise(result);
-				event.sender.send("analysis-complete", { sessionId });
-				session.startDeferredWork();
-				return summary;
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				event.sender.send("analysis-error", { sessionId, message });
-				return null;
-			}
+	handleSession("get-section-data", null, ({ sessionId, section }) => {
+		const session = getSession(sessionId);
+		// Deferred inline Swift strings are merged into the result as they are found;
+		// return what is known now and let deferred-progress update shown sections.
+		const result = session.getResult();
+		if (!result) throw new Error("No analysis result available");
+		if (section === "electron") {
+			if (!result.electron) throw new Error("No Electron bundle in this analysis");
+			return sanitizeBigInts({ section, data: { info: result.electron, files: session.getAsarTree() } });
 		}
+		return sanitizeBigInts({ section, data: getSectionData(result, section) } as SectionData);
+	});
+
+	handleSession("search-all-binaries", [], async (args, event) => {
+		const { sessionId, query, section, isRegex, caseSensitive } = args;
+		const progress = progressSender(event, sessionId);
+		const results = await getSession(sessionId).searchAllBinaries(query, section, progress, isRegex, caseSensitive);
+		// Clears the tab's loading state set by the indexing progress events
+		event.sender.send("analysis-complete", { sessionId });
+		return results;
+	});
+
+	handle("get-library-graph", async ({ sessionId }) =>
+		sanitizeBigInts(await getSession(sessionId).getLibraryGraph())
 	);
 
-	// ── get-section-data ──
-	ipcMain.handle("get-section-data", async (event, args: { sessionId: string; section: SectionName }) => {
+	handle("get-size-tree", ({ sessionId }) => getSession(sessionId).getSizeTree());
+
+	handle("close-session", ({ sessionId }) => closeSession(sessionId));
+
+	// ── Comparison ──
+	handle("compare-files", async (args, event) => {
 		const { sessionId } = args;
 		try {
-			const session = getSession(sessionId);
-			const { section } = args;
-			// Deferred inline Swift strings are merged into the result as they are found;
-			// return what is known now and let deferred-progress update shown sections.
-			const cached = session.getResult();
-			if (!cached) {
-				throw new Error("No analysis result available");
-			}
-
-			switch (section) {
-				case "overview":
-					return sanitizeBigInts({
-						section: "overview",
-						data: {
-							...cached.overview,
-							hooks: cached.hooks,
-							electron: cached.electron
-						}
-					});
-				case "strings":
-					return sanitizeBigInts({
-						section: "strings",
-						data: {
-							binary: cached.strings,
-							localisation: cached.localisationStrings ?? []
-						}
-					});
-				case "headers":
-					return sanitizeBigInts({
-						section: "headers",
-						data: cached.headers
-					});
-				case "libraries":
-					return sanitizeBigInts({
-						section: "libraries",
-						data: cached.libraries
-					});
-				case "symbols":
-					return sanitizeBigInts({
-						section: "symbols",
-						data: cached.symbols
-					});
-				case "swift":
-					return sanitizeBigInts({
-						section: "swift",
-						data: cached.swift
-					});
-				case "objc":
-					return sanitizeBigInts({
-						section: "objc",
-						data: cached.objc
-					});
-				case "entitlements":
-					return sanitizeBigInts({
-						section: "entitlements",
-						data: {
-							entries: entitlementsToObject(cached.entitlements),
-							raw: cached.entitlementsRaw
-						}
-					});
-				case "infoPlist":
-					return sanitizeBigInts({
-						section: "infoPlist",
-						data: cached.infoPlist
-					});
-				case "electron":
-					if (!cached.electron) throw new Error("No Electron bundle in this analysis");
-					return sanitizeBigInts({
-						section: "electron",
-						data: { info: cached.electron, files: session.getAsarTree() }
-					});
-				case "security":
-					return sanitizeBigInts({
-						section: "security",
-						data: cached.security
-					});
-				case "files":
-					return sanitizeBigInts({
-						section: "files",
-						data: cached.files
-					});
-				case "hooks":
-					return sanitizeBigInts({
-						section: "hooks",
-						data: cached.hooks
-					});
-				case "size":
-					return sanitizeBigInts({
-						section: "size",
-						data: cached.size
-					});
-				default:
-					throw new Error(`Unknown section: ${section}`);
-			}
+			const diff = await comparisons.compare(args, progressSender(event, sessionId));
+			if (!diff) return null;
+			event.sender.send("analysis-complete", { sessionId });
+			return { diff };
 		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
-			return null;
+			// The Compare tab shows the message in place of the result
+			event.sender.send("analysis-complete", { sessionId });
+			return { error: errorMessage(err) };
 		}
 	});
 
-	// ── search-all-binaries ──
-	ipcMain.handle(
-		"search-all-binaries",
-		async (
-			event,
-			args: {
-				sessionId: string;
-				query: string;
-				section: SearchableSection;
-				isRegex?: boolean;
-				caseSensitive?: boolean;
-			}
-		) => {
-			const { sessionId } = args;
-			try {
-				const session = getSession(sessionId);
-				const results = await session.searchAllBinaries(
-					args.query,
-					args.section,
-					(phase, percent) => {
-						event.sender.send("update-progress", {
-							sessionId,
-							phase,
-							percent,
-							message: phase
-						});
-					},
-					args.isRegex,
-					args.caseSensitive
-				);
-				// Clears the tab's loading state set by the indexing progress events
-				event.sender.send("analysis-complete", { sessionId });
-				return results;
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				event.sender.send("analysis-error", { sessionId, message });
-				return [];
-			}
-		}
-	);
-
-	// ── compare-files ──
-	ipcMain.handle(
-		"compare-files",
-		async (
-			event,
-			args: InvokeChannelMap["compare-files"]["params"]
-		): Promise<InvokeChannelMap["compare-files"]["result"]> => {
-			const { sessionId } = args;
-			try {
-				const diff = await comparisons.compare(args, (phase, percent) => {
-					event.sender.send("update-progress", { sessionId, phase, percent, message: phase });
-				});
-				if (!diff) return null;
-				event.sender.send("analysis-complete", { sessionId });
-				return { diff };
-			} catch (err) {
-				// The Compare tab shows the message in place of the result
-				event.sender.send("analysis-complete", { sessionId });
-				return { error: err instanceof Error ? err.message : String(err) };
-			}
-		}
-	);
-
-	// ── close-comparison ──
-	ipcMain.handle("close-comparison", (event, args: { sessionId: string }) => {
-		comparisons.close(args.sessionId);
+	handle("close-comparison", ({ sessionId }, event) => {
+		comparisons.close(sessionId);
 		// Clears the loading state set by a comparison this stopped
-		event.sender.send("analysis-complete", { sessionId: args.sessionId });
+		event.sender.send("analysis-complete", { sessionId });
 	});
 
-	// ── get-library-graph ──
-	ipcMain.handle("get-library-graph", async (_event, args: { sessionId: string }) => {
-		const session = getSession(args.sessionId);
-		return sanitizeBigInts(await session.getLibraryGraph());
-	});
+	// ── File contents ──
+	handleSession("read-hex", null, ({ sessionId, offset, length }) => getSession(sessionId).readHex(offset, length));
 
-	// ── get-size-tree ──
-	ipcMain.handle("get-size-tree", async (_event, args: { sessionId: string }) => {
-		const session = getSession(args.sessionId);
-		return session.getSizeTree();
-	});
-
-	// ── read-hex ──
-	ipcMain.handle("read-hex", (event, args: { sessionId: string; offset: number; length: number }) => {
-		try {
-			const session = getSession(args.sessionId);
-			return session.readHex(args.offset, args.length);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId: args.sessionId, message });
-			return null;
-		}
-	});
-
-	// ── read-asar-file ──
-	ipcMain.handle(
-		"read-asar-file",
-		(event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
-			try {
-				const session = getSession(args.sessionId);
-				return session.readAsarFile(args.path, args.maxBytes ?? FILE_PREVIEW_BYTES, args.includeImage === true);
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
-				return null;
-			}
-		}
+	handleSession("search-hex", null, ({ sessionId, regionOffset, regionSize, pattern, caseInsensitive }) =>
+		getSession(sessionId).searchHex(regionOffset, regionSize, pattern, caseInsensitive)
 	);
 
-	// ── open-asar-file ──
-	ipcMain.handle("open-asar-file", async (event, args: { sessionId: string; path: string }) => {
-		try {
-			const target = getSession(args.sessionId).extractAsarFile(args.path);
-			if (target) await shell.openPath(target);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId: args.sessionId, message });
-		}
-	});
-
-	// ── read-file-preview ──
-	ipcMain.handle(
-		"read-file-preview",
-		(event, args: { sessionId: string; path: string; maxBytes?: number; includeImage?: boolean }) => {
-			try {
-				const session = getSession(args.sessionId);
-				return session.readWorkspaceFile(
-					args.path,
-					args.maxBytes ?? FILE_PREVIEW_BYTES,
-					args.includeImage === true
-				);
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
-				return null;
-			}
-		}
+	handleSession("read-asar-file", null, ({ sessionId, path, maxBytes = FILE_PREVIEW_BYTES, includeImage }) =>
+		getSession(sessionId).readAsarFile(path, maxBytes, includeImage)
 	);
 
-	// ── search-hex ──
-	ipcMain.handle(
-		"search-hex",
-		(
+	handleSession("read-file-preview", null, ({ sessionId, path, maxBytes = FILE_PREVIEW_BYTES, includeImage }) =>
+		getSession(sessionId).readWorkspaceFile(path, maxBytes, includeImage)
+	);
+
+	handleSession("open-asar-file", undefined, async ({ sessionId, path }) => {
+		const target = getSession(sessionId).extractAsarFile(path);
+		if (target) await shell.openPath(target);
+	});
+
+	// ── Exports ──
+	handleSession("export-json", { success: false }, async ({ sessionId, sections }, event) => {
+		const session = getSession(sessionId);
+		const result = await getCompleteResult(session);
+		const { canceled, filePath } = await dialog.showSaveDialog(senderWindow(event), {
+			defaultPath: exportFileName(result, session.getActiveBinaryName()),
+			filters: [{ name: "JSON", extensions: ["json"] }]
+		});
+		if (canceled || !filePath) return { success: false };
+
+		writeFileChunks(filePath, exportAnalysisChunks(result, sections));
+		return { success: true, path: filePath };
+	});
+
+	handleSession("export-headers", { success: false }, async ({ sessionId }, event) => {
+		const session = getSession(sessionId);
+		const { objc } = await getCompleteResult(session);
+		const outputDir = await pickExportFolder(
 			event,
-			args: {
-				sessionId: string;
-				regionOffset: number;
-				regionSize: number;
-				pattern: number[];
-				caseInsensitive?: boolean;
-			}
-		) => {
-			try {
-				const session = getSession(args.sessionId);
-				return session.searchHex(args.regionOffset, args.regionSize, args.pattern, args.caseInsensitive);
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				event.sender.send("analysis-error", { sessionId: args.sessionId, message });
-				return null;
-			}
-		}
-	);
+			"Export Headers",
+			"Choose a folder for the generated header files. Existing files with the same names are overwritten."
+		);
+		if (!outputDir) return { success: false };
 
-	// ── export-json ──
-	ipcMain.handle("export-json", async (event, args: { sessionId: string; sections?: SectionName[] }) => {
-		const { sessionId } = args;
-		try {
-			const session = getSession(sessionId);
-			await session.ensureComplete();
-			const cached = session.getResult();
-			if (!cached) {
-				throw new Error("No analysis result available");
-			}
-
-			// Build filename from app/input name + active binary
-			const appName = cached.overview?.ipa?.appName;
-			const inputFile = cached.overview?.filePath;
-			const inputName =
-				appName ?? (inputFile ? path.basename(inputFile, path.extname(inputFile)) : null) ?? "appinspect";
-			const binaryName = session.getActiveBinaryName();
-			const needsBinarySuffix = binaryName && binaryName !== appName && binaryName !== inputName;
-			const defaultPath = needsBinarySuffix
-				? `${inputName}-${binaryName}-export.json`
-				: `${inputName}-export.json`;
-
-			const { canceled, filePath } = await dialog.showSaveDialog(senderWindow(event), {
-				defaultPath,
-				filters: [{ name: "JSON", extensions: ["json"] }]
-			});
-
-			if (canceled || !filePath) {
-				return { success: false };
-			}
-
-			writeFileChunks(filePath, exportAnalysisChunks(cached, args.sections));
-			return { success: true, path: filePath };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
-			return { success: false };
-		}
+		const files = buildHeaders({ ...objc, binaryName: session.getActiveBinaryName() });
+		for (const file of files) writeFileSync(path.join(outputDir, file.name), file.content, "utf-8");
+		return { success: true, path: outputDir, files: files.length };
 	});
 
-	// ── export-headers ──
-	ipcMain.handle("export-headers", async (event, args: { sessionId: string }) => {
-		const { sessionId } = args;
-		try {
-			const session = getSession(sessionId);
-			await session.ensureComplete();
-			const cached = session.getResult();
-			if (!cached) {
-				throw new Error("No analysis result available");
-			}
+	handleSession("export-asar", { success: false }, async ({ sessionId }, event) => {
+		const session = getSession(sessionId);
+		if (!session.hasAsarArchive()) throw new Error("No readable app.asar archive available");
+		const outputDir = await pickExportFolder(
+			event,
+			"Export app.asar",
+			"Choose a folder to extract app.asar into. Files with the same paths are overwritten."
+		);
+		if (!outputDir) return { success: false };
 
-			const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
-				title: "Export Headers",
-				message:
-					"Choose a folder for the generated header files. Existing files with the same names are overwritten.",
-				buttonLabel: "Export",
-				properties: ["openDirectory", "createDirectory", "promptToCreate"]
-			});
-
-			const outputDir = filePaths[0];
-			if (canceled || !outputDir) {
-				return { success: false };
-			}
-
-			const files = buildHeaders({
-				...cached.objc,
-				binaryName: session.getActiveBinaryName()
-			});
-
-			for (const file of files) {
-				writeFileSync(path.join(outputDir, file.name), file.content, "utf-8");
-			}
-
-			return { success: true, path: outputDir, files: files.length };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
-			return { success: false };
-		}
+		const { files, skipped } = session.exportAsar(outputDir);
+		return { success: true, path: outputDir, files, skipped };
 	});
 
-	// ── export-asar ──
-	ipcMain.handle("export-asar", async (event, args: { sessionId: string }) => {
-		const { sessionId } = args;
-		try {
-			const session = getSession(sessionId);
-			if (!session.hasAsarArchive()) {
-				throw new Error("No readable app.asar archive available");
-			}
-
-			const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
-				title: "Export app.asar",
-				message: "Choose a folder to extract app.asar into. Files with the same paths are overwritten.",
-				buttonLabel: "Export",
-				properties: ["openDirectory", "createDirectory", "promptToCreate"]
-			});
-
-			const outputDir = filePaths[0];
-			if (canceled || !outputDir) {
-				return { success: false };
-			}
-
-			const { files, skipped } = session.exportAsar(outputDir);
-			return { success: true, path: outputDir, files, skipped };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			event.sender.send("analysis-error", { sessionId, message });
-			return { success: false };
-		}
-	});
-
-	// ── save-png ──
-	ipcMain.handle("save-png", async (event, args: { defaultName: string; data: Uint8Array }) => {
+	handle("save-png", async (args, event) => {
 		const data = Buffer.from(args.data);
 		if (!data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
 			throw new Error("Refusing to save: data is not a PNG");
@@ -553,23 +320,12 @@ export function registerIPCHandlers(): void {
 		return { success: true, path: filePath };
 	});
 
-	// ── close-session ──
-	ipcMain.handle("close-session", (_event, args: { sessionId: string }) => {
-		closeSession(args.sessionId);
-	});
+	// ── Settings ──
+	handle("get-settings", () => loadSettings());
 
-	// ── get-settings ──
-	ipcMain.handle("get-settings", () => {
-		return loadSettings();
-	});
+	handle("set-settings", (settings) => saveSettings(settings));
 
-	// ── set-settings ──
-	ipcMain.handle("set-settings", (_event, settings: AppSettings) => {
-		saveSettings(settings);
-	});
-
-	// ── get-cache-info ──
-	ipcMain.handle("get-cache-info", async () => {
+	handle("get-cache-info", async () => {
 		const info = await getCacheInfo();
 		const { removedEntries, keptInUse, keptRecentTemp } = await clearCache({
 			inUse: inUseCacheDirs,
@@ -578,8 +334,7 @@ export function registerIPCHandlers(): void {
 		return { ...info, clearableEntries: removedEntries, keptInUse, keptRecentTemp };
 	});
 
-	// ── clear-cache ──
-	ipcMain.handle("clear-cache", async (event) => {
+	handle("clear-cache", async (_args, event) => {
 		const none = {
 			cleared: false,
 			entryCount: 0,
@@ -622,23 +377,18 @@ export function registerIPCHandlers(): void {
 		}
 	});
 
-	// ── show-item-in-folder ──
-	ipcMain.handle("show-item-in-folder", (_event, args: { path: string }) => {
-		if (!isKnownPath(args.path)) return;
-		shell.showItemInFolder(args.path);
+	// ── System ──
+	handle("show-item-in-folder", (args) => {
+		if (isKnownPath(args.path)) shell.showItemInFolder(args.path);
 	});
 
-	// ── open-file ──
-	ipcMain.handle("open-file", async (_event, args: { path: string }) => {
-		if (!isKnownPath(args.path)) return;
-		await shell.openPath(args.path);
+	handle("open-file", async (args) => {
+		if (isKnownPath(args.path)) await shell.openPath(args.path);
 	});
 
-	// ── get-platform ──
-	ipcMain.handle("get-platform", () => process.platform);
+	handle("get-platform", () => process.platform);
 
-	// ── open-file-picker ──
-	ipcMain.handle("open-file-picker", async (event, args?: { mode?: "file" | "folder" }) => {
+	handle("open-file-picker", async (args, event) => {
 		try {
 			if (args?.mode === "folder") {
 				const result = await dialog.showOpenDialog(senderWindow(event), {
@@ -688,8 +438,5 @@ export function registerIPCHandlers(): void {
 		}
 	});
 
-	// ── is-supported-file ──
-	ipcMain.handle("is-supported-file", (_event, args: { path: string }) => {
-		return isSupportedFile(args.path);
-	});
+	handle("is-supported-file", (args) => isSupportedFile(args.path));
 }

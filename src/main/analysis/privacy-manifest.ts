@@ -8,6 +8,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ArchPreference } from "../../shared/arch";
+import { errorMessage } from "../../shared/error";
 import { formatCount } from "../../shared/format";
 import type { SecurityFinding } from "../../shared/types";
 import type { BinaryInfo } from "../ipa/extractor";
@@ -147,7 +148,7 @@ function findManifests(bundlePath: string, listEntries: ListDir): Manifest[] {
 					apis: namesIn(data.NSPrivacyAccessedAPITypes, "NSPrivacyAccessedAPIType", API_PREFIX)
 				});
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				console.warn(`[privacy] Failed to read ${fullPath}: ${message}`);
 			}
 		}

@@ -18,12 +18,10 @@ import {
 	type VersionDiff
 } from "../shared/diff";
 import { describeUnlisted } from "../shared/diff-format";
-import { entitlementsToObject } from "../shared/entitlements";
 import { plural } from "../shared/format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { bigintReplacer } from "../shared/json";
 import type {
-	AnalysisResult,
 	LibraryGraphData,
 	LibraryGraphNode,
 	LinkedLibrary,
@@ -55,46 +53,7 @@ export function isPaginatedSection(section: DetailSectionName): section is Pagin
 	return (PAGINATED_SECTIONS as readonly string[]).includes(section);
 }
 
-// ── Section data helpers ─────────────────────────────────────────────
-
-export function getSectionData(cached: AnalysisResult, section: DetailSectionName): unknown {
-	switch (section) {
-		case "strings":
-			return { binary: cached.strings, localisation: cached.localisationStrings ?? [] };
-		case "headers":
-			return cached.headers;
-		case "libraries":
-			return cached.libraries;
-		case "symbols":
-			return cached.symbols;
-		case "objc":
-			return {
-				classes: cached.objc.classes,
-				categories: cached.objc.categories,
-				protocols: cached.objc.protocols,
-				protocolDetails: cached.objc.protocolDetails
-			};
-		case "swift":
-			return cached.swift;
-		case "entitlements":
-			return {
-				entries: entitlementsToObject(cached.entitlements),
-				raw: cached.entitlementsRaw
-			};
-		case "infoPlist":
-			return cached.infoPlist;
-		case "electron":
-			return cached.electron;
-		case "security":
-			return cached.security;
-		case "files":
-			return cached.files;
-		case "hooks":
-			return cached.hooks;
-		case "size":
-			return cached.size;
-	}
-}
+// ── Section lists ────────────────────────────────────────────────────
 
 interface SelectionOptions {
 	/** Keep only entries with exactly these names, and categories on classes with these names. */

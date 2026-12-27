@@ -24,7 +24,7 @@ import { readFileRange } from "../util/read-range";
 function classifyLib(name: string): "system" | "framework" | "swift" | "embedded" {
 	if (name.startsWith("/usr/lib/swift") || name.includes("libswift")) return "swift";
 	if (name.includes(".framework/")) return "framework";
-	if (name.startsWith("/") || name.startsWith("@rpath/libswift")) return "system";
+	if (name.startsWith("/")) return "system";
 	return "embedded";
 }
 

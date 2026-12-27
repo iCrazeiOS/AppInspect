@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { errorMessage } from "../../shared/error";
 import { isMachOFile } from "../parser/macho";
 import { parsePlistBuffer } from "../parser/plist";
 import { readDirSorted } from "../util/read-dir";
@@ -40,7 +41,7 @@ export async function extractIPA(ipaPath: string, destDir: string): Promise<Extr
 		}
 		return result;
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { success: false, error: `Failed to extract IPA: ${message}` };
 	}
 }
@@ -97,7 +98,7 @@ async function extractWithSystem(ipaPath: string, destDir: string): Promise<Extr
 		await runSystemTool(cmd, args, { timeoutMs: 120000, okExitCodes });
 		return { success: true, extractedDir: destDir };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { success: false, error: `Failed to extract IPA: ${message}` };
 	}
 }

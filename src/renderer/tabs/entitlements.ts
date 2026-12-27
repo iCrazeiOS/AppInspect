@@ -3,10 +3,8 @@
  */
 
 import { buildBadge, buildButton, buildCard, buildEmptyState, JsonTree, Segmented, type Tone } from "../components";
-import { announce, takePendingTarget } from "../navigation";
 import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
-import { compileSearchMatcher } from "../utils/search-matcher";
 import { highlightSource } from "../utils/source-highlight";
 
 /** Prefixes of entitlements that are flagged as dangerous. */
@@ -72,16 +70,6 @@ export function renderEntitlements(
 		const tree = new JsonTree({ sessionId, tabId: "entitlements", field: "entitlements" });
 		tree.mount(body);
 		tree.setData(entries);
-
-		// Reserved consumer: no producer emits entitlement findings yet.
-		const target = takePendingTarget(sessionId, "entitlements");
-		if (target?.kind === "entitlement") {
-			tree.filter(compileSearchMatcher(target.key, false, false));
-			requestAnimationFrame(() => {
-				body.querySelector<HTMLElement>(".match")?.scrollIntoView({ block: "center" });
-				announce("Opened entitlement");
-			});
-		}
 	}
 
 	if (raw) {

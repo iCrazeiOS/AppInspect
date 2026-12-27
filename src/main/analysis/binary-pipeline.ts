@@ -7,6 +7,7 @@
  */
 
 import { type ArchPreference, archMatches, describeArchs, formatArch, selectSlice } from "../../shared/arch";
+import { errorMessage } from "../../shared/error";
 import { isMacOSPlatform } from "../../shared/macho";
 import type {
 	AnalysisResult,
@@ -102,12 +103,7 @@ export interface BinaryAnalysisResult {
 	fatSliceSize: number | undefined;
 }
 
-/**
- * What to leave out of an analysis. Most are terminal steps that produce standalone outputs and feed none of the
- * name sources (libraries, symbols, strings, classes). Set a flag to skip that
- * step and yield its empty default. Used by the search index, which keeps only
- * names — see `ensureSearchIndex`. Defaults to running everything.
- */
+/** What to leave out of an analysis. A step that is skipped yields its empty default. */
 export interface ScanOptions {
 	skipStrings?: boolean; // string extraction
 	skipSymbols?: boolean; // symbol table + Swift demangling
@@ -275,7 +271,7 @@ async function runBinaryAnalysis(
 	try {
 		({ buffer, isHeaderOnly } = readForFatHeader(binaryPath));
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const msg = errorMessage(err);
 		errors.push(`Failed to read binary: ${msg}`);
 		return { result: result(), deferred: null };
 	}
@@ -350,7 +346,7 @@ async function runBinaryAnalysis(
 			}
 		}
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const msg = errorMessage(err);
 		errors.push(`Header parse error: ${msg}`);
 	}
 
@@ -393,7 +389,7 @@ async function runBinaryAnalysis(
 			};
 		}
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const msg = errorMessage(err);
 		errors.push(`Load commands parse error: ${msg}`);
 	}
 
@@ -450,7 +446,7 @@ async function runBinaryAnalysis(
 			bindMap = buildClassicBindMap(buffer, lcResult.bindInfo, lcResult.segments, machoFile.is64Bit);
 		}
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const msg = errorMessage(err);
 		errors.push(`Fixups error: ${msg}`);
 	}
 
@@ -519,7 +515,7 @@ async function runBinaryAnalysis(
 					);
 			}
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`String extraction error: ${msg}`);
 		}
 	}
@@ -555,7 +551,7 @@ async function runBinaryAnalysis(
 				if (demangled) symbol.demangled = demangled;
 			}
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`Symbol table parse error: ${msg}`);
 		}
 	}
@@ -580,7 +576,7 @@ async function runBinaryAnalysis(
 			protocols = objcMeta.protocols;
 			protocolDetails = objcMeta.protocolDetails;
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`ObjC metadata error: ${msg}`);
 		}
 
@@ -616,7 +612,7 @@ async function runBinaryAnalysis(
 				(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
 			);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`Swift metadata error: ${msg}`);
 		}
 	}
@@ -659,7 +655,7 @@ async function runBinaryAnalysis(
 				(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
 			);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`Size breakdown error: ${msg}`);
 		}
 	}
@@ -748,7 +744,7 @@ async function runBinaryAnalysis(
 
 			hardening = getBinaryHardening(hardeningInput);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			errors.push(`Security scan error: ${msg}`);
 		}
 
@@ -798,7 +794,7 @@ async function runBinaryAnalysis(
 					}
 				}
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Cross-reference analysis error: ${msg}`);
 			}
 		}
@@ -820,7 +816,7 @@ async function runBinaryAnalysis(
 					funcStarts
 				);
 			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
+				const msg = errorMessage(err);
 				errors.push(`Hook target analysis error: ${msg}`);
 			}
 		}
@@ -879,7 +875,7 @@ async function runBinaryAnalysis(
 						);
 					} catch (err) {
 						// Everything else is already complete, so keep it
-						const msg = err instanceof Error ? err.message : String(err);
+						const msg = errorMessage(err);
 						errors.push(`String extraction error: ${msg}`);
 						console.error(`[AppInspect] Inline string scan failed: ${msg}`);
 						return;

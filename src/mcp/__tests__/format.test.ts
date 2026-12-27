@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { getSectionData } from "../../main/analysis/section-data";
 import { type BinaryDiff, countItems, type DiffItem, sumCounts, type VersionDiff } from "../../shared/diff";
 import type { SectionName } from "../../shared/ipc-types";
 import type { AnalysisResult, LibraryGraphData } from "../../shared/types";
@@ -9,7 +10,6 @@ import {
 	buildLibraryGraphResult,
 	buildPaginatedResult,
 	DIFF_PACKAGE,
-	getSectionData,
 	nonNegativeInt,
 	ok,
 	parseHexPattern
@@ -28,28 +28,6 @@ describe("nonNegativeInt", () => {
 		expect(nonNegativeInt.safeParse(1.5).success).toBe(false);
 		expect(nonNegativeInt.safeParse(Number.POSITIVE_INFINITY).success).toBe(false);
 		expect(nonNegativeInt.safeParse(0).success).toBe(true);
-	});
-});
-
-describe("getSectionData entitlements", () => {
-	it("returns parsed entries alongside the raw XML blob", () => {
-		const cached = {
-			entitlements: [
-				{ key: "get-task-allow", value: true },
-				{ key: "__proto__", value: { polluted: true } }
-			],
-			entitlementsRaw: '<?xml version="1.0"?><plist><dict/></plist>'
-		} as unknown as AnalysisResult;
-
-		const section = getSectionData(cached, "entitlements") as {
-			entries: Record<string, unknown>;
-			raw: string | null;
-		};
-
-		expect(section.raw).toBe('<?xml version="1.0"?><plist><dict/></plist>');
-		expect(section.entries["get-task-allow"]).toBe(true);
-		expect(Object.getPrototypeOf(section.entries)).toBeNull();
-		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 	});
 });
 
@@ -89,9 +67,7 @@ describe("buildPaginatedResult", () => {
 			}
 		} as unknown as AnalysisResult;
 
-		const section = getSectionData(cached, "objc") as {
-			protocolDetails: { name: string }[];
-		};
+		const section = getSectionData(cached, "objc");
 		expect(section.protocolDetails[0]?.name).toBe(protocol.name);
 
 		const page = buildPaginatedResult(section, "objc") as {

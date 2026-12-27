@@ -177,11 +177,13 @@ export const SECTION_NAMES = [
 export type InvokeChannelMap = {
 	"analyse-file": {
 		params: { path: string };
-		result: { sessionId: string; result: AnalysisSummary };
+		/** Null when the analysis failed. */
+		result: { sessionId: string; result: AnalysisSummary } | null;
 	};
 	"get-section-data": {
 		params: { sessionId: string; section: SectionName };
-		result: SectionData;
+		/** Null when it could not be read. */
+		result: SectionData | null;
 	};
 	"save-png": {
 		params: { defaultName: string; data: Uint8Array };
@@ -209,7 +211,8 @@ export type InvokeChannelMap = {
 	};
 	"analyse-binary": {
 		params: { sessionId: string; binaryIndex: number; cpuType?: number; cpuSubtype?: number };
-		result: AnalysisSummary;
+		/** Null when the analysis failed. */
+		result: AnalysisSummary | null;
 	};
 	"search-all-binaries": {
 		params: {
@@ -306,6 +309,18 @@ export type InvokeChannelMap = {
 			caseInsensitive?: boolean;
 		};
 		result: { matches: number[] } | null;
+	};
+	"show-item-in-folder": {
+		params: { path: string };
+		result: undefined;
+	};
+	"open-file": {
+		params: { path: string };
+		result: undefined;
+	};
+	"get-platform": {
+		params: undefined;
+		result: NodeJS.Platform;
 	};
 };
 
