@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CPU_TYPE_ARM64 } from "../../../shared/arch";
+import { BASE, DEMO, writeCache } from "../../dyld-cache/__tests__/cache-fixture";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
 import { Comparisons } from "../comparisons";
 import { AnalysisSession } from "../session";
@@ -150,5 +151,22 @@ describe("Comparisons", () => {
 
 		comparisons.close(own);
 		expect(comparisons.getSessions()).toEqual([]);
+	});
+
+	it("reads the images that the tab shows from the other dyld_shared_cache too", async () => {
+		const caches = ["1", "2"].map((name) => writeCache(path.join(root, name), "iOS 12, arm64"));
+		const open = new Map<string, AnalysisSession>();
+		const comparisons = new Comparisons((file) => open.get(file));
+		for (const [i, images] of [[DEMO], [BASE]].entries()) {
+			const session = new AnalysisSession();
+			session.setImages(images);
+			comparisons.noteOpening(session, caches[i]!);
+			await session.analyseFile(caches[i]!, () => {});
+			open.set(caches[i]!, session);
+		}
+		const [sessionId, oldPath] = caches as [string, string];
+		const diff = await comparisons.compare({ sessionId, oldPath, newPath: sessionId }, () => {});
+		expect(diff!.binaries.map(({ name, status }) => [name, status])).toEqual([["Demo", "compared"]]);
+		expect(diff!.old.hasChangedSinceOpened).toBeUndefined();
 	});
 });

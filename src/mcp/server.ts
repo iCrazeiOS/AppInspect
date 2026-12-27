@@ -20,7 +20,14 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
-import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
+import {
+	AnalysisSession,
+	diffSessions,
+	formatHexdump,
+	ImageChoiceError,
+	listCacheImages,
+	pruneCache
+} from "../main/analysis/orchestrator";
 import { getSectionData, getSectionErrors } from "../main/analysis/section-data";
 import { exportHeaderFolders } from "../main/export/header-folders";
 import { fingerprint } from "../main/util/fingerprint";
@@ -98,7 +105,25 @@ const archKey = (preference: ArchPreference | null) => JSON.stringify(preference
 /** The most recent diff, so that paging through it does not repeat it. Only one is kept: they can be large. */
 let lastDiff: { key: string; diff: Promise<VersionDiff> } | null = null;
 
-async function getDiff(oldPath: string, newPath: string, arch: ArchPreference | null): Promise<VersionDiff> {
+/** Adds how to choose images of a dyld_shared_cache to an error about that. */
+async function withImageHint<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (err) {
+		if (!(err instanceof ImageChoiceError)) throw err;
+		throw new Error(
+			`${err.message}\nPass images, an array of install paths or names such as ["UIKitCore"]. ` +
+				"Call list_cache_images with the path of the dyld_shared_cache to find them."
+		);
+	}
+}
+
+async function getDiff(
+	oldPath: string,
+	newPath: string,
+	arch: ArchPreference | null,
+	images: string[] | undefined
+): Promise<VersionDiff> {
 	const describe = async (filePath: string) => {
 		const current = await fingerprint(filePath);
 		if (current === null) throw new Error(`File not found or not readable: ${filePath}`);
@@ -106,7 +131,7 @@ async function getDiff(oldPath: string, newPath: string, arch: ArchPreference | 
 	};
 	const old = await describe(oldPath);
 	const next = oldPath === newPath ? old : await describe(newPath);
-	const key = JSON.stringify([old, next, arch]);
+	const key = JSON.stringify([old, next, arch, images]);
 	if (lastDiff?.key === key) return lastDiff.diff;
 
 	// Sessions made here are not registered, so later calls see only what analyse_file loaded
@@ -114,10 +139,19 @@ async function getDiff(oldPath: string, newPath: string, arch: ArchPreference | 
 		const existing = sessions.get(side.filePath);
 		const origin = existing && origins.get(existing);
 		const isSameArch = origin?.arch === archKey(null) || origin?.arch === archKey(arch);
-		if (existing && isSameArch && origin?.fingerprint === side.fingerprint && existing.isExtractionPresent()) {
+		const hasImages = !images || JSON.stringify(existing?.getImages()) === JSON.stringify(images);
+		if (
+			existing &&
+			isSameArch &&
+			hasImages &&
+			origin?.fingerprint === side.fingerprint &&
+			existing.isExtractionPresent()
+		) {
 			return existing;
 		}
 		const session = new AnalysisSession();
+		// One of the versions may lack an image that the other has
+		session.setImages(images ?? [], { isLenient: true });
 		await session.analyseFile(side.filePath, noop);
 		return session;
 	};
@@ -157,6 +191,14 @@ const archParam = z
 	.describe(
 		"Architecture slice to analyse from a fat binary (e.g. arm64, arm64e, arm64e.x1, x86_64, x86_64h). " +
 			`One of: ${ARCH_NAMES.join(", ")}. Defaults to arm64 when present, otherwise the first slice.`
+	);
+
+const imagesParam = z
+	.array(z.string())
+	.optional()
+	.describe(
+		"Only for a dyld_shared_cache, which needs it: the libraries to open, each by install path or the end of " +
+			'one, e.g. ["UIKitCore", "/usr/lib/libobjc.A.dylib"]. Each becomes a binary. list_cache_images finds them.'
 	);
 
 /** Resolve an arch name, or throw a helpful error for an unknown one. */
@@ -204,10 +246,11 @@ server.registerTool(
 		description:
 			"Analyse an iOS/macOS input: an IPA, Mach-O, DEB, .app bundle, .xcframework, " +
 			"static library (.a; each object file becomes a binary), " +
-			"or a folder (scanned for Mach-O binaries, static libraries and .deb packages). " +
+			"a folder (scanned for Mach-O binaries, static libraries and .deb packages), " +
+			"or a dyld_shared_cache (iOS and macOS system libraries; pass images to choose which). " +
 			"A macOS Electron .app is analysed down to its app.asar archive too " +
 			"(use list_asar and read_asar_file for its files). " +
-			"Must be called before any other tool except diff_files. Returns an overview summary " +
+			"Must be called before any other tool except diff_files and list_cache_images. Returns an overview summary " +
 			"including source type, Mach-O header, build version, hardening flags, " +
 			"and available binaries. The result is cached for the session — call " +
 			"this once, then use the other tools to query the data. Multiple files " +
@@ -219,19 +262,43 @@ server.registerTool(
 			"to confine reads to a directory tree.",
 		inputSchema: {
 			path: z.string().describe("Absolute path to the file to analyse"),
+			images: imagesParam,
 			arch: archParam
 		}
 	},
-	async ({ path, arch }) => {
+	async ({ path, images, arch }) => {
 		assertAllowed(path);
 		const session = new AnalysisSession();
 		const preference = resolveArch(arch);
 		if (preference) session.setPreferredArch(preference);
+		session.setImages(images ?? []);
 		origins.set(session, { fingerprint: await fingerprint(path), arch: archKey(preference) });
-		const result = await session.analyseFile(path, noop);
+		const result = await withImageHint(() => session.analyseFile(path, noop));
 		sessions.set(path, session);
 		lastPath = path;
 		return ok({ ...getSectionData(result, "overview"), errors: result.errors });
+	}
+);
+
+server.registerTool(
+	"list_cache_images",
+	{
+		description:
+			"List the libraries in a dyld_shared_cache by install path, to choose those to pass to analyse_file or " +
+			"diff_files as images. A cache holds thousands, so use filter. For a cache in several files, pass the " +
+			"one without a number at the end of its name.",
+		inputSchema: {
+			path: z.string().describe("Absolute path to the dyld_shared_cache"),
+			filter: z.string().optional().describe("Case-insensitive substring filter on the install path"),
+			offset: nonNegativeInt.optional().describe("Images to skip (default: 0)"),
+			limit: nonNegativeInt.optional().describe(`Max images to return (default: ${DEFAULT_LIMIT})`)
+		}
+	},
+	async ({ path, filter = "", offset = 0, limit = DEFAULT_LIMIT }) => {
+		assertAllowed(path);
+		const lower = filter.toLowerCase();
+		const images = listCacheImages(path).filter((image) => image.toLowerCase().includes(lower));
+		return ok({ total: images.length, offset, limit, images: images.slice(offset, offset + limit) });
 	}
 );
 
@@ -711,6 +778,7 @@ server.registerTool(
 		inputSchema: {
 			oldPath: z.string().describe("Absolute path to the older version"),
 			newPath: z.string().describe("Absolute path to the newer version"),
+			images: imagesParam,
 			section: z
 				.enum(SECTION_NAMES)
 				.optional()
@@ -748,13 +816,13 @@ server.registerTool(
 				)
 		}
 	},
-	async ({ oldPath, newPath, section, filter, change, binary, offset, limit, arch }) => {
+	async ({ oldPath, newPath, images, section, filter, change, binary, offset, limit, arch }) => {
 		assertAllowed(oldPath);
 		assertAllowed(newPath);
 		if (!section && (filter !== undefined || change)) {
 			throw new Error("filter and change apply to the items of a section. Pass section too.");
 		}
-		const diff = await getDiff(oldPath, newPath, resolveArch(arch));
+		const diff = await withImageHint(() => getDiff(oldPath, newPath, resolveArch(arch), images));
 		return ok(
 			section
 				? buildDiffSection(diff, section, { filter, change, binary, offset, limit })

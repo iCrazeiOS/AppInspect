@@ -193,9 +193,10 @@ export async function cachedSwiftSmallStringsAsync(
  * Deterministic cache directory for an extracted archive.
  * Key is derived from file path + size + mtime so modified files get a fresh dir.
  */
-export function getCacheDir(filePath: string): string {
+export function getCacheDir(filePath: string, variant = ""): string {
 	const stat = fs.statSync(filePath);
-	const key = crypto.createHash("md5").update(`${filePath}\0${stat.size}\0${stat.mtimeMs}`).digest("hex");
+	const source = `${filePath}\0${stat.size}\0${stat.mtimeMs}${variant && `\0${variant}`}`;
+	const key = crypto.createHash("md5").update(source).digest("hex");
 	return path.join(CACHE_BASE, key);
 }
 

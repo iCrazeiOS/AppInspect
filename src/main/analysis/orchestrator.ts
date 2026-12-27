@@ -5,6 +5,7 @@
  * (main/index.ts, mcp/server.ts, ipc/handlers.ts, tests) imports from here.
  */
 
+export { ImageChoiceError, listCacheImages } from "../dyld-cache/extractor";
 export type { ScanOptions } from "./binary-pipeline";
 export { analyseBinaryFile } from "./binary-pipeline";
 export { pruneCache } from "./cache";

@@ -38,6 +38,8 @@ import type {
 	StringReferences
 } from "../../shared/types";
 import type { DEBBinaryInfo } from "../deb/extractor";
+import { findMainCacheFile } from "../dyld-cache/cache-file";
+import { extractCacheImages } from "../dyld-cache/extractor";
 import type { AsarArchive, AsarExtractSummary } from "../electron/asar";
 import { extractAsarArchive, readAsarFile as readAsarArchiveFile, readAsarHeader } from "../electron/asar";
 import { detectElectron } from "../electron/detect";
@@ -196,6 +198,9 @@ export class AnalysisSession {
 	private preferredArch: ArchPreference | null = null;
 	/** Sections the caller will read; null means run the full analysis. */
 	private requestedSections: Set<SectionName> | null = null;
+	/** Which images of a dyld_shared_cache to analyse. */
+	private images: { names: readonly string[]; isLenient: boolean } = { names: [], isLenient: false };
+	private unknownImages: string[] = [];
 	/** Static libraries extracted for this session: cache directory → library path. */
 	private staticLibraries = new Map<string, string>();
 	/** Finished analyses of binaries looked at before, one per slice, least recently used first. */
@@ -242,6 +247,25 @@ export class AnalysisSession {
 		this.requestedSections = sections && sections.length > 0 ? new Set(sections) : null;
 		this.keptAnalyses = [];
 		this.searchIndex = null;
+	}
+
+	/**
+	 * Choose the images of a dyld_shared_cache to analyse, by install path or the end of one. It has to
+	 * be done before `analyseFile`, which fails for a cache otherwise, and for names that are not in it.
+	 * With `isLenient` it ignores those as long as there is another, and all of them for other files.
+	 */
+	setImages(names: readonly string[], { isLenient = false }: { isLenient?: boolean } = {}): void {
+		this.images = { names, isLenient };
+	}
+
+	/** The names `setImages` was given. */
+	getImages(): readonly string[] {
+		return this.images.names;
+	}
+
+	/** Those of them that the file does not have. */
+	getUnknownImages(): readonly string[] {
+		return this.unknownImages;
 	}
 
 	/**
@@ -756,7 +780,7 @@ export class AnalysisSession {
 
 		let root: string;
 		const sourceType = this.result.overview.sourceType;
-		if (sourceType === "macho") {
+		if (sourceType === "macho" || sourceType === "dyldcache") {
 			root = activePath;
 		} else if (sourceType === "xcframework") {
 			let dir = path.dirname(activePath);
@@ -1964,6 +1988,54 @@ export class AnalysisSession {
 		return result;
 	}
 
+	// ── Analyse dyld_shared_cache ────────────────────────────────────
+
+	/** Analyse the chosen images of a dyld_shared_cache, each rebuilt as a file of its own. */
+	async analyseDyldCache(
+		cachePath: string,
+		progressCallback: (phase: string, percent: number) => void
+	): Promise<AnalysisResult> {
+		this.filePath = cachePath;
+
+		const { names, isLenient } = this.images;
+		const extraction = await extractCacheImages(cachePath, names, { isLenient }, async (name, index, count) => {
+			progressCallback(`Extracting ${name}...`, Math.round((index / count) * 20));
+			await yieldToEventLoop();
+		});
+		this.unknownImages = extraction.unknown;
+		this.extractedDir = extraction.directory;
+		this.appBundlePath = extraction.directory;
+		this.binaries = extraction.files.map((file) => ({ name: path.basename(file), path: file, type: "framework" }));
+		this.searchIndex = null;
+		if (extraction.missingSymbolsFile) {
+			const file = path.basename(extraction.missingSymbolsFile);
+			this.fail("Local symbols could not be read", ["symbols"], `${file} is not in the folder of the cache`);
+		}
+
+		this.activeBinaryIndex = 0;
+		const binaryResult = await this.analyseMainSlice(this.binaries[0]!.path, progressCallback, 20, 84);
+		const security = await this.mergeSecurity(binaryResult, [], progressCallback, 86, 98);
+
+		const result = buildAnalysisResult(
+			binaryResult,
+			{
+				sourceType: "dyldcache",
+				filePath: cachePath,
+				ipa: {
+					bundlePath: extraction.directory,
+					appName: path.basename(cachePath),
+					binaries: assembleBinaryList(this.binaries)
+				},
+				...binaryOverviewFields(binaryResult)
+			},
+			{ security, errors: this.containerErrors }
+		);
+
+		this.result = result;
+		progressCallback("Analysis complete", 100);
+		return result;
+	}
+
 	// ── Unified file analysis entry point ────────────────────────────
 
 	/** Analyse any supported input — auto-detects type and dispatches to the right method. */
@@ -1976,6 +2048,9 @@ export class AnalysisSession {
 		if (this.deferredWork?.timer != null) clearTimeout(this.deferredWork.timer);
 		this.deferredWork = null;
 		const fileType = detectFileType(filePath);
+		if (fileType !== "dyldcache" && this.images.names.length > 0 && !this.images.isLenient) {
+			throw new Error(`${path.basename(filePath)} is no dyld_shared_cache, so it has no images to choose`);
+		}
 
 		switch (fileType) {
 			case "ipa":
@@ -1992,6 +2067,8 @@ export class AnalysisSession {
 				return this.analyseStaticLibrary(filePath, progressCallback);
 			case "folder":
 				return this.analyseFolder(filePath, progressCallback);
+			case "dyldcache":
+				return this.analyseDyldCache(findMainCacheFile(filePath), progressCallback);
 		}
 	}
 }

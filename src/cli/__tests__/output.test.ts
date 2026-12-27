@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { BASE, DEMO, writeCache } from "../../main/dyld-cache/__tests__/cache-fixture";
 import { buildObjectFile } from "../../main/parser/__tests__/fixtures";
 import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../shared/arch";
 
@@ -146,5 +147,33 @@ describe("CLI output", () => {
 		expect(mismatch.code).toBe(1);
 		expect(mismatch.stderr).toContain("the old one has arm64, the new one x86_64");
 		expect((await run(old, path.join(dir, "absent"))).code).toBe(2);
+	});
+
+	it("says how to choose images of a dyld_shared_cache, and lists them", async () => {
+		const cache = writeCache(path.join(dir, "cache"), "iOS 12, arm64");
+		const run = async (...args: string[]) => {
+			const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "index.ts"), ...args], {
+				stdout: "pipe",
+				stderr: "pipe",
+				env: { ...process.env, HOME: dir, USERPROFILE: dir }
+			});
+			const [stdout, stderr] = await Promise.all([proc.stdout, proc.stderr].map((s) => new Response(s).text()));
+			return { code: await proc.exited, stdout: stdout!, stderr: stderr! };
+		};
+		for (const command of [
+			[cache],
+			["headers", cache, "--out", path.join(dir, "headers")],
+			["diff", cache, cache]
+		]) {
+			const { code, stdout, stderr } = await run(...command, "--quiet");
+			expect([code, stdout]).toEqual([2, ""]);
+			expect(stderr).toContain("Pass --image <name>");
+			expect(stderr).toContain(`appinspect images ${JSON.stringify(cache)}`);
+		}
+		expect(await run("images", cache)).toEqual({ code: 0, stdout: `${BASE}\n${DEMO}\n`, stderr: "" });
+
+		const { code, stdout } = await run(cache, "--image", "Demo", "--section", "objc", "--quiet");
+		expect(code).toBe(0);
+		expect(JSON.parse(stdout).data.objc.classes).toMatchObject([{ name: "Demo" }]);
 	});
 });

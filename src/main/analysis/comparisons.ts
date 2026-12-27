@@ -32,6 +32,12 @@ interface BackgroundFile {
 
 class SupersededError extends Error {}
 
+/** Whether a session has just these images open. Always, unless both it and `images` are of a dyld_shared_cache. */
+function hasImages(session: AnalysisSession, images: readonly string[]): boolean {
+	const own = session.getImages();
+	return own.length === 0 || images.length === 0 || own.join("\0") === images.join("\0");
+}
+
 export class Comparisons {
 	/** By open file they are compared with or stand in for, then by path. */
 	private readonly background = new Map<string, Map<string, BackgroundFile>>();
@@ -72,13 +78,16 @@ export class Comparisons {
 			if (!this.findOpen(sessionId)?.getResult())
 				throw new Error("This file has to be analysed before it can be compared");
 
+			// Of a dyld_shared_cache: what the tab shows is looked for in the one it is compared with too
+			const images = this.findOpen(sessionId)!.getImages();
 			const files = await Promise.all(
 				[...new Set([oldPath, newPath])].map(async (path) => {
 					const session = open.get(path);
 					const current = await fingerprint(path);
 					// One that is gone has nothing newer to read
-					const isUnchanged = session && (current === null || current === (await this.opened.get(session)));
-					return { path, current, session: isUnchanged ? session : undefined };
+					const hasChanged = !!session && current !== null && current !== (await this.opened.get(session));
+					const isUsable = session && !hasChanged && hasImages(session, images);
+					return { path, current, hasChanged, session: isUsable ? session : undefined };
 				})
 			);
 			checkCurrent();
@@ -93,7 +102,8 @@ export class Comparisons {
 					sessions.set(path, session);
 					continue;
 				}
-				const file = this.openBackground(sessionId, path, current, (phase, percent) => {
+				const names = images.length > 0 ? images : (open.get(path)?.getImages() ?? []);
+				const file = this.openBackground(sessionId, path, current, names, (phase, percent) => {
 					if (isCurrent()) progress(phase, percent);
 				});
 				sessions.set(path, file.session);
@@ -109,7 +119,7 @@ export class Comparisons {
 				progress(phase, percent);
 			});
 			checkCurrent();
-			const isStale = (path: string) => open.has(path) && open.get(path) !== sessions.get(path);
+			const isStale = (path: string) => files.some((file) => file.path === path && file.hasChanged);
 			if (isStale(oldPath)) diff.old.hasChangedSinceOpened = true;
 			if (isStale(newPath)) diff.new.hasChangedSinceOpened = true;
 			return diff;
@@ -149,7 +159,13 @@ export class Comparisons {
 		return [...background.map((file) => file.session), ...[...this.reading.values()].flat()];
 	}
 
-	private openBackground(sessionId: string, path: string, current: string | null, report: Progress): BackgroundFile {
+	private openBackground(
+		sessionId: string,
+		path: string,
+		current: string | null,
+		images: readonly string[],
+		report: Progress
+	): BackgroundFile {
 		const existing = this.background.get(sessionId)?.get(path);
 		if (existing && (current === null || existing.fingerprint === current)) {
 			existing.report = report;
@@ -157,6 +173,7 @@ export class Comparisons {
 		}
 		this.closeBackground(sessionId, path);
 		const session = new AnalysisSession();
+		session.setImages(images, { isLenient: true });
 		const file: BackgroundFile = { fingerprint: current, session, report, analysis: Promise.resolve() };
 		file.analysis = session.analyseFile(path, (phase, percent) => file.report(phase, percent));
 		const files = this.background.get(sessionId) ?? new Map<string, BackgroundFile>();

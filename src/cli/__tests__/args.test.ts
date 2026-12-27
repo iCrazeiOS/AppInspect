@@ -123,4 +123,19 @@ describe("parseArgs", () => {
 		expect(() => parseArgs(["headers", "/tmp/App.ipa", "--sarif"])).toThrow(UsageError);
 		expect(() => parseArgs(["headers", "/tmp/App.ipa", "/tmp/Other.ipa"])).toThrow(UsageError);
 	});
+
+	it("collects --image for every command but the one that lists them", () => {
+		const images = ["--image", "UIKitCore", "--image", "/usr/lib/libobjc.A.dylib"];
+		const expected = { images: ["UIKitCore", "/usr/lib/libobjc.A.dylib"] };
+		expect(parseArgs(["/tmp/cache", ...images])).toMatchObject({ command: "analyse", ...expected });
+		expect(parseArgs(["diff", "/tmp/a", "/tmp/b", ...images])).toMatchObject(expected);
+		expect(parseArgs(["headers", "/tmp/cache", "--out", "x", ...images])).toMatchObject(expected);
+		expect(parseArgs(["images", "/tmp/cache"])).toMatchObject({
+			command: "images",
+			file: "/tmp/cache",
+			images: []
+		});
+		expect(() => parseArgs(["images", "/tmp/cache", ...images])).toThrow(UsageError);
+		expect(() => parseArgs(["/tmp/cache", "--image"])).toThrow(UsageError);
+	});
 });

@@ -28,6 +28,7 @@ import type {
 	SourceType,
 	XCFrameworkLibrary
 } from "../../shared/types";
+import { ImageChoiceError } from "../dyld-cache/extractor";
 import { parseFatHeader, parseMachOHeader } from "../parser/macho";
 import { readFileRange } from "../util/read-range";
 import { yieldToEventLoop } from "./binary-pipeline";
@@ -370,6 +371,16 @@ function binaryPlace(libraries: readonly XCFrameworkLibrary[], file: string, nam
 	return slicePlace(libraries, file);
 }
 
+/** An image can be new, or gone, but not missing from both versions. */
+function checkImages(sides: readonly LoadedSide[]): void {
+	const caches = sides.filter(({ result }) => result.overview.sourceType === "dyldcache");
+	const missing = (name: string) => caches.every(({ session }) => session.getUnknownImages().includes(name));
+	for (const name of sides.flatMap(({ session }) => session.getImages())) {
+		if (caches.length === 0) throw new Error("Neither file is a dyld_shared_cache with images to choose");
+		if (missing(name)) throw new ImageChoiceError(`Neither dyld_shared_cache has an image called "${name}"`);
+	}
+}
+
 async function loadSide(session: AnalysisSession): Promise<LoadedSide> {
 	await session.ensureComplete();
 	const result = session.getResult();
@@ -510,6 +521,7 @@ export async function diffSessions(
 	const sections = SECTION_NAMES.filter((section) => requested.includes(section));
 	const old = await loadSide(oldSession);
 	const next = await loadSide(newSession);
+	checkImages([old, next]);
 
 	const side = ({ result, binaries }: LoadedSide): PairingSide => ({
 		sourceType: result.overview.sourceType,

@@ -10,7 +10,13 @@
 
 import * as fs from "node:fs";
 import { version } from "../../package.json";
-import { AnalysisSession, diffSessions, sectionsForDiff } from "../main/analysis/orchestrator";
+import {
+	AnalysisSession,
+	diffSessions,
+	ImageChoiceError,
+	listCacheImages,
+	sectionsForDiff
+} from "../main/analysis/orchestrator";
 import { formatDiffLines } from "../main/export/diff-text";
 import { exportHeaderFolders } from "../main/export/header-folders";
 import { exportAnalysisChunks } from "../main/export/json";
@@ -34,10 +40,12 @@ export interface CliOptions {
 	file?: string;
 	/** Newer version to compare `file` with; set for the diff command only. */
 	newFile?: string;
-	command: "analyse" | "diff" | "headers";
+	command: "analyse" | "diff" | "headers" | "images";
 	format: OutputFormat;
 	sections?: SectionName[];
 	binary?: number;
+	/** What to open from a dyld_shared_cache. */
+	images: string[];
 	arch?: ArchPreference;
 	out?: string;
 	noClobber: boolean;
@@ -53,14 +61,17 @@ export class UsageError extends Error {}
 const USAGE = `Usage: appinspect <file-or-folder> [options]
        appinspect diff <old> <new> [options]
        appinspect headers <file-or-folder> --out <folder> [options]
+       appinspect images <dyld_shared_cache>
 
 Analyse an iOS/macOS binary (IPA, DEB, .app bundle, .xcframework, Mach-O, dylib, or
 static library), or scan a folder for binaries, static libraries and .deb packages.
+A dyld_shared_cache needs --image to say which of its libraries to open.
 With diff, compare two versions of one and print a summary. Accepts --json, --section,
---arch, --out, --no-clobber, --no-pretty and --quiet.
+--image, --arch, --out, --no-clobber, --no-pretty and --quiet.
 With headers, write Objective-C headers for every binary in it, with a folder for each.
-Accepts --binary, --arch, --no-clobber and --quiet.
-To analyse a file that is itself called diff or headers, write ./diff or ./headers.
+Accepts --binary, --image, --arch, --no-clobber and --quiet.
+With images, list the libraries in a dyld_shared_cache by install path.
+To analyse a file that is itself called like a command, write ./diff for example.
 
 Options:
   --json                Emit the full analysis (default), or the full diff, as JSON
@@ -70,6 +81,8 @@ Options:
                         overview|strings|headers|libraries|symbols|objc|swift|
                         entitlements|infoPlist|electron|hooks|security|files|size
   --binary <index>      Analyse a specific binary index instead of the main one
+  --image <name>        Open this library of a dyld_shared_cache (repeatable): its
+                        install path or the end of one, such as UIKitCore
   --arch <name>         Analyse a specific architecture slice of fat binaries:
                         ${ARCH_NAMES.join("|")}
   --out <path>          Write output to a file (overwrites if it exists; default:
@@ -87,16 +100,23 @@ Options:
 const INAPPLICABLE_OPTIONS: Record<CliOptions["command"], string[]> = {
 	analyse: [],
 	diff: ["--sarif", "--binary", "--fail-on"],
-	headers: ["--json", "--sarif", "--section", "--pretty", "--no-pretty", "--fail-on"]
+	headers: ["--json", "--sarif", "--section", "--pretty", "--no-pretty", "--fail-on"],
+	images: [
+		...["--json", "--sarif", "--section", "--pretty", "--no-pretty", "--fail-on"],
+		...["--binary", "--image", "--arch", "--out", "--no-clobber", "--quiet"]
+	]
 };
+
+const COMMANDS = Object.keys(INAPPLICABLE_OPTIONS) as CliOptions["command"][];
 
 /** Parse CLI arguments. Pure — throws UsageError on invalid input. */
 export function parseArgs(argv: string[]): CliOptions {
-	const command = argv[0] === "diff" || argv[0] === "headers" ? argv[0] : "analyse";
+	const command = COMMANDS.find((name) => name === argv[0] && name !== "analyse") ?? "analyse";
 	const isDiff = command === "diff";
 	const options: CliOptions = {
 		command,
 		format: isDiff ? "text" : "json",
+		images: [],
 		noClobber: false,
 		pretty: true,
 		failOn: "none",
@@ -148,6 +168,12 @@ export function parseArgs(argv: string[]): CliOptions {
 				options.binary = Number.parseInt(value, 10);
 				break;
 			}
+			case "--image": {
+				const value = argv[++i];
+				if (!value) throw new UsageError("--image requires a name");
+				options.images.push(value);
+				break;
+			}
 			case "--arch": {
 				const value = argv[++i];
 				const arch = value ? parseArch(value) : null;
@@ -191,6 +217,15 @@ export function parseArgs(argv: string[]): CliOptions {
 	return options;
 }
 
+/** Reports why there is no output. Returns the exit code. */
+function reportError(err: unknown, ...files: string[]): number {
+	process.stderr.write(`${printable(`error: ${errorMessage(err)}`)}\n`);
+	if (!(err instanceof ImageChoiceError)) return 1;
+	const lists = files.map((file) => `appinspect images ${JSON.stringify(file)}`).join(" or ");
+	process.stderr.write(`Pass --image <name> for each image to open. To list them: ${printable(lists)}\n`);
+	return 2;
+}
+
 /** Write the output where `options` say. Returns the exit code. */
 async function writeOutput(output: Iterable<string>, options: CliOptions): Promise<number> {
 	if (options.out) {
@@ -219,6 +254,8 @@ async function runDiff(
 	const open = async (file: string, label: string) => {
 		const session = new AnalysisSession();
 		if (options.sections) session.setRequestedSections(sectionsForDiff(options.sections));
+		// One of the versions may lack an image that the other has
+		session.setImages(options.images, { isLenient: true });
 		await session.analyseFile(file, (phase, percent) => progress(`${label}: ${phase}`, percent));
 		return session;
 	};
@@ -235,8 +272,7 @@ async function runDiff(
 			}
 		})();
 	} catch (err) {
-		process.stderr.write(`error: ${errorMessage(err)}\n`);
-		return 1;
+		return reportError(err, oldFile, newFile);
 	}
 	return writeOutput(output, options);
 }
@@ -244,12 +280,13 @@ async function runDiff(
 async function runHeaders(
 	file: string,
 	outputDir: string,
-	{ arch, binary }: CliOptions,
+	{ arch, binary, images }: CliOptions,
 	progress: (phase: string, percent: number) => void
 ): Promise<number> {
 	try {
 		const session = new AnalysisSession();
 		session.setRequestedSections(["objc"]);
+		session.setImages(images);
 		// With --binary, only that binary has to contain the --arch slice, not the main one.
 		if (arch && binary === undefined) session.setPreferredArch(arch);
 		await session.analyseFile(file, progress);
@@ -265,8 +302,7 @@ async function runHeaders(
 		process.stdout.write(`Wrote ${formatCount(total, "header")} to ${outputDir}\n`);
 		return total === 0 && folders.some(({ skipped }) => skipped) ? 1 : 0;
 	} catch (err) {
-		process.stderr.write(`error: ${errorMessage(err)}\n`);
-		return 1;
+		return reportError(err, file);
 	}
 }
 
@@ -311,6 +347,15 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 
+	if (options.command === "images") {
+		try {
+			const paths = listCacheImages(file).map((installPath) => `${printable(installPath)}\n`);
+			return await writeOutput(paths, options);
+		} catch (err) {
+			return reportError(err, file);
+		}
+	}
+
 	const progress = options.quiet
 		? () => {}
 		: (phase: string, percent: number) => process.stderr.write(`${printable(phase)} (${percent}%)\n`);
@@ -319,6 +364,7 @@ async function main(argv: string[]): Promise<number> {
 	if (options.command === "headers") return runHeaders(file, options.out!, options, progress);
 
 	const session = new AnalysisSession();
+	session.setImages(options.images);
 	// With --binary, only that binary has to contain the --arch slice, not the main one.
 	if (options.arch && options.binary === undefined) session.setPreferredArch(options.arch);
 	// JSON section filtering is applied after analysis, so only run the parsers
@@ -341,8 +387,7 @@ async function main(argv: string[]): Promise<number> {
 			);
 		}
 	} catch (err) {
-		process.stderr.write(`error: ${errorMessage(err)}\n`);
-		return 1;
+		return reportError(err, file);
 	}
 
 	// Also with --quiet: without this, a report that is missing something looks like a clean one

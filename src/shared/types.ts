@@ -3,7 +3,7 @@ import type { SectionName } from "./ipc-types";
 // ── Shared analysis data types for AppInspect ──
 
 /** What kind of input was loaded */
-export type SourceType = "ipa" | "macho" | "deb" | "app" | "xcframework" | "staticlib" | "folder";
+export type SourceType = "ipa" | "macho" | "deb" | "app" | "xcframework" | "staticlib" | "folder" | "dyldcache";
 
 /** One platform slice declared in an .xcframework's Info.plist (AvailableLibraries) */
 export interface XCFrameworkLibrary {

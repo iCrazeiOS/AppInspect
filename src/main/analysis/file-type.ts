@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import type { SourceType } from "../../shared/types";
+import { isDyldCacheMagic } from "../dyld-cache/cache-file";
 import { MACHO_MAGICS } from "../parser/macho";
 import { isStaticLibraryFile } from "../static-library/extractor";
 import { isXCFrameworkPath } from "../xcframework/discovery";
@@ -35,6 +36,8 @@ function sniffMagic(filePath: string): SourceType | null {
 		if (MACHO_MAGICS.has(magic) || MACHO_MAGICS.has(magicLE)) {
 			return isStaticLibraryFile(filePath) ? "staticlib" : "macho";
 		}
+
+		if (isDyldCacheMagic(buf)) return "dyldcache";
 
 		// IPA: ZIP file (PK\x03\x04)
 		if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {

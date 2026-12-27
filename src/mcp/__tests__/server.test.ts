@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { BASE, DEMO, writeCache } from "../../main/dyld-cache/__tests__/cache-fixture";
 import { buildObjectFile } from "../../main/parser/__tests__/fixtures";
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-mcp-"));
@@ -93,5 +94,34 @@ describe("diff_files", () => {
 
 		await call("diff_files", { oldPath: newPath, newPath });
 		expect((await call("get_overview", {})).filePath).toBe(oldPath);
+	});
+});
+
+describe("dyld_shared_cache", () => {
+	it("is analysed and compared by image, and an error says how to choose some", async () => {
+		const [old, next] = [
+			writeCache(path.join(root, "old"), "iOS 15, arm64e"),
+			writeCache(path.join(root, "new"), "iOS 27, arm64e")
+		];
+		for (const result of [
+			await call("analyse_file", { path: old }),
+			await call("analyse_file", { path: old, images: ["Nope"] }),
+			await call("diff_files", { oldPath: old, newPath: next })
+		]) {
+			expect(result.error).toContain("Pass images");
+			expect(result.error).toContain("list_cache_images");
+		}
+
+		expect(await call("list_cache_images", { path: old })).toMatchObject({ total: 2, images: [BASE, DEMO] });
+		expect(await call("list_cache_images", { path: old, filter: "demo" })).toMatchObject({ images: [DEMO] });
+
+		await call("analyse_file", { path: old, images: ["Demo"] });
+		expect((await call("get_section", { section: "objc" })).classes).toMatchObject([{ name: "Demo" }]);
+
+		// The classes are the same in both
+		for (const images of [["libbase.dylib", "Demo"], ["libbase.dylib"]]) {
+			const { binaries } = await call("diff_files", { oldPath: old, newPath: next, images });
+			expect(binaries).toMatchObject({ total: 0, unchanged: images.length });
+		}
 	});
 });
