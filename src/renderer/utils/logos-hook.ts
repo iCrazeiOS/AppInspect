@@ -5,6 +5,8 @@
  * renderer so they can be reused or tested independently.
  */
 
+import { declareVariable } from "../../shared/objc";
+
 // ── Method signature parsing helpers ──
 
 interface ParsedMethod {
@@ -181,7 +183,7 @@ export function generateLogosHook(className: string, parsed: ParsedMethod): stri
 		...(typedefs.length > 0 ? ["// Keep above the first %hook in the file", ...typedefs, ""] : []),
 		`%hook ${className}`,
 		`${prefix}(${retType})${decl} {`,
-		isVoid ? "    %orig;" : `    ${retType} orig = %orig;`,
+		isVoid ? "    %orig;" : `    ${declareVariable(retType, "orig")} = %orig;`,
 		`    NSLog(${logArgs.join(", ")});`,
 		...(isVoid ? [] : ["    return orig;"]),
 		"}",

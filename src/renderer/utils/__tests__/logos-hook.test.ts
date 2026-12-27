@@ -42,6 +42,14 @@ describe("generateLogosHook", () => {
 		expect(logLine("+(void)reset")).toBe('NSLog(@"+[Foo reset]");');
 	});
 
+	it("declares the return value according to its type", () => {
+		const declared = (type: string) =>
+			/^ {4}(.+) = %orig;$/m.exec(generateLogosHook("Foo", parseMethodSignature(`-(${type})bar`)!)!)![1];
+		expect(declared("NSString *")).toBe("NSString *orig");
+		expect(declared("char **")).toBe("char **orig");
+		expect(declared("void (*)(BOOL)")).toBe("void (*orig)(BOOL)");
+	});
+
 	it("logs objects with %@", () => {
 		const types = ["id", "NSString *", "ABCThing *", "_TtC3App3Bar *", "id<Bar>", "NSView<A, B> *"];
 		for (const type of [...types, "id /* block */", "void (^)(int, ABCThing *)", "void (^(^)(int))(BOOL)"]) {
@@ -50,7 +58,7 @@ describe("generateLogosHook", () => {
 	});
 
 	it("never logs a C pointer as an object", () => {
-		const types = ["struct CGPath *", "struct CGRect *", "BOOL *", "id *", "NSError * *", "SEL *", "Class *"];
+		const types = ["struct CGPath *", "struct CGRect *", "BOOL *", "id *", "NSError **", "SEL *", "Class *"];
 		for (const type of [
 			...types,
 			"void *",
@@ -86,7 +94,7 @@ describe("generateLogosHook", () => {
 	});
 
 	it("names anonymous structs above the hook", () => {
-		const type = "struct { _NSRange x0; id<A> x1; struct { NSString *x0; } x2; void * *x3[2]; }";
+		const type = "struct { _NSRange x0; id<A> x1; struct { NSString *x0; } x2; void **x3[2]; }";
 		const hook = generateLogosHook("Foo", parseMethodSignature(`-(${type})move:(id)arg0 to:(${type})arg1`)!)!;
 		const body = "struct { NSRange x0; void *x1; struct { void *x0; } x2; void *x3[2]; }";
 		expect(hook.match(/typedef .*/g)).toEqual([

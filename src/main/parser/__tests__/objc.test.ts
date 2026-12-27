@@ -932,7 +932,7 @@ describe("objc", () => {
 
 		it("tells pointers to structs from objects", () => {
 			expect(buildMethodSignature("a:b:c:", 'v@:r^{CGPath=}^^{CGRect={CGPoint=dd}}@"CGPath"')).toBe(
-				"-(void)a:(struct CGPath *)arg0 b:(struct CGRect * *)arg1 c:(CGPath *)arg2"
+				"-(void)a:(struct CGPath *)arg0 b:(struct CGRect **)arg1 c:(CGPath *)arg2"
 			);
 		});
 
@@ -1042,6 +1042,7 @@ describe("objc", () => {
 		it("places the name according to the type", () => {
 			expect(declare("i")).toBe("int v");
 			expect(declare('@"NSString"')).toBe("NSString *v");
+			expect(declare('^@"NSError"')).toBe("NSError **v");
 			expect(declare('@"<NSCopying><NSCoding>"')).toBe("id<NSCopying, NSCoding> v");
 			expect(declare('@"NSView<NSCopying><NSCoding>"')).toBe("NSView<NSCopying, NSCoding> *v");
 			expect(declare("[2[3i]]")).toBe("int v[2][3]");
