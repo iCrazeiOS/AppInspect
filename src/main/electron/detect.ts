@@ -250,7 +250,7 @@ function detect(appRoot: string, isMacOS: boolean): ElectronInfo | null {
 					info.sourceMaps.push(record.path);
 				} else if (lower.endsWith(".node")) info.nativeAddons.push(record.path);
 			}
-		}
+		} else info.asarError = parsed.error;
 	}
 
 	// Unpacked builds (e.g. VS Code-family apps) ship `Resources/app` instead of

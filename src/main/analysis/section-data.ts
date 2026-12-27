@@ -2,7 +2,7 @@
 
 import { entitlementsToObject } from "../../shared/entitlements";
 import type { SectionData, SectionName } from "../../shared/ipc-types";
-import type { AnalysisResult } from "../../shared/types";
+import type { AnalysisFailure, AnalysisResult } from "../../shared/types";
 
 type DataOf<S extends SectionName> = Extract<SectionData, { section: S }>["data"];
 
@@ -28,6 +28,11 @@ const READERS: {
 	files: ({ files }) => files,
 	size: ({ size }) => size
 };
+
+/** What could not be read of a section. */
+export function getSectionErrors({ errors }: AnalysisResult, section: SectionName): AnalysisFailure[] {
+	return errors.filter(({ sections }) => sections.includes(section));
+}
 
 export function getSectionData<S extends SectionName>(
 	result: AnalysisResult,

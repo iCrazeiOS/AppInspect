@@ -22,9 +22,13 @@ interface Options {
 	arch?: number;
 	encrypted?: boolean;
 	hidden?: string[];
+	errors?: AnalysisSummary["errors"];
 }
 
-function summary(filePath: string, { binaries = ["App"], arch = 1, encrypted, hidden = [] }: Options = {}) {
+function summary(
+	filePath: string,
+	{ binaries = ["App"], arch = 1, encrypted, hidden = [], errors = [] }: Options = {}
+) {
 	const { cputype, cpusubtype } = ARCHS[arch]!;
 	return {
 		overview: {
@@ -38,6 +42,7 @@ function summary(filePath: string, { binaries = ["App"], arch = 1, encrypted, hi
 		headers: { machO: {}, fatArchs: ARCHS, loadCommands: [] },
 		hooks: { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] },
 		electron: null,
+		errors,
 		availableSections: Object.fromEntries(SECTION_NAMES.map((name) => [name, !hidden.includes(name)]))
 	} as unknown as AnalysisSummary;
 }
@@ -253,6 +258,40 @@ describe("switching binary and architecture", () => {
 		openTabs()[0]!.click();
 		await settle();
 		expect([chosen("binary"), chosen("arch")]).toEqual(["1", "0"]);
+	});
+});
+
+describe("what could not be read", () => {
+	const failure = { message: "Symbols could not be read", detail: "Out of bounds", sections: ["symbols" as const] };
+
+	it("is said above the section it is for, and nowhere else", async () => {
+		results = { "/damaged": { errors: [failure] }, "/fine": {} };
+		await open("/damaged");
+		expect($("#failure-banner")).toBeNull();
+		await showSection("symbols");
+		expect($("#failure-banner").textContent).toContain("Symbols could not be read. Out of bounds");
+		await open("/fine");
+		await showSection("symbols");
+		expect($("#failure-banner")).toBeNull();
+	});
+
+	it("keeps an empty section listed, without claiming that the file has nothing of the kind", async () => {
+		const lost = { ...failure, sections: ["security" as const] };
+		results = { "/damaged": { errors: [lost], hidden: ["security", "swift"] } };
+		await open("/damaged");
+		expect(isShown('.tab-btn[data-tab="security"]')).toBe(true);
+		expect(isShown('.tab-btn[data-tab="swift"]')).toBe(false);
+		await showSection("security");
+		expect($("#tab-security").textContent).toContain("could not be read");
+	});
+
+	it("appears when the scan in the background fails", async () => {
+		results = { "/late": {} };
+		await open("/late");
+		await showSection("strings");
+		const errors = [{ ...failure, message: "Short strings could not be read", sections: ["strings" as const] }];
+		sendDeferred({ sessionId: "/late", phase: "", percent: 100, strings: [], sections: [], done: true, errors });
+		expect($("#failure-banner").textContent).toContain("Short strings could not be read");
 	});
 });
 

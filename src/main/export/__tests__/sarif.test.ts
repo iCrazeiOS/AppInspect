@@ -66,6 +66,7 @@ function makeResult(findings: SecurityFinding[]): AnalysisResult {
 		},
 		entitlements: [],
 		entitlementsRaw: null,
+		errors: [],
 		signing: null,
 		infoPlist: {},
 		security: { findings, hardening: HARDENING },

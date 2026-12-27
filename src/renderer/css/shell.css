@@ -389,7 +389,7 @@ body.platform-darwin .sidebar-header {
 
 /* ── Banners ── */
 .deferred-banner,
-.encryption-banner {
+.warning-banner {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -421,7 +421,7 @@ body.platform-darwin .sidebar-header {
   max-width: 280px;
 }
 
-.encryption-banner {
+.warning-banner {
   background-color: color-mix(in srgb, var(--yellow) 12%, transparent);
   color: var(--yellow);
 }

@@ -35,6 +35,7 @@ function result(parts: Partial<AnalysisResult> = {}): AnalysisResult {
 		objc: { classes: [], categories: [], protocols: [], protocolDetails: [] },
 		entitlements: [],
 		entitlementsRaw: null,
+		errors: [],
 		signing: null,
 		infoPlist: {},
 		electron: null,

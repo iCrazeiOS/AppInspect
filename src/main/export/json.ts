@@ -58,6 +58,8 @@ export function exportAnalysisChunks(
 			data[section] = result[section];
 			for (const companion of COMPANION_FIELDS[section] ?? []) data[companion] = result[companion];
 		}
+		const errors = result.errors.filter((failure) => failure.sections.some((name) => sections.includes(name)));
+		if (errors.length > 0) data.errors = errors;
 	}
 
 	const wrapper = {

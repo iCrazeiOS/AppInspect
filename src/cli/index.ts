@@ -345,6 +345,11 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 
+	// Also with --quiet: without this, a report that is missing something looks like a clean one
+	for (const { message, detail } of result.errors) {
+		process.stderr.write(`${printable(`warning: ${message}: ${detail}`)}\n`);
+	}
+
 	const output = function* (): Generator<string> {
 		if (options.format === "sarif") {
 			const sarif = exportSarif(result, session.getActiveBinaryPath() ?? undefined);

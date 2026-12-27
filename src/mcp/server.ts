@@ -21,7 +21,7 @@ import { z } from "zod";
 import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
-import { getSectionData } from "../main/analysis/section-data";
+import { getSectionData, getSectionErrors } from "../main/analysis/section-data";
 import { exportHeaderFolders } from "../main/export/header-folders";
 import { fingerprint } from "../main/util/fingerprint";
 import { isReallyInside } from "../main/util/safe-path";
@@ -231,7 +231,7 @@ server.registerTool(
 		const result = await session.analyseFile(path, noop);
 		sessions.set(path, session);
 		lastPath = path;
-		return ok(getSectionData(result, "overview"));
+		return ok({ ...getSectionData(result, "overview"), errors: result.errors });
 	}
 );
 
@@ -247,7 +247,7 @@ server.registerTool(
 	},
 	async ({ binary, path }) => {
 		const cached = await resolveResult(path, binary);
-		return ok(getSectionData(cached, "overview"));
+		return ok({ ...getSectionData(cached, "overview"), errors: cached.errors });
 	}
 );
 
@@ -255,7 +255,8 @@ server.registerTool(
 	"get_section",
 	{
 		description:
-			"Get detailed data for a specific analysis section. Use filter, offset, " +
+			"Get detailed data for a specific analysis section. When part of it could not be read, a second text " +
+			"block lists the errors, so an empty result is not proof that there is nothing. Use filter, offset, " +
 			"and limit for large sections (strings, symbols, objc, swift, libraries): they " +
 			"apply to every list in the section (e.g. objc classes, categories and " +
 			"protocols), and `totals` gives the matches per list, so raise offset until it " +
@@ -327,14 +328,19 @@ server.registerTool(
 		}
 		const cached = await resolveResult(path, binary);
 		const data = getSectionData(cached, section);
+		const errors = getSectionErrors(cached, section);
+		// Apart from the data, which is a list for some sections
+		const withErrors = (result: unknown) => ({
+			content: [...ok(result).content, ...(errors.length > 0 ? ok({ errors }).content : [])]
+		});
 
 		if (isPaginatedSection(section)) {
 			const page = buildPaginatedResult(data, section, filter, offset, limit, { names, namesOnly });
-			if (section !== "strings" || !references) return ok(page);
-			return ok(addStringUsers(page, await getSession(path).getStringReferences(binary)));
+			if (section !== "strings" || !references) return withErrors(page);
+			return withErrors(addStringUsers(page, await getSession(path).getStringReferences(binary)));
 		}
 
-		return ok(data);
+		return withErrors(data);
 	}
 );
 
@@ -578,7 +584,7 @@ server.registerTool(
 		const session = getSession(path);
 		const preference = resolveArch(arch);
 		const result = await session.analyseBinary(binaryIndex, noop, preference?.cpuType, preference?.cpuSubtype);
-		return ok(getSectionData(result, "overview"));
+		return ok({ ...getSectionData(result, "overview"), errors: result.errors });
 	}
 );
 

@@ -14,7 +14,7 @@ type Metadata = Awaited<ReturnType<AnalysisSession["readObjCMetadata"]>>;
 function metadata(classNames: string[], cryptid = 0): Metadata {
 	const classes = classNames.map((name) => ({ name, superclass: "NSObject", methods: [] }) as unknown as ObjCClass);
 	const encryptionInfo = { cryptoff: 0, cryptsize: 0, cryptid };
-	return { classes, categories: [], protocols: [], protocolDetails: [], encryptionInfo };
+	return { classes, categories: [], protocols: [], protocolDetails: [], encryptionInfo, errors: [] };
 }
 
 /** A session whose binaries hold this metadata, by index. */
@@ -41,7 +41,8 @@ describe("exportHeaderFolders", () => {
 				{ name: "Locked", binaryIndexes: [1] },
 				{ name: "Plain", binaryIndexes: [2] },
 				{ name: "Broken", binaryIndexes: [3] },
-				{ name: "libKit.a (ios-arm64)", binaryIndexes: [4, 5] }
+				{ name: "libKit.a (ios-arm64)", binaryIndexes: [4, 5] },
+				{ name: "Damaged", binaryIndexes: [6] }
 			],
 			[
 				metadata(["Login"]),
@@ -49,7 +50,8 @@ describe("exportHeaderFolders", () => {
 				metadata([]),
 				new Error("Not a Mach-O"),
 				metadata(["First"]),
-				metadata(["Second"])
+				metadata(["Second"]),
+				{ ...metadata([]), errors: [{ message: "Objective-C failed", detail: "", sections: ["objc"] }] }
 			]
 		);
 		expect(await exportHeaderFolders(session, out, () => {})).toEqual([
@@ -57,7 +59,8 @@ describe("exportHeaderFolders", () => {
 			{ name: "Locked", headers: 0, skipped: "encrypted" },
 			{ name: "Plain", headers: 0 },
 			{ name: "Broken", headers: 0, skipped: "Not a Mach-O" },
-			{ name: "libKit.a (ios-arm64)", folder: "libKit.a-ios-arm64", headers: 2 }
+			{ name: "libKit.a (ios-arm64)", folder: "libKit.a-ios-arm64", headers: 2 },
+			{ name: "Damaged", headers: 0, skipped: "Objective-C failed" }
 		]);
 		expect(fs.readdirSync(out).sort()).toEqual(["App", "libKit.a-ios-arm64"]);
 		expect(fs.readdirSync(path.join(out, "libKit.a-ios-arm64")).sort()).toEqual(["First.h", "Second.h"]);

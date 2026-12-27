@@ -34,8 +34,9 @@ function sanitizeBigInts<T>(obj: T): T {
 }
 
 function summarise(result: AnalysisResult): AnalysisSummary {
-	const { overview, headers, hooks, electron } = result;
-	return sanitizeBigInts({ overview, headers, hooks, electron, availableSections: sectionAvailability(result) });
+	const { overview, headers, hooks, electron, errors } = result;
+	const availableSections = sectionAvailability(result);
+	return sanitizeBigInts({ overview, headers, hooks, electron, errors, availableSections });
 }
 
 const sessions = new Map<string, AnalysisSession>();

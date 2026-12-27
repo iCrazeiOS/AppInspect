@@ -2,6 +2,7 @@
 
 import type { VersionDiff } from "./diff";
 import type {
+	AnalysisFailure,
 	AnalysisResult,
 	AppSettings,
 	AsarEntry,
@@ -33,8 +34,8 @@ import type {
  * The parts of a result the renderer keeps for each open file. Sections are fetched one at a
  * time through get-section-data, since a whole result can run to hundreds of megabytes.
  */
-export type AnalysisSummary = Pick<AnalysisResult, "overview" | "headers" | "hooks" | "electron"> & {
-	/** Whether each section has data in this result; false hides its sidebar tab. */
+export type AnalysisSummary = Pick<AnalysisResult, "overview" | "headers" | "hooks" | "electron" | "errors"> & {
+	/** Whether each section has data in this result; false hides its sidebar tab, unless it could not be read. */
 	availableSections: Record<SectionName, boolean>;
 };
 
@@ -365,4 +366,6 @@ export interface DeferredProgressPayload {
 	sections: SectionName[];
 	/** True once deferred background work has finished. */
 	done: boolean;
+	/** Everything that could not be read, once done. */
+	errors?: AnalysisFailure[];
 }

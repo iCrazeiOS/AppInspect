@@ -2,7 +2,7 @@
 
 import { errorMessage } from "../../shared/error";
 import type { AnalysisSummary, SectionData, SectionName } from "../../shared/ipc-types";
-import { buildLoading, closeDropdown } from "../components";
+import { buildEmptyState, buildLoading, closeDropdown } from "../components";
 import { showToast } from "../components/toast";
 import { activeFileTabId, type FileTabState, getActiveFileTab, getFileTab } from "../file-tabs";
 import { takePendingTarget } from "../navigation";
@@ -22,6 +22,7 @@ import { renderSize } from "../tabs/size";
 import { renderStrings } from "../tabs/strings";
 import { renderSwift } from "../tabs/swift";
 import { renderSymbols } from "../tabs/symbols";
+import { updateBanners } from "./banners";
 import {
 	beginStringsLoad,
 	endStringsLoad,
@@ -30,17 +31,22 @@ import {
 	updateDeferredBanner
 } from "./deferred-scan";
 import { tabButtons, tabContent, tabPanels } from "./elements";
-import { updateEncryptionBanner } from "./encryption-banner";
 import { restoreScroll, saveActiveScroll } from "./scroll-memory";
 
 // ── Which sections are listed ──
 const ALWAYS_SHOWN_TABS = new Set(["hex", "compare"]);
 
+/** Whether a section is empty because it could not be read, rather than because there is nothing of the kind. */
+function isUnreadable({ availableSections, errors }: AnalysisSummary, section: SectionName): boolean {
+	return !availableSections[section] && errors.some(({ sections }) => sections.includes(section));
+}
+
 export function updateTabsForResult(result: AnalysisSummary): void {
 	tabButtons.forEach((btn) => {
 		const tabId = btn.dataset.tab;
 		if (!tabId || ALWAYS_SHOWN_TABS.has(tabId)) return;
-		btn.classList.toggle("hidden", !result.availableSections[tabId as SectionName]);
+		const section = tabId as SectionName;
+		btn.classList.toggle("hidden", !result.availableSections[section] && !isUnreadable(result, section));
 	});
 }
 
@@ -89,11 +95,9 @@ export async function switchSectionTab(tabId: string): Promise<void> {
 		panel.classList.toggle("hidden", !isTarget);
 	});
 
-	// Re-show encryption banner on tab switch
-	if (tab?.isEncrypted) {
-		tab.encryptionBannerDismissed = false;
-		updateEncryptionBanner();
-	}
+	// Dismissing the encryption warning only lasts until the section changes
+	if (tab) tab.encryptionBannerDismissed = false;
+	updateBanners();
 
 	// Files may have been opened or closed since the tab was last shown
 	if (tab && tabId === "compare") refreshCompareFiles(tab.sessionId);
@@ -237,6 +241,11 @@ async function loadTabData(tabId: string): Promise<void> {
 }
 
 function renderSectionData(panel: HTMLElement, sectionData: SectionData, tab: FileTabState): void {
+	if (tab.analysisResult && isUnreadable(tab.analysisResult, sectionData.section)) {
+		// The banner above says why
+		panel.replaceChildren(buildEmptyState({ icon: "\u26A0", message: "Nothing to show: this could not be read." }));
+		return;
+	}
 	const sid = tab.sessionId;
 	const binCount = tab.analysisResult?.overview?.ipa?.binaries?.length ?? 1;
 	const currentBinary = tab.analysisResult?.overview?.ipa?.binaries?.[tab.currentBinaryIndex];

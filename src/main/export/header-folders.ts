@@ -60,9 +60,11 @@ export async function exportHeaderFolders(
 		let skipped: string | undefined;
 		for (const index of binaryIndexes) {
 			try {
-				const { classes, categories, protocols, protocolDetails, encryptionInfo } =
+				const { classes, categories, protocols, protocolDetails, encryptionInfo, errors } =
 					await session.readObjCMetadata(index);
 				if (encryptionInfo?.cryptid) skipped = "encrypted";
+				const failure = errors.find(({ sections }) => sections.includes("objc"));
+				if (failure) skipped = failure.message;
 				// Not spread into push(): there can be more than fit in a call
 				input.classes = input.classes.concat(classes);
 				input.categories = input.categories!.concat(categories);

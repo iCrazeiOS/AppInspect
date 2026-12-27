@@ -5,6 +5,7 @@ import { showToast } from "./components/toast";
 import { setTabLoading } from "./file-tab-bar";
 import { activeFileTabId, getActiveFileTab, getFileTab } from "./file-tabs";
 import { setGlobalState, setLoadingPhase, titlebarStatus } from "./shell/app-state";
+import { updateBanners } from "./shell/banners";
 import { updateDeferredBanner, updateDeferredScan, updateLoadingOverlays } from "./shell/deferred-scan";
 import "./shell/drag-drop";
 import "./shell/keyboard";
@@ -27,6 +28,7 @@ window.api.onDeferredProgress((data) => {
 	updateDeferredScan(data);
 	refreshIfDeferredDone(tab);
 	updateDeferredBanner();
+	updateBanners();
 	if (tab === getActiveFileTab()) updateLoadingOverlays(data.phase, data.percent);
 });
 

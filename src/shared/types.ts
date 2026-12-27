@@ -1,3 +1,5 @@
+import type { SectionName } from "./ipc-types";
+
 // ── Shared analysis data types for AppInspect ──
 
 /** What kind of input was loaded */
@@ -219,6 +221,15 @@ export interface StringEntry {
 	value: string;
 	sectionSource: string;
 	offset: number;
+}
+
+/** Something that could not be read, which leaves the sections it is for empty or incomplete. */
+export interface AnalysisFailure {
+	/** Says what, as a sentence without its full stop. */
+	message: string;
+	/** The error itself */
+	detail: string;
+	sections: SectionName[];
 }
 
 /** Which functions use each string of a binary. */
@@ -808,6 +819,8 @@ export interface ElectronInfo {
 	/** Unpacked app directory used when the bundle ships `Resources/app` instead of `app.asar`. */
 	appPath?: string;
 	asarSize?: number;
+	/** Why the archive could not be read. */
+	asarError?: string;
 	fileCount: number;
 	unpackedCount: number;
 	packageJson?: { [key: string]: PlistValue };
@@ -884,4 +897,6 @@ export interface AnalysisResult {
 		hardening: BinaryHardening;
 	};
 	files: FileEntry[];
+	/** What could not be read. Malformed entries within a table are skipped without being listed. */
+	errors: AnalysisFailure[];
 }

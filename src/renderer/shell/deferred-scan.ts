@@ -2,7 +2,7 @@
 
 import type { DeferredProgressPayload, SectionName } from "../../shared/ipc-types";
 import type { StringEntry } from "../../shared/types";
-import { getActiveFileTab } from "../file-tabs";
+import { getActiveFileTab, getFileTab } from "../file-tabs";
 import type { StringsView } from "../tabs/strings";
 import { $ } from "./elements";
 
@@ -67,7 +67,9 @@ function addStrings({ sessionId, strings }: DeferredProgressPayload): void {
 
 /** Take in an update of the scan. */
 export function updateDeferredScan(data: DeferredProgressPayload): void {
-	const { sessionId, phase, percent, done, sections } = data;
+	const { sessionId, phase, percent, done, sections, errors } = data;
+	const result = getFileTab(sessionId)?.analysisResult;
+	if (errors && result) result.errors = errors;
 	deferredStates.set(sessionId, { phase, percent, done, sections });
 	addStrings(data);
 }

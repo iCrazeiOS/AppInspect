@@ -108,7 +108,7 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 - **Types/interfaces:** PascalCase. Use `import type` for type-only imports
 - **Functions:** camelCase. **Constants:** UPPER_SNAKE_CASE
 - **Exports:** named exports, no default exports
-- **Error handling:** parsers with a hard-failure mode (input is either valid and fully parseable or not — `macho.ts`, `plist.ts`, `codesign.ts`) return the shared `Result<T>` from `src/main/parser/result.ts` (`{ ok, data } | { ok, error }`) and never throw for malformed-but-expected input. Collection extractors (`strings`, `symbols`, `load-commands`, `objc`, `chained-fixups`, `xrefs`) return partial data best-effort, skipping malformed entries — an empty result is meaningful, not a failure. Use try-catch with informative messages at boundaries
+- **Error handling:** parsers with a hard-failure mode (input is either valid and fully parseable or not — `macho.ts`, `plist.ts`, `codesign.ts`) return the shared `Result<T>` from `src/main/parser/result.ts` (`{ ok, data } | { ok, error }`) and never throw for malformed-but-expected input. Collection extractors (`strings`, `symbols`, `load-commands`, `objc`, `chained-fixups`, `xrefs`) return partial data best-effort, skipping malformed entries — an empty result is meaningful, not a failure. Use try-catch at boundaries, and record what failed with the sections it leaves incomplete (`fail` in `binary-pipeline.ts`, `fail`/`attempt` in `session.ts`): it ends up in `AnalysisResult.errors`, which the affected tab, the exports, the CLI and the MCP server show. Never swallow a failure that makes a section look empty
 - **BigInt:** used internally for addresses, converted to number/string before IPC serialisation (see `bigintReplacer` in `src/shared/json.ts`)
 - **Counts and units:** use the shared helpers in `src/shared/format.ts` (`formatCount()`, `plural()`, `formatSize()`) instead of hardcoding plurals or units — e.g. `plural(n, "source map")`, not `` `${n} source map${n === 1 ? "" : "s"}` `` or a fixed `"Source Maps (1)"`. Supply an explicit plural when the default `+s` is wrong (`plural(n, "Dependency", "Dependencies")`). UI labels use sentence case
 - **Linter:** Biome (see "Linting & Formatting" section)
@@ -171,6 +171,8 @@ Must work on macOS, Windows, and Linux.
 - macOS: traffic light buttons, `.app` bundle directory support in file picker
 - Windows: title bar overlay, PowerShell for IPA extraction
 - Linux: standard unzip
+
+Electron treats `.asar` files as folders and crashes on damaged ones, so wrap file access inside an opened bundle in `withoutAsar` (`src/main/util/no-asar.ts`). Tests run under Bun and do not catch this.
 
 Use `process.platform` checks when platform-specific behaviour is needed. Never assume Unix-only APIs.
 

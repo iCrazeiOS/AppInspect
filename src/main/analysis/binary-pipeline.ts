@@ -9,8 +9,10 @@
 import * as path from "node:path";
 import { type ArchPreference, archMatches, describeArchs, formatArch, selectSlice } from "../../shared/arch";
 import { errorMessage } from "../../shared/error";
+import type { SectionName } from "../../shared/ipc-types";
 import { isMacOSPlatform } from "../../shared/macho";
 import type {
+	AnalysisFailure,
 	AnalysisResult,
 	BinaryHardening,
 	BuildVersion,
@@ -107,7 +109,8 @@ export interface BinaryAnalysisResult {
 	size: SizeBreakdown;
 	/** Functions that use each string, by its offset; null when nothing needed to know. */
 	stringXrefs: Map<number, string[]> | null;
-	errors: string[];
+	/** What could not be read */
+	errors: AnalysisFailure[];
 	fatSliceOffset: number;
 	/** Byte length of the selected fat slice; undefined when it runs to the end of the file. */
 	fatSliceSize: number | undefined;
@@ -187,6 +190,20 @@ export async function analyseBinaryFileWithDeferred(
 	return runBinaryAnalysis(binaryPath, progressCallback, preferredCpuType, preferredCpuSubtype, options, true);
 }
 
+/** Everything that comes from the binary itself. */
+const BINARY_SECTIONS: SectionName[] = [
+	"overview",
+	"strings",
+	"headers",
+	"libraries",
+	"symbols",
+	"objc",
+	"swift",
+	"entitlements",
+	"security",
+	"size"
+];
+
 async function runBinaryAnalysis(
 	binaryPath: string,
 	progressCallback: ProgressCallback,
@@ -195,7 +212,12 @@ async function runBinaryAnalysis(
 	options: ScanOptions,
 	deferInlineStrings: boolean
 ): Promise<BinaryAnalysisOutcome> {
-	const errors: string[] = [];
+	const errors: AnalysisFailure[] = [];
+	const fail = (message: string, sections: SectionName[], err: unknown): void => {
+		// The security scan runs twice when inline strings come later
+		if (errors.some((failure) => failure.message === message)) return;
+		errors.push({ message, detail: errorMessage(err), sections });
+	};
 	let lastPhase = "Reading binary...";
 	const progress = (phase: string, percent: number): void => {
 		lastPhase = phase;
@@ -287,8 +309,7 @@ async function runBinaryAnalysis(
 	try {
 		({ buffer, isHeaderOnly } = readForFatHeader(binaryPath));
 	} catch (err) {
-		const msg = errorMessage(err);
-		errors.push(`Failed to read binary: ${msg}`);
+		fail("This binary could not be read", BINARY_SECTIONS, err);
 		return { result: result(), deferred: null };
 	}
 
@@ -342,7 +363,7 @@ async function runBinaryAnalysis(
 						)} not present; binary is ${formatArch(header.cputype, header.cpusubtype)}`;
 					}
 				} else {
-					errors.push(`Mach-O header parse: ${headerResult.error}`);
+					fail("This binary could not be read", BINARY_SECTIONS, headerResult.error);
 				}
 			}
 		} else {
@@ -358,12 +379,11 @@ async function runBinaryAnalysis(
 					)} not present; binary is ${formatArch(header.cputype, header.cpusubtype)}`;
 				}
 			} else {
-				errors.push(`Mach-O header parse: ${headerResult.error}`);
+				fail("This binary could not be read", BINARY_SECTIONS, headerResult.error);
 			}
 		}
 	} catch (err) {
-		const msg = errorMessage(err);
-		errors.push(`Header parse error: ${msg}`);
+		fail("This binary could not be read", BINARY_SECTIONS, err);
 	}
 
 	// An explicit architecture that does not exist is a caller error, not a
@@ -405,8 +425,7 @@ async function runBinaryAnalysis(
 			};
 		}
 	} catch (err) {
-		const msg = errorMessage(err);
-		errors.push(`Load commands parse error: ${msg}`);
+		fail("The load commands could not be read", BINARY_SECTIONS, err);
 	}
 
 	if (!lcResult) {
@@ -463,8 +482,7 @@ async function runBinaryAnalysis(
 			bindMap = buildClassicBindMap(buffer, lcResult.bindInfo, lcResult.segments, machoFile.is64Bit);
 		}
 	} catch (err) {
-		const msg = errorMessage(err);
-		errors.push(`Fixups error: ${msg}`);
+		fail("Pointers could not be resolved, so names may be missing", ["strings", "objc", "swift"], err);
 	}
 
 	// Flatten all sections for convenience
@@ -532,8 +550,7 @@ async function runBinaryAnalysis(
 					);
 			}
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`String extraction error: ${msg}`);
+			fail("Strings could not be read", ["strings", "security"], err);
 		}
 	}
 
@@ -570,8 +587,7 @@ async function runBinaryAnalysis(
 				}
 			}
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`Symbol table parse error: ${msg}`);
+			fail("The symbol table could not be read", ["symbols", "security"], err);
 		}
 	}
 
@@ -595,8 +611,7 @@ async function runBinaryAnalysis(
 			protocols = objcMeta.protocols;
 			protocolDetails = objcMeta.protocolDetails;
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`ObjC metadata error: ${msg}`);
+			fail("Objective-C metadata could not be read", ["objc"], err);
 		}
 
 		// Step 10b: Recover method selectors from the symbol table when the method
@@ -631,8 +646,7 @@ async function runBinaryAnalysis(
 				(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
 			);
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`Swift metadata error: ${msg}`);
+			fail("Swift metadata could not be read", ["swift"], err);
 		}
 	}
 
@@ -674,8 +688,7 @@ async function runBinaryAnalysis(
 				(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
 			);
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`Size breakdown error: ${msg}`);
+			fail("The size breakdown could not be worked out", ["size"], err);
 		}
 	}
 	// Give any method whose selector survived unresolved (shared-cache selector pool
@@ -709,7 +722,9 @@ async function runBinaryAnalysis(
 		progress("Parsing code signature...", 62);
 		await yieldToEventLoop();
 		const profileResult = parseMobileprovision(path.dirname(binaryPath));
-		if (profileResult && !profileResult.ok) errors.push(profileResult.error);
+		if (profileResult && !profileResult.ok) {
+			fail("The provisioning profile could not be read", ["entitlements"], profileResult.error);
+		}
 		const profile = profileResult?.ok ? profileResult.data : null;
 		const { filetype } = machoFile.header;
 		if (lcResult.codeSignatureInfo) {
@@ -728,7 +743,7 @@ async function runBinaryAnalysis(
 					teamId = csResult.data.codeDirectory.teamID;
 				}
 			} else {
-				errors.push(`Code signature parse error: ${csResult.error}`);
+				fail("The code signature could not be read", ["entitlements"], csResult.error);
 			}
 		} else {
 			signing = describeSigning(null, profile, filetype, buildVersion?.platform);
@@ -814,8 +829,7 @@ async function runBinaryAnalysis(
 
 			hardening = getBinaryHardening(hardeningInput);
 		} catch (err) {
-			const msg = errorMessage(err);
-			errors.push(`Security scan error: ${msg}`);
+			fail("The security scan failed", ["security"], err);
 		}
 
 		if (fatSliceOffset > 0) {
@@ -865,8 +879,7 @@ async function runBinaryAnalysis(
 					}
 				}
 			} catch (err) {
-				const msg = errorMessage(err);
-				errors.push(`Cross-reference analysis error: ${msg}`);
+				fail("The functions behind findings could not be looked up", ["security"], err);
 			}
 		}
 	};
@@ -888,8 +901,7 @@ async function runBinaryAnalysis(
 					funcStarts
 				);
 			} catch (err) {
-				const msg = errorMessage(err);
-				errors.push(`Hook target analysis error: ${msg}`);
+				fail("Hooked classes could not be looked up", ["hooks"], err);
 			}
 		}
 		hooks = detectHooks(symbols, classes, strings, codeHookedClasses);
@@ -947,9 +959,8 @@ async function runBinaryAnalysis(
 						);
 					} catch (err) {
 						// Everything else is already complete, so keep it
-						const msg = errorMessage(err);
-						errors.push(`String extraction error: ${msg}`);
-						console.error(`[AppInspect] Inline string scan failed: ${msg}`);
+						fail("Short Swift strings in code could not be read", ["strings", "security"], err);
+						console.error("[AppInspect] Inline string scan failed:", err);
 						return;
 					}
 					if (hits === null || cancelled) return;
@@ -1005,6 +1016,8 @@ export function buildAnalysisResult(
 		security?: AnalysisResult["security"];
 		files?: FileEntry[];
 		electron?: ElectronInfo | null;
+		/** What could not be read of the container */
+		errors?: AnalysisFailure[];
 	} = {}
 ): AnalysisResult {
 	const security = opts.security ?? br.security;
@@ -1034,6 +1047,7 @@ export function buildAnalysisResult(
 		hooks: opts.hooks ?? br.hooks,
 		size: br.size,
 		files: opts.files ?? [],
-		electron: opts.electron ?? null
+		electron: opts.electron ?? null,
+		errors: [...br.errors, ...(opts.errors ?? [])]
 	};
 }

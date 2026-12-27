@@ -73,6 +73,7 @@ function makeResult(infoPlist: { [key: string]: PlistValue } = {}, debVersion?: 
 		},
 		entitlements: [],
 		entitlementsRaw: null,
+		errors: [],
 		signing: null,
 		infoPlist,
 		security: { findings: [], hardening: HARDENING },

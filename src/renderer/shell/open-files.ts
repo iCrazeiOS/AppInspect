@@ -27,10 +27,10 @@ import { cleanupLibrariesSession } from "../tabs/libraries";
 import { renderOverview } from "../tabs/overview";
 import { cleanupSizeSession } from "../tabs/size";
 import { setGlobalState, setLoadingPhase, showError } from "./app-state";
+import { checkEncryptionBanner, updateBanners } from "./banners";
 import { analysedArchIndex, hideSelectors, showSelectors, updateBinarySwitchLoading } from "./binary-selectors";
 import { clearDeferredScan, updateDeferredBanner } from "./deferred-scan";
 import { $, tabButtons } from "./elements";
-import { checkEncryptionBanner, updateEncryptionBanner } from "./encryption-banner";
 import { updateExportVisibility } from "./export-menu";
 import { activatePanels, clearPanels, discardParkedPanels } from "./panels";
 import { restoreScroll, saveActiveScroll } from "./scroll-memory";
@@ -88,7 +88,7 @@ export function switchFileTab(sessionId: string): void {
 	// Drop anything left over from the outgoing tab: its spinners and encryption warning.
 	updateSectionTabLoading();
 	updateBinarySwitchLoading();
-	updateEncryptionBanner();
+	updateBanners();
 	updateDeferredBanner();
 }
 
@@ -119,7 +119,7 @@ export function closeFileTab(sessionId: string): void {
 			clearPanels();
 			hideFileControls();
 			setGlobalState("empty");
-			updateEncryptionBanner();
+			updateBanners();
 			updateBinarySwitchLoading();
 		}
 	} else {
@@ -162,7 +162,7 @@ export async function startAnalysis(filePath: string): Promise<void> {
 	// Drop anything left over from the outgoing tab: its spinners and encryption warning.
 	updateSectionTabLoading();
 	updateBinarySwitchLoading();
-	updateEncryptionBanner();
+	updateBanners();
 
 	setGlobalState("loading");
 	setLoadingPhase("Starting analysis\u2026", 0);
