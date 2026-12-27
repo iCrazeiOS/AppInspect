@@ -25,10 +25,13 @@ import {
 	buildEmptyState,
 	buildHint,
 	buildLoading,
+	type ContextMenuItem,
 	caret,
+	copyItems,
 	Dropdown,
 	FilterChips,
 	SearchBar,
+	showContextMenu,
 	type Tone,
 	toned,
 	VirtualList
@@ -36,7 +39,6 @@ import {
 import { showToast } from "../components/toast";
 import { getActiveFileTab, getFileTab, getOpenFileTabs } from "../file-tabs";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
-import { copyText } from "../utils/clipboard";
 import { type CompareFile, folderOf, pairWith } from "../utils/compare-files";
 import {
 	buildDiffView,
@@ -544,16 +546,25 @@ function renderRow(row: DiffRow): HTMLElement {
 	for (const text of Array.from(root.children)) {
 		if (text.matches(".cmp-name, .cmp-value, .cmp-text, .cmp-place")) setTitle(text as HTMLElement);
 	}
+	root.addEventListener("contextmenu", (event) => showContextMenu(event, rowMenu(row)));
 	return root;
 }
 
-function copyRow(row: DiffRow, target: HTMLElement): void {
-	if (row.type === "note") copyText(row.note.text);
-	else if (row.type === "detail") copyText(row.text);
-	else if (row.type === "item") {
-		const isValue = target.closest(".cmp-value") !== null && !row.item.oldNames;
-		const value = describeValue(row.section ?? "overview", row.item, Number.POSITIVE_INFINITY);
-		copyText(isValue && value ? value : row.item.name);
+/** What right-clicking a row can copy. */
+function rowMenu(row: DiffRow): ContextMenuItem[] {
+	switch (row.type) {
+		case "group":
+			return copyItems(["title", row.group.title]);
+		case "part":
+			return copyItems(["title", row.part.title]);
+		case "note":
+			return copyItems(["note", row.note.text]);
+		case "detail":
+			return copyItems(["text", row.text]);
+		case "item": {
+			const value = describeValue(row.section ?? "overview", row.item, Number.POSITIVE_INFINITY);
+			return copyItems(["name", row.item.name], ["value", row.item.oldNames ? undefined : value]);
+		}
 	}
 }
 
@@ -696,7 +707,6 @@ function drawDiff(state: CompareState, diff: VersionDiff): void {
 		role: "tree",
 		renderRow,
 		onActivate: toggle,
-		onDoubleClick: copyRow,
 		onKey: (key, row, index) => {
 			const isOpen = "isOpen" in row ? row.isOpen : undefined;
 			if (key === "ArrowRight") {

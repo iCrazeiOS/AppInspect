@@ -724,7 +724,7 @@ export class HexViewer {
 		const hasMatches = this.matches.length > 0;
 		for (const btn of this.matchNavBtns) btn.disabled = !hasMatches;
 		this.matchInfoEl.classList.toggle("sb-error", error !== undefined);
-		this.matchInfoEl.classList.toggle("copyable", hasMatches);
+		this.matchInfoEl.classList.toggle("hv-match-count--active", hasMatches);
 		if (error) this.matchInfoEl.textContent = error;
 		else if (hasMatches) this.matchInfoEl.textContent = `${this.currentMatchIndex + 1} / ${this.matches.length}`;
 		else this.matchInfoEl.textContent = this.searchInput.value.trim() ? "No matches" : "";

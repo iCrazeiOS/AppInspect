@@ -57,7 +57,7 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 | Button, icon button, full-width button | `buildButton` (`variant`: `accent` for a tab's main action, `icon`, `block`) |
 | Figures at the top of a tab | `buildStats` |
 | Box with a title | `buildCard`, in a `.card-grid` when there are several |
-| Label and value | `buildKV` (text values copy on double-click) |
+| Label and value | `buildKV` (text values copy from their context menu) |
 | Status, e.g. "Encrypted" / name, e.g. a class or flag | `buildBadge` / `buildTag`, `buildTagList` |
 | Pass or fail | `buildCheck` |
 | Switch between views or sort orders | `Segmented` |

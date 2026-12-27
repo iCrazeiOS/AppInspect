@@ -8,9 +8,3 @@ export function copyText(text: string, label = "Copied to clipboard"): void {
 		.then(() => showToast(label, "info"))
 		.catch(() => showToast("Copy failed", "error"));
 }
-
-export function makeCopyable(el: HTMLElement, getText: () => string, label?: string): void {
-	el.classList.add("copyable");
-	el.title = "Double-click to copy";
-	el.addEventListener("dblclick", () => copyText(getText(), label));
-}

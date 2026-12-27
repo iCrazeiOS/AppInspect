@@ -13,8 +13,6 @@ interface VirtualListOptions<T> {
 	onActivate?: (row: T, index: number) => void;
 	/** The keyboard moved the selection. */
 	onMove?: (row: T) => void;
-	/** The second click of a double click, after both have activated the row. */
-	onDoubleClick?: (row: T, target: HTMLElement) => void;
 	/** Keys the list does not use itself, while a row is selected. */
 	onKey?: (key: string, row: T, index: number) => boolean;
 }
@@ -118,7 +116,6 @@ export class VirtualList<T> {
 		this.selectedIndex = index;
 		this.render();
 		this.options.onActivate?.(row, index);
-		if (event.detail === 2) this.options.onDoubleClick?.(row, target);
 	}
 
 	private handleKey(event: KeyboardEvent): void {

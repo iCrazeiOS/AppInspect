@@ -125,16 +125,6 @@ html, body {
   }
 }
 
-.copyable {
-  cursor: pointer;
-  border-radius: 3px;
-  transition: background-color 100ms ease;
-}
-
-.copyable:hover {
-  background-color: var(--selected);
-}
-
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

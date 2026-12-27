@@ -33,7 +33,6 @@ import {
 	type Tone,
 	TypeList
 } from "../components";
-import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import { countTitle, formatCount, formatSize, plural } from "../utils/format";
 
@@ -133,13 +132,15 @@ function buildKindTag(kind: SwiftTypeKind | "protocol"): HTMLElement {
 	return tag;
 }
 
-/** An address that a click copies. */
-function buildAddress(address: string, title = "Copy address"): HTMLElement {
-	const button = el("button", "link", address);
-	button.type = "button";
-	button.title = title;
-	button.addEventListener("click", () => copyText(address, "Copied address"));
-	return button;
+/** An address that copies from its context menu. */
+function buildAddress(address: string, what = "address"): HTMLElement {
+	const value = el("span", "swift-address", address);
+	value.title = `Right-click to copy ${what}`;
+	value.addEventListener("contextmenu", (event) => {
+		event.stopPropagation();
+		showContextMenu(event, copyItems([what, address]));
+	});
+	return value;
 }
 
 interface RowOptions {
@@ -151,12 +152,10 @@ interface RowOptions {
 	tags?: (string | false | undefined)[];
 	/** Lines of the tooltip. */
 	tooltip: (string | undefined)[];
-	/** Copied with a double click. */
-	copy?: string;
 	menu?: ContextMenuItem[];
 }
 
-function buildRow({ index, address, name, type, tags = [], tooltip, copy, menu }: RowOptions): HTMLElement {
+function buildRow({ index, address, name, type, tags = [], tooltip, menu }: RowOptions): HTMLElement {
 	const row = el("div", "swift-row mono");
 	if (index !== undefined) row.appendChild(el("span", "note", index));
 	if (address) row.appendChild(address);
@@ -164,7 +163,6 @@ function buildRow({ index, address, name, type, tags = [], tooltip, copy, menu }
 	if (type !== undefined) row.appendChild(el("span", "swift-row-type", type));
 	row.append(...tags.flatMap((tag) => (tag ? [buildTag(tag)] : [])));
 	row.title = tooltip.filter(Boolean).join("\n");
-	if (copy) row.addEventListener("dblclick", () => copyText(copy));
 	if (menu) row.addEventListener("contextmenu", (event) => showContextMenu(event, menu));
 	return row;
 }
@@ -176,7 +174,6 @@ function buildFieldRow(field: SwiftField): HTMLElement {
 		type: type ?? "",
 		tags: [indirect && "indirect"],
 		tooltip: [fieldDeclaration(field)],
-		copy: fieldDeclaration(field),
 		menu: copyItems(
 			["name", name],
 			["type", type],
@@ -205,7 +202,6 @@ function buildMethodRow(type: SwiftType, method: SwiftMethod): HTMLElement {
 			method.dynamic && "dynamic"
 		],
 		tooltip: [name, address, symbol],
-		copy: `${address}  ${name}`,
 		menu: [...copyNameItems(type.fullName, name), ...copyItems(["address", address], ["symbol", symbol])]
 	});
 }
@@ -215,11 +211,10 @@ function buildRequirementRow(protocol: SwiftProtocol, requirement: SwiftProtocol
 	const label = name ?? `requirement ${index}`;
 	return buildRow({
 		index: `[${index}]`,
-		address: address ? buildAddress(address, "Default implementation \u2014 click to copy") : undefined,
+		address: address ? buildAddress(address, "default implementation") : undefined,
 		name: shortMemberName(protocol.fullName, label),
 		tags: [kindLabel(kind), requirement.instance && "instance", requirement.async && "async"],
 		tooltip: [label, address, symbol],
-		copy: [address, name].filter(Boolean).join("  "),
 		menu: [...copyNameItems(protocol.fullName, name), ...copyItems(["address", address], ["symbol", symbol])]
 	});
 }
@@ -232,7 +227,6 @@ function buildWitnessRow(entry: SwiftWitnessEntry, protocolName: string): HTMLEl
 		name: witnessDisplayName(entry, protocolName),
 		tags: [kind && kindLabel(kind), mangledName && "mangled name", relative && "relative"],
 		tooltip: [name ?? "(unnamed)", address ?? "external", symbol],
-		copy: [address, symbol ?? name].filter(Boolean).join("  "),
 		menu: copyItems(["name", name], ["address", address], ["symbol", symbol])
 	});
 }
@@ -557,7 +551,7 @@ export function renderSwift(
 		const items = Object.entries(addresses).flatMap(([what, address]) => {
 			if (!address) return [];
 			const item = el("span", "note mono", `${what} `);
-			item.appendChild(buildAddress(address, `Copy ${what} address`));
+			item.appendChild(buildAddress(address, `${what} address`));
 			return [item];
 		});
 		if (items.length === 0) return [];

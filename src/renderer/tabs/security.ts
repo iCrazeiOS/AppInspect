@@ -10,15 +10,16 @@ import {
 	buildCheck,
 	buildHint,
 	buildTag,
+	copyItems,
 	FilterChips,
 	SearchBar,
+	showContextMenu,
 	type Tone,
 	toned
 } from "../components";
 import { type NavigationTarget, navigateTo } from "../navigation";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
 import { getTabState, setTabState } from "../tab-state";
-import { copyText, makeCopyable } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
@@ -67,8 +68,8 @@ function openLabel({ sectionTab }: NavigationTarget): string {
 
 /**
  * Render one finding reference. Navigable references are real buttons so
- * Enter/Space work; a single click navigates and ⌥-click copies. Non-navigable
- * references keep the existing double-click copy affordance.
+ * Enter/Space work and a click navigates. Every reference copies from its
+ * context menu.
  */
 function buildReference(
 	sessionId: string,
@@ -79,33 +80,32 @@ function buildReference(
 ): HTMLElement {
 	const row = el("div", "tag-list");
 	if (label) row.appendChild(el("span", "note", label));
+	const copyMenu = (event: MouseEvent): void => showContextMenu(event, copyItems(["reference", copy]));
 
 	if (!target) {
 		const tag = buildTag(text);
-		makeCopyable(tag, () => copy);
+		tag.addEventListener("contextmenu", copyMenu);
 		row.appendChild(tag);
 		return row;
 	}
 
 	const link = el("button", toned("tag", "accent"), text);
 	link.type = "button";
-	link.title = `${openLabel(target)} \u00B7 \u2325-click to copy`;
+	link.title = openLabel(target);
 	// A button click fires for Enter/Space too, so keyboard users navigate.
-	link.addEventListener("click", (event) => {
-		if (event.altKey) copyText(copy);
-		else navigateTo(sessionId, target);
-	});
+	link.addEventListener("click", () => navigateTo(sessionId, target));
+	link.addEventListener("contextmenu", copyMenu);
 	row.appendChild(link);
 	return row;
 }
 
-/** A finding's evidence: expandable if long, always copyable. */
+/** A finding's evidence: expandable if long, copyable from its context menu. */
 function buildEvidence(evidence: string): HTMLElement {
 	const root = el("div", "sec-evidence mono");
 	const collapsed = `${evidence.slice(0, EVIDENCE_COLLAPSED_LEN)}\u2026`;
 	const isLong = evidence.length > EVIDENCE_COLLAPSED_LEN;
 	const text = el("span", undefined, isLong ? collapsed : evidence);
-	makeCopyable(text, () => evidence);
+	text.addEventListener("contextmenu", (event) => showContextMenu(event, copyItems(["evidence", evidence])));
 	root.appendChild(text);
 
 	if (isLong) {
@@ -137,7 +137,7 @@ function buildFinding(finding: SecurityFinding, sessionId: string, refCtx: Secur
 	if (evidence) {
 		card.appendChild(buildEvidence(evidence));
 		// Weak/unsafe API symbols and Electron fuses are navigable from
-		// the evidence too, but the evidence text itself stays copyable.
+		// the evidence too, but the evidence text itself copies from its context menu.
 		if (targets.evidence) addReference("", openLabel(targets.evidence), targets.evidence, evidence);
 	}
 	if (functionName) addReference("Referenced in:", functionName, targets.functionName);

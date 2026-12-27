@@ -3,9 +3,18 @@
  */
 
 import type { PlistValue } from "../../shared/types";
-import { buildCard, buildEmptyState, buildKV, buildTag, buildTagList, JsonTree, SearchBar } from "../components";
+import {
+	buildCard,
+	buildEmptyState,
+	buildKV,
+	buildTag,
+	buildTagList,
+	copyItems,
+	JsonTree,
+	SearchBar,
+	showContextMenu
+} from "../components";
 import { getSearchState, registerSearchBar, saveSearchState } from "../search-state";
-import { makeCopyable } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
@@ -184,7 +193,7 @@ export function renderPlist(container: HTMLElement, plist: Record<string, PlistV
 			const tags = items.map((text, index) => {
 				const tag = buildTag(text, isWarning ? "yellow" : "accent");
 				if (titles) tag.title = titles[index]!;
-				else makeCopyable(tag, () => text);
+				tag.addEventListener("contextmenu", (event) => showContextMenu(event, copyItems(["value", text])));
 				return tag;
 			});
 			return buildKV(label, buildTagList(...tags));

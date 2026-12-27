@@ -1,7 +1,7 @@
 /** Builders for the small elements that every tab is made of. Styled in index.css. */
 
-import { makeCopyable } from "../utils/clipboard";
 import { el } from "../utils/dom";
+import { copyItems, showContextMenu } from "./context-menu";
 
 /** Sets a colour; without one an element is grey, or the accent colour when active. */
 export type Tone = "accent" | "green" | "red" | "yellow" | "orange" | "purple";
@@ -31,14 +31,15 @@ export function buildCard(title: string, ...children: HTMLElement[]): HTMLElemen
 	return card;
 }
 
-/** A labelled value in a card. Text can be copied with a double click. */
+/** A labelled value in a card. Right-click to copy the value. */
 export function buildKV(label: string, value: string | HTMLElement): HTMLElement {
 	const row = el("div", "kv");
 	row.appendChild(el("span", "kv-label", label));
 	if (typeof value === "string") {
-		const valueEl = el("span", "kv-value", value);
-		if (value !== "N/A") makeCopyable(valueEl, () => value);
-		row.appendChild(valueEl);
+		row.appendChild(el("span", "kv-value", value));
+		if (value !== "N/A") {
+			row.addEventListener("contextmenu", (event) => showContextMenu(event, copyItems(["value", value])));
+		}
 	} else {
 		row.appendChild(value);
 	}

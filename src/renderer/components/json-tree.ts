@@ -3,8 +3,8 @@
  */
 
 import { getTabState, setTabState } from "../tab-state";
-import { makeCopyable } from "../utils/clipboard";
 import { el } from "../utils/dom";
+import { copyItems, showContextMenu } from "./context-menu";
 import { caret } from "./elements";
 
 /** Persistence handle so a tree's expanded nodes survive a re-render. */
@@ -121,7 +121,9 @@ export class JsonTree {
 			});
 		} else {
 			append(`jt-${value == null ? "null" : typeof value}`, this.formatValue(value), String(value));
-			makeCopyable(line, () => String(value));
+			line.addEventListener("contextmenu", (event) =>
+				showContextMenu(event, copyItems(["value", String(value)]))
+			);
 		}
 
 		if (isMatch) this.matchCount++;

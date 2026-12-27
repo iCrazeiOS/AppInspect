@@ -3,9 +3,9 @@
  * columns of plain text over a VirtualList.
  */
 
-import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import { loadWidths, saveWidths } from "../utils/layout-store";
+import { copyItems, showContextMenu } from "./context-menu";
 import { VirtualList } from "./virtual-list";
 
 export interface Column {
@@ -49,11 +49,7 @@ export class DataTable {
 	constructor() {
 		this.list = new VirtualList<TableRow>({
 			role: "listbox",
-			renderRow: (row) => this.renderRow(row),
-			onDoubleClick: (_row, target) => {
-				const cell = target.closest(".dt-cell");
-				if (cell) copyText(cell.textContent ?? "");
-			}
+			renderRow: (row) => this.renderRow(row)
 		});
 		this.element.append(this.header, this.list.element);
 	}
@@ -111,6 +107,11 @@ export class DataTable {
 			const cell = el("div", "dt-cell", text);
 			cell.title = text;
 			applyWidth(cell, col);
+			if (text) {
+				cell.addEventListener("contextmenu", (event) =>
+					showContextMenu(event, copyItems([col.label.toLowerCase(), text]))
+				);
+			}
 			rowEl.appendChild(cell);
 		}
 		return rowEl;

@@ -8,6 +8,16 @@
   text-align: center;
 }
 
+.hv-match-count--active {
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color 100ms ease;
+}
+
+.hv-match-count--active:hover {
+  background-color: var(--selected);
+}
+
 .hv-match-jump {
   width: 60px;
   height: 20px;

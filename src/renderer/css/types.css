@@ -219,6 +219,10 @@
   color: var(--accent);
 }
 
+.swift-address {
+  color: var(--accent);
+}
+
 .swift-row--deleted .swift-row-name {
   color: var(--text-muted);
   font-style: italic;
