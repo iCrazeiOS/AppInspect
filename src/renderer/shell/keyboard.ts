@@ -2,7 +2,7 @@
 
 import { activeFileTabId, getActiveFileTab, getOpenFileTabs } from "../file-tabs";
 import { getSearchBar } from "../search-state";
-import { archSelect, archSelector, binarySelect, binarySelector } from "./binary-selectors";
+import { archSelect, archSelector, binarySelect, binarySelector, chooseImagesButton } from "./binary-selectors";
 import { $, sidebarFooter, tabButtons } from "./elements";
 import { closeFileTab, openFile, switchFileTab } from "./open-files";
 import { focusTabContent, focusWhenRendered, switchSectionTab } from "./section-tabs";
@@ -85,6 +85,7 @@ function jumpToSectionTab(index: number): void {
 function getSidebarFocusables(): HTMLElement[] {
 	const items: HTMLElement[] = [];
 	if (!binarySelector.classList.contains("hidden")) items.push(binarySelect.trigger);
+	if (!chooseImagesButton.classList.contains("hidden")) items.push(chooseImagesButton);
 	if (!archSelector.classList.contains("hidden")) items.push(archSelect.trigger);
 	tabButtons.forEach((btn) => {
 		if (!btn.classList.contains("hidden")) items.push(btn);

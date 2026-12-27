@@ -18,6 +18,8 @@ const ARCHS = [
 ];
 
 interface Options {
+	/** What a dyld_shared_cache offers. */
+	images?: string[];
 	binaries?: string[];
 	arch?: number;
 	encrypted?: boolean;
@@ -27,17 +29,21 @@ interface Options {
 
 function summary(
 	filePath: string,
-	{ binaries = ["App"], arch = 1, encrypted, hidden = [], errors = [] }: Options = {}
+	{ images, binaries = images ?? ["App"], arch = 1, encrypted, hidden = [], errors = [] }: Options = {}
 ) {
 	const { cputype, cpusubtype } = ARCHS[arch]!;
 	return {
 		overview: {
-			sourceType: "app",
+			sourceType: images ? "dyldcache" : "app",
 			filePath,
 			header: { cputype, cpusubtype, filetype: 2 },
 			fatArchs: ARCHS,
 			hardening: { pie: true, arc: true, stackCanaries: true, encrypted: encrypted === true, stripped: true },
-			ipa: { appName: "App", binaries: binaries.map((name) => ({ name, path: name, type: "main", size: 10 })) }
+			ipa: {
+				appName: "App",
+				bundlePath: "",
+				binaries: binaries.map((name) => ({ name, path: name, type: "main", size: 10 }))
+			}
 		},
 		headers: { machO: {}, fatArchs: ARCHS, loadCommands: [] },
 		hooks: { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] },
@@ -55,10 +61,12 @@ let sendDeferred: (data: DeferredProgressPayload) => void;
 let nextFile = "";
 
 const api = {
-	analyseFile: async (file) => {
+	listCacheImages: async (file) => (results[file] as Options).images ?? null,
+	analyseFile: async (file, images) => {
 		const options = results[file];
 		if (options instanceof Error) return null;
-		return { sessionId: file, result: summary(file, options) };
+		if (images) calls.push(["analyseFile", file, images]);
+		return { sessionId: file, result: summary(file, images ? { ...options, images } : options) };
 	},
 	analyseBinary: async (...args) => {
 		calls.push(["analyseBinary", ...args]);
@@ -187,6 +195,58 @@ describe("opening and closing files", () => {
 		expect(isShown("#tab-strings")).toBe(true);
 		expect($("#tab-strings").childElementCount).toBeGreaterThan(0);
 		expect(calls.filter(([, , section]) => section === "strings")).toHaveLength(1);
+	});
+});
+
+describe("choosing images of a dyld_shared_cache", () => {
+	const button = (label: string) =>
+		Array.from(document.querySelectorAll<HTMLButtonElement>("dialog .btn")).find((b) => b.textContent === label)!;
+	const row = (image: string) => $(`.image-picker-row[title="${image}"]`);
+	const analysed = () => calls.filter(([name]) => name === "analyseFile").map(([, , images]) => images);
+
+	beforeEach(() => {
+		results["/cache"] = { images: ["/usr/lib/a", "/usr/lib/b", "/usr/lib/c"] };
+	});
+
+	it("opens those chosen, and others later", async () => {
+		await open("/cache");
+		expect(analysed()).toEqual([]);
+		expect(button("Open").disabled).toBe(true);
+		row("/usr/lib/c").click();
+		row("/usr/lib/a").click();
+		button("Open 2 images").click();
+		await settle();
+		expect(analysed()).toEqual([["/usr/lib/a", "/usr/lib/c"]]);
+		expect([isShown("#tab-content"), isShown("#btn-choose-images")]).toEqual([true, true]);
+
+		$("#btn-choose-images").click();
+		await settle();
+		row("/usr/lib/a").click();
+		button("Open 1 image").click();
+		await settle();
+		expect(analysed()[1]).toEqual(["/usr/lib/c"]);
+		expect(openTabs()).toHaveLength(1);
+
+		await open("/b");
+		expect(isShown("#btn-choose-images")).toBe(false);
+	});
+
+	it("closes the tab again when cancelled, but not one with images", async () => {
+		await open("/cache");
+		button("Cancel").click();
+		await settle();
+		expect([openTabs().length, isShown("#empty-state")]).toEqual([0, true]);
+
+		await open("/cache");
+		row("/usr/lib/b").click();
+		button("Open 1 image").click();
+		await settle();
+		$("#btn-choose-images").click();
+		await settle();
+		button("Cancel").click();
+		await settle();
+		expect(analysed()).toEqual([["/usr/lib/b"]]);
+		expect(openTabs()).toHaveLength(1);
 	});
 });
 

@@ -3,7 +3,9 @@ import type { DeferredProgressPayload, SearchableSection, SectionName } from "..
 import type { AppSettings } from "../shared/types";
 
 contextBridge.exposeInMainWorld("api", {
-	analyseFile: (filePath: string) => ipcRenderer.invoke("analyse-file", { path: filePath }),
+	listCacheImages: (filePath: string) => ipcRenderer.invoke("list-cache-images", { path: filePath }),
+	analyseFile: (filePath: string, images?: string[]) =>
+		ipcRenderer.invoke("analyse-file", { path: filePath, images }),
 	analyseBinary: (sessionId: string, binaryIndex: number, cpuType?: number, cpuSubtype?: number) =>
 		ipcRenderer.invoke("analyse-binary", { sessionId, binaryIndex, cpuType, cpuSubtype }),
 	getSectionData: (sessionId: string, section: SectionName) =>

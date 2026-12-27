@@ -20,7 +20,9 @@ import type {
 } from "../shared/ipc-types";
 
 export interface AppInspectAPI {
-	analyseFile(filePath: string): Promise<{ sessionId: string; result: AnalysisSummary } | null>;
+	/** Null when it is not a dyld_shared_cache, or could not be read. */
+	listCacheImages(filePath: string): Promise<string[] | null>;
+	analyseFile(filePath: string, images?: string[]): Promise<{ sessionId: string; result: AnalysisSummary } | null>;
 	analyseBinary(
 		sessionId: string,
 		binaryIndex: number,

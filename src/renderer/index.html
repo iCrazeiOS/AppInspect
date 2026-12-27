@@ -55,6 +55,8 @@
             <label for="binary-dropdown-trigger" class="heading">Binary</label>
             <select id="binary-dropdown" hidden></select>
           </div>
+          <!-- Hidden unless the file is a dyld_shared_cache -->
+          <button id="btn-choose-images" class="btn btn--block hidden">Choose images</button>
           <!-- Architecture selector (hidden until fat binary) -->
           <div id="arch-selector" class="binary-selector hidden">
             <label for="arch-dropdown-trigger" class="heading">Architecture</label>
@@ -119,7 +121,7 @@
 
         <!-- Empty state -->
         <div id="empty-state" class="empty start-screen">
-          <p class="empty-message">Open or drop an IPA, .app bundle, DEB, Mach-O binary, static library, or folder to begin analysis</p>
+          <p class="empty-message">Open or drop an IPA, .app bundle, DEB, Mach-O binary, static library, dyld_shared_cache, or folder to begin analysis</p>
           <div class="toolbar">
             <button id="btn-open-ipa-empty" class="btn btn--accent">Open file</button>
             <button id="btn-open-folder-empty" class="btn btn--accent">Open folder</button>

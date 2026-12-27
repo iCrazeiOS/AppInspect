@@ -229,6 +229,19 @@ function buildSourceCards(data: OverviewData): HTMLElement[] {
 				)
 			];
 		}
+		case "dyldcache":
+			return [
+				buildCard(
+					"Shared cache",
+					...buildRows({
+						"File name": fileName,
+						[plural(binaries.length, "Open image")]: String(binaries.length),
+						...imageRows,
+						...platformRow,
+						[minOSLabel]: minOS
+					})
+				)
+			];
 		case "folder":
 			return [
 				buildCard(

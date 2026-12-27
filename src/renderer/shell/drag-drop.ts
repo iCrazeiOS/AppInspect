@@ -51,7 +51,7 @@ document.addEventListener("drop", async (e: DragEvent) => {
 	const supported = await window.api.isSupportedFile(filePath);
 	if (!supported) {
 		showToast(
-			"Unsupported file type. Supported: IPA, .app, .xcframework, DEB, dylib, Mach-O, static library (.a), folder",
+			"Unsupported file type. Supported: IPA, .app, .xcframework, DEB, dylib, Mach-O, static library (.a), dyld_shared_cache, folder",
 			"warning"
 		);
 		return;

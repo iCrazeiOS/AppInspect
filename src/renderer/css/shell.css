@@ -356,6 +356,59 @@ body.platform-darwin .sidebar-header {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── Image picker ── */
+.image-picker {
+  width: min(720px, 90vw);
+  height: min(640px, 85vh);
+  margin: auto;
+  padding: var(--space-l);
+  background-color: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.image-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.image-picker::backdrop {
+  background-color: rgba(13, 17, 23, 0.75);
+}
+
+.image-picker h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.image-picker .vl-scroll {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.image-picker-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  padding: 0 var(--space-s);
+  cursor: pointer;
+}
+
+.image-picker-row input {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  pointer-events: none;
+}
+
+.image-picker-row .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Tab content ── */
 .tab-content {
   position: relative;

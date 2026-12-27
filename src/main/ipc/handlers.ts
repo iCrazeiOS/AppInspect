@@ -15,7 +15,13 @@ import type { AnalysisSummary, InvokeChannelMap, SectionData } from "../../share
 import { bigintReplacer } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 import { clearCache, getCacheInfo } from "../analysis/cache";
-import { AnalysisSession, Comparisons, isSupportedFile } from "../analysis/orchestrator";
+import {
+	AnalysisSession,
+	Comparisons,
+	detectFileType,
+	isSupportedFile,
+	listCacheImages
+} from "../analysis/orchestrator";
 import { sectionAvailability } from "../analysis/section-availability";
 import { getSectionData } from "../analysis/section-data";
 import { writeHeaders } from "../export/header-folders";
@@ -157,6 +163,14 @@ function exportFileName(result: AnalysisResult, binaryName: string): string {
 
 export function registerIPCHandlers(): void {
 	// ── Analysis ──
+	handle("list-cache-images", (args) => {
+		try {
+			return detectFileType(args.path) === "dyldcache" ? listCacheImages(args.path) : null;
+		} catch {
+			return null;
+		}
+	});
+
 	handle("analyse-file", async (args, event) => {
 		const sessionId = args.path;
 		try {
@@ -168,6 +182,7 @@ export function registerIPCHandlers(): void {
 			session.setDeferredProgressListener((progress) => {
 				event.sender.send("deferred-progress", { sessionId, ...progress });
 			});
+			session.setImages(args.images ?? []);
 			sessions.set(sessionId, session);
 			comparisons.noteOpening(session, args.path);
 			const result = await session.analyseFile(args.path, progressSender(event, sessionId));

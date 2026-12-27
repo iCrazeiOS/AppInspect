@@ -11,7 +11,14 @@ import {
 	setFileTabCallbacks,
 	setTabLoading
 } from "../file-tab-bar";
-import { activeFileTabId, createFileTab, getFileTab, removeFileTab, setActiveFileTabId } from "../file-tabs";
+import {
+	activeFileTabId,
+	createFileTab,
+	getActiveFileTab,
+	getFileTab,
+	removeFileTab,
+	setActiveFileTabId
+} from "../file-tabs";
 import {
 	announce,
 	clearPendingTargets,
@@ -28,10 +35,17 @@ import { renderOverview } from "../tabs/overview";
 import { cleanupSizeSession } from "../tabs/size";
 import { setGlobalState, setLoadingPhase, showError } from "./app-state";
 import { checkEncryptionBanner, updateBanners } from "./banners";
-import { analysedArchIndex, hideSelectors, showSelectors, updateBinarySwitchLoading } from "./binary-selectors";
+import {
+	analysedArchIndex,
+	chooseImagesButton,
+	hideSelectors,
+	showSelectors,
+	updateBinarySwitchLoading
+} from "./binary-selectors";
 import { clearDeferredScan, updateDeferredBanner } from "./deferred-scan";
 import { $, tabButtons } from "./elements";
 import { updateExportVisibility } from "./export-menu";
+import { chooseImages, closeImagePicker } from "./image-picker";
 import { activatePanels, clearPanels, discardParkedPanels } from "./panels";
 import { restoreScroll, saveActiveScroll } from "./scroll-memory";
 import { refreshIfDeferredDone, switchSectionTab, updateSectionTabLoading, updateTabsForResult } from "./section-tabs";
@@ -94,6 +108,7 @@ export function switchFileTab(sessionId: string): void {
 
 export function closeFileTab(sessionId: string): void {
 	const adjacent = getAdjacentTabId(sessionId);
+	closeImagePicker();
 
 	// Clean up
 	window.api.closeSession(sessionId);
@@ -138,7 +153,8 @@ window.api.onOpenFolder(() => openFolder());
 
 // ── Analysis ──
 
-export async function startAnalysis(filePath: string): Promise<void> {
+/** Open a file, or go to its tab. For a dyld_shared_cache it asks which `images` to open, when not given. */
+export async function startAnalysis(filePath: string, images?: string[]): Promise<void> {
 	let tab = getFileTab(filePath);
 	if (tab && tab.appState !== "error") {
 		// Already open, just switch to it
@@ -171,7 +187,17 @@ export async function startAnalysis(filePath: string): Promise<void> {
 	hideFileControls();
 
 	try {
-		const response = await window.api.analyseFile(filePath);
+		const available = images ? null : await window.api.listCacheImages(filePath);
+		if (available) {
+			const chosen = await chooseImages(tab.displayName, available);
+			if (getFileTab(filePath) !== tab) return;
+			if (!chosen) {
+				closeFileTab(filePath);
+				return;
+			}
+			images = chosen;
+		}
+		const response = await window.api.analyseFile(filePath, images);
 		if (!response) {
 			tab.appState = "error";
 			tabLoadProgress.delete(filePath);
@@ -227,6 +253,27 @@ export async function startAnalysis(filePath: string): Promise<void> {
 }
 
 // ── Choosing what to open ──
+
+/** Open other images of the active dyld_shared_cache in place of those it shows. */
+async function changeImages(): Promise<void> {
+	const tab = getActiveFileTab();
+	const ipa = tab?.analysisResult?.overview.ipa;
+	if (!tab || !ipa) return;
+	const { sessionId } = tab;
+	const available = await window.api.listCacheImages(sessionId);
+	if (!available) {
+		showToast("The dyld_shared_cache could not be read again", "error");
+		return;
+	}
+	// Each is in the cache folder at its install path
+	const current = ipa.binaries.map(({ path }) => path.slice(ipa.bundlePath.length).replaceAll("\\", "/"));
+	const chosen = await chooseImages(tab.displayName, available, current);
+	if (!chosen || getFileTab(sessionId) !== tab) return;
+	closeFileTab(sessionId);
+	await startAnalysis(sessionId, chosen);
+}
+
+chooseImagesButton.addEventListener("click", changeImages);
 
 export async function openFile(): Promise<void> {
 	try {

@@ -180,8 +180,14 @@ export const SECTION_NAMES = [
 // ── Invoke channels (renderer -> main) ──
 
 export type InvokeChannelMap = {
-	"analyse-file": {
+	"list-cache-images": {
 		params: { path: string };
+		/** Install paths. Null when it is not a dyld_shared_cache, or could not be read: `analyse-file` says why. */
+		result: string[] | null;
+	};
+	"analyse-file": {
+		/** `images` of a dyld_shared_cache, by install path. */
+		params: { path: string; images?: string[] };
 		/** Null when the analysis failed. */
 		result: { sessionId: string; result: AnalysisSummary } | null;
 	};

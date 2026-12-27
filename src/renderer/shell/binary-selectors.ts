@@ -22,6 +22,8 @@ export const binarySelector = $<HTMLDivElement>("#binary-selector");
 const binaryDropdown = $<HTMLSelectElement>("#binary-dropdown");
 export const binarySelect = new Dropdown(binaryDropdown);
 export const archSelector = $<HTMLDivElement>("#arch-selector");
+/** Only for a dyld_shared_cache. */
+export const chooseImagesButton = $<HTMLButtonElement>("#btn-choose-images");
 const archDropdown = $<HTMLSelectElement>("#arch-dropdown");
 export const archSelect = new Dropdown(archDropdown);
 
@@ -29,11 +31,13 @@ export const archSelect = new Dropdown(archDropdown);
 export function showSelectors({ overview }: AnalysisSummary): void {
 	populateBinarySelector(overview.ipa.binaries);
 	populateArchSelector(overview.fatArchs);
+	chooseImagesButton.classList.toggle("hidden", overview.sourceType !== "dyldcache");
 }
 
 export function hideSelectors(): void {
 	binarySelector.classList.add("hidden");
 	archSelector.classList.add("hidden");
+	chooseImagesButton.classList.add("hidden");
 	binarySelect.close();
 	archSelect.close();
 }
