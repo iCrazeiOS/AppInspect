@@ -28,6 +28,7 @@ import type {
 	LocalisationString,
 	ObjCMetadata,
 	StringEntry,
+	StringReferences,
 	SwiftMetadata,
 	SymbolEntry
 } from "../shared/types";
@@ -182,6 +183,25 @@ export function buildPaginatedResult(
 		case "libraries":
 			return result("data", { data: page("data", data as LinkedLibrary[], (l) => [l.name]) });
 	}
+}
+
+/** Functions listed for one string. */
+const MAX_STRING_USERS = 20;
+
+/** Add the functions that use each string to a page of the strings section. */
+export function addStringUsers(
+	page: Record<string, unknown>,
+	{ functions, byOffset }: StringReferences
+): Record<string, unknown> {
+	const binary = (page.binary as StringEntry[]).map((entry) => {
+		const users = byOffset.get(entry.offset) ?? [];
+		return {
+			...entry,
+			usedBy: users.slice(0, MAX_STRING_USERS).map((index) => functions[index]!.name),
+			...(users.length > MAX_STRING_USERS ? { usedByTotal: users.length } : {})
+		};
+	});
+	return { ...page, binary };
 }
 
 // ── Library graph ────────────────────────────────────────────────────

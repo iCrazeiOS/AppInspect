@@ -4,8 +4,16 @@
  */
 
 import type { StringsSectionData } from "../../shared/ipc-types";
-import type { StringEntry } from "../../shared/types";
-import { type Column, FilterChips, SearchTable, Segmented } from "../components";
+import type { StringEntry, StringReferences } from "../../shared/types";
+import {
+	type Column,
+	copyItems,
+	FilterChips,
+	SearchTable,
+	Segmented,
+	showContextMenu,
+	type TableRow
+} from "../components";
 import { announce, navigateTo, takePendingTarget } from "../navigation";
 import { getTabState, setTabState } from "../tab-state";
 import { el } from "../utils/dom";
@@ -13,6 +21,7 @@ import { binaryLabel } from "../utils/format";
 
 const BINARY_COLUMNS: Column[] = [
 	{ key: "value", label: "String value" },
+	{ key: "usedBy", label: "Used by", width: "260px" },
 	{ key: "source", label: "Source section", width: "180px" },
 	{ key: "offsetHex", label: "Offset", width: "120px" }
 ];
@@ -32,7 +41,12 @@ interface StringRow extends Record<string, string | number> {
 	source: string;
 	offset: number;
 	offsetHex: string;
+	/** The first function that uses it, and how many more do. */
+	usedBy: string;
 }
+
+/** Most functions a menu offers for one string. */
+const MAX_LISTED_FUNCTIONS = 20;
 
 export interface StringsView {
 	/** Merge newly found or changed entries into the current table. */
@@ -44,7 +58,8 @@ function splitSections(source: string): string[] {
 }
 
 function makeRow({ value, sectionSource = "", offset }: StringEntry): StringRow {
-	return { value, source: sectionSource, offset, offsetHex: `0x${(offset >>> 0).toString(16).padStart(4, "0")}` };
+	const offsetHex = `0x${(offset >>> 0).toString(16).padStart(4, "0")}`;
+	return { value, source: sectionSource, offset, offsetHex, usedBy: "" };
 }
 
 export function renderStrings(
@@ -56,6 +71,36 @@ export function renderStrings(
 	container.innerHTML = "";
 
 	const binaryRows = binaryEntries.map(makeRow);
+	let references: StringReferences | null = null;
+
+	function functionsUsing(row: TableRow): StringReferences["functions"] {
+		return (references?.byOffset.get(Number(row.offset)) ?? []).map((index) => references!.functions[index]!);
+	}
+
+	function fillUsedBy(row: StringRow): void {
+		const [first, ...others] = functionsUsing(row);
+		if (first) row.usedBy = others.length > 0 ? `${first.name} +${others.length}` : first.name;
+	}
+
+	function openFunction({ symbol, offset }: StringReferences["functions"][number]): void {
+		if (symbol !== undefined) navigateTo(sessionId, { sectionTab: "symbols", kind: "symbol", name: symbol });
+		else if (offset !== undefined) navigateTo(sessionId, { sectionTab: "hex", kind: "hex", offset });
+	}
+
+	/** Go to the function that uses a string, or ask which one. */
+	function openUsedBy(row: TableRow, event: MouseEvent): void {
+		const functions = functionsUsing(row);
+		if (functions.length === 1) {
+			openFunction(functions[0]!);
+			return;
+		}
+		const items = functions
+			.slice(0, MAX_LISTED_FUNCTIONS)
+			.map((fn) => ({ label: fn.name, title: fn.name, action: () => openFunction(fn) }));
+		const names = functions.map((fn) => fn.name).join("\n");
+		showContextMenu(event, [...items, ...copyItems(["all names", names])]);
+	}
+
 	const rowByValue = new Map(binaryRows.map((row) => [row.value, row]));
 	const localisationRows = localisationEntries.map(({ key, value, language, file }) => ({
 		key,
@@ -131,9 +176,12 @@ export function renderStrings(
 	}
 
 	// ── Table ──
+	const binaryColumns = BINARY_COLUMNS.map((column) =>
+		column.key === "usedBy" ? { ...column, onOpen: openUsedBy } : column
+	);
 	const currentView = () =>
 		mode === "binary"
-			? { columns: BINARY_COLUMNS, storageKey: "cols:strings:binary", rows: binaryRows, searchKeys: ["value"] }
+			? { columns: binaryColumns, storageKey: "cols:strings:binary", rows: binaryRows, searchKeys: ["value"] }
 			: {
 					columns: LOCALISATION_COLUMNS,
 					storageKey: "cols:strings:localisation",
@@ -193,10 +241,23 @@ export function renderStrings(
 	wrapper.appendChild(table.element);
 	container.appendChild(wrapper);
 
+	async function loadReferences(): Promise<void> {
+		try {
+			references = await window.api.getStringReferences(sessionId);
+		} catch (err) {
+			console.error("[AppInspect] Failed to find where strings are used:", err);
+			return;
+		}
+		for (const row of binaryRows) fillUsedBy(row);
+		table.render();
+	}
+	void loadReferences();
+
 	function addEntries(entries: readonly StringEntry[]): void {
 		if (entries.length === 0) return;
 		for (const entry of entries) {
 			const row = makeRow(entry);
+			fillUsedBy(row);
 			const existing = rowByValue.get(entry.value);
 			if (existing) Object.assign(existing, row);
 			else {

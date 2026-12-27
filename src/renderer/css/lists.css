@@ -229,6 +229,14 @@
   font-size: 13px;
 }
 
+/* A button is cut short by itself, not by the cell */
+.dt-cell .link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
 /* ── JSON tree (jt-) ── */
 .jt-root {
   font-family: var(--font-mono);

@@ -221,6 +221,19 @@ export interface StringEntry {
 	offset: number;
 }
 
+/** Which functions use each string of a binary. */
+export interface StringReferences {
+	functions: {
+		name: string;
+		/** Its entry in the symbol table. */
+		symbol?: string;
+		/** File offset of its code, for a function without a symbol. */
+		offset?: number;
+	}[];
+	/** Indexes into `functions`, by the offset of the string. */
+	byOffset: Map<number, number[]>;
+}
+
 export interface LocalisationString {
 	key: string;
 	value: string;

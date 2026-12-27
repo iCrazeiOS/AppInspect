@@ -12,6 +12,8 @@ export interface Column {
 	key: string;
 	label: string;
 	width?: string;
+	/** Makes the text a link that does this. */
+	onOpen?: (row: TableRow, event: MouseEvent) => void;
 }
 
 export type TableRow = Record<string, string | number>;
@@ -104,8 +106,14 @@ export class DataTable {
 		const rowEl = el("div", row === this.jumpRow ? "dt-row jump" : "dt-row");
 		for (const col of this.columns) {
 			const text = String(row[col.key] ?? "");
-			const cell = el("div", "dt-cell", text);
+			const cell = el("div", "dt-cell", col.onOpen ? "" : text);
 			cell.title = text;
+			if (text && col.onOpen) {
+				const link = el("button", "link", text);
+				link.type = "button";
+				link.addEventListener("click", (event) => col.onOpen!(row, event));
+				cell.appendChild(link);
+			}
 			applyWidth(cell, col);
 			if (text) {
 				cell.addEventListener("contextmenu", (event) =>
@@ -222,6 +230,11 @@ export class DataTable {
 		this.applySort();
 		this.list.setRows(this.filteredData, toTop);
 		if (!toTop) this.list.select(-1);
+	}
+
+	/** Draw the rows again, after what is in them has changed. */
+	render(): void {
+		this.list.render();
 	}
 
 	get filteredCount(): number {

@@ -31,6 +31,7 @@ import { SEARCHABLE_SECTIONS, SECTION_NAMES } from "../shared/ipc-types";
 import { compileSafeRegex } from "../shared/safe-regex";
 import type { AnalysisResult, AsarEntry, SizeTreeNode } from "../shared/types";
 import {
+	addStringUsers,
 	buildDiffOverview,
 	buildDiffSection,
 	buildHexSearchResult,
@@ -303,11 +304,15 @@ server.registerTool(
 					'Return names in place of full entries, categories as "Class (Category)" (default: false). ' +
 						"objc/swift only."
 				),
+			references: z
+				.boolean()
+				.optional()
+				.describe("Add usedBy to each string: the functions whose code refers to it (default: false)."),
 			binary: binaryParam,
 			path: pathParam
 		}
 	},
-	async ({ section, filter, offset, limit, names, namesOnly, binary, path }) => {
+	async ({ section, filter, offset, limit, names, namesOnly, references, binary, path }) => {
 		if ((names || namesOnly) && section !== "objc" && section !== "swift") {
 			throw new Error(`names and namesOnly apply to the objc and swift sections, not ${section}.`);
 		}
@@ -315,7 +320,9 @@ server.registerTool(
 		const data = getSectionData(cached, section);
 
 		if (isPaginatedSection(section)) {
-			return ok(buildPaginatedResult(data, section, filter, offset, limit, { names, namesOnly }));
+			const page = buildPaginatedResult(data, section, filter, offset, limit, { names, namesOnly });
+			if (section !== "strings" || !references) return ok(page);
+			return ok(addStringUsers(page, await getSession(path).getStringReferences(binary)));
 		}
 
 		return ok(data);

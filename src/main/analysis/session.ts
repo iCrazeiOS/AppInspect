@@ -33,7 +33,8 @@ import type {
 	PlistValue,
 	SecurityFinding,
 	SizeTreeNode,
-	StringEntry
+	StringEntry,
+	StringReferences
 } from "../../shared/types";
 import type { DEBBinaryInfo } from "../deb/extractor";
 import type { AsarArchive, AsarExtractSummary } from "../electron/asar";
@@ -93,6 +94,7 @@ import { type ProgressCallback, scaleProgress } from "./progress";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
 import { dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
+import { describeStringReferences } from "./string-references";
 
 /** Progress of the deferred inline string scan, for the GUI. */
 export interface DeferredSectionProgress {
@@ -139,6 +141,18 @@ function parseFilterPlist(buf: Buffer): Record<string, unknown> {
 /** How many strings and symbols finished analyses may hold together before the oldest are dropped. */
 const MAX_KEPT_ENTRIES = 400_000;
 
+const STRING_XREFS_ONLY: ScanOptions = {
+	skipStrings: true,
+	skipSymbols: true,
+	skipObjC: true,
+	skipSwift: true,
+	skipCodesign: true,
+	skipSecurity: true,
+	skipHooks: true,
+	skipSize: true,
+	withStringXrefs: true
+};
+
 export class AnalysisSession {
 	// ── State ──────────────────────────────────────────────────────────
 	private result: AnalysisResult | null = null;
@@ -173,6 +187,8 @@ export class AnalysisSession {
 	private deferInlineStrings = false;
 	/** The active binary's own analysis, before it was merged with the container's data into `result`. */
 	private activeAnalysis: BinaryAnalysisResult | null = null;
+	private readonly stringReferences = new WeakMap<BinaryAnalysisResult, Promise<StringReferences>>();
+
 	/** Pending deferred work for the active binary, awaited by every consumer that needs complete data. */
 	private deferredWork: {
 		binaryIndex: number;
@@ -544,6 +560,38 @@ export class AnalysisSession {
 			regionOffset,
 			regionSize: size
 		};
+	}
+
+	// ── String references ──────────────────────────────────────────────
+
+	/** Which functions use each string of a binary, by default the active one. Worked out once per slice. */
+	async getStringReferences(binaryIndex = this.activeBinaryIndex): Promise<StringReferences> {
+		const analysis = await this.resolveAnalysis(binaryIndex);
+		let references = this.stringReferences.get(analysis);
+		if (!references) {
+			references = this.readStringXrefs(this.binaries[binaryIndex]!.path, analysis).then((xrefs) =>
+				describeStringReferences(xrefs, analysis.loadCommands)
+			);
+			references.catch(() => this.stringReferences.delete(analysis));
+			this.stringReferences.set(analysis, references);
+		}
+		return references;
+	}
+
+	/** The references the security scan found, or else those of a pass for nothing else. */
+	private async readStringXrefs(
+		binaryPath: string,
+		{ stringXrefs, header }: BinaryAnalysisResult
+	): Promise<Map<number, string[]>> {
+		if (stringXrefs) return stringXrefs;
+		const { stringXrefs: xrefs } = await analyseBinaryFile(
+			binaryPath,
+			() => {},
+			header.cputype,
+			header.cpusubtype,
+			STRING_XREFS_ONLY
+		);
+		return xrefs ?? new Map();
 	}
 
 	// ── Library dependency graph ────────────────────────────────────────

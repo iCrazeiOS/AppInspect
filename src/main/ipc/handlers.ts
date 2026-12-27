@@ -216,6 +216,8 @@ export function registerIPCHandlers(): void {
 		sanitizeBigInts(await getSession(sessionId).getLibraryGraph())
 	);
 
+	handle("get-string-references", ({ sessionId }) => getSession(sessionId).getStringReferences());
+
 	handle("get-size-tree", ({ sessionId }) => getSession(sessionId).getSizeTree());
 
 	handle("close-session", ({ sessionId }) => closeSession(sessionId));

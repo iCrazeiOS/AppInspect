@@ -42,6 +42,7 @@ function result(parts: Partial<BinaryAnalysisResult> = {}): AnalysisResult {
 		hooks: { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] },
 		size: EMPTY_SIZE_BREAKDOWN,
 		errors: [],
+		stringXrefs: null,
 		fatSliceOffset: 0,
 		fatSliceSize: undefined,
 		...parts

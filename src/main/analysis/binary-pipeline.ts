@@ -56,7 +56,7 @@ import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangl
 import { type SmallStringHit, scanSwiftSmallStrings, scanSwiftSmallStringsAsync } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
-import { buildStringXrefMap, formatFunctionName, parseFunctionStarts } from "../parser/xrefs";
+import { buildStringXrefMap, parseFunctionStarts } from "../parser/xrefs";
 import { readFileRange } from "../util/read-range";
 import { cachedSwiftSmallStrings, cachedSwiftSmallStringsAsync } from "./cache";
 import {
@@ -72,6 +72,7 @@ import { findHijackableLibraries } from "./library-hijack";
 import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
+import { functionDisplayName } from "./string-references";
 
 /** Yield to the event loop so the UI stays responsive during heavy parsing. */
 export const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -97,6 +98,8 @@ export interface BinaryAnalysisResult {
 	security: { findings: SecurityFinding[]; hardening: BinaryHardening };
 	hooks: HookInfo;
 	size: SizeBreakdown;
+	/** Functions that use each string, by its offset; null when nothing needed to know. */
+	stringXrefs: Map<number, string[]> | null;
 	errors: string[];
 	fatSliceOffset: number;
 	/** Byte length of the selected fat slice; undefined when it runs to the end of the file. */
@@ -113,6 +116,8 @@ export interface ScanOptions {
 	skipSecurity?: boolean; // security findings + hardening
 	skipHooks?: boolean; // hook detection
 	skipSize?: boolean; // size breakdown
+	/** Find which functions use each string. The security scan may do so by itself, when it has use for it. */
+	withStringXrefs?: boolean;
 	/** Read the default slice when the binary lacks the requested architecture, instead of throwing. */
 	isArchOptional?: boolean;
 }
@@ -236,6 +241,7 @@ async function runBinaryAnalysis(
 	let size: SizeBreakdown = EMPTY_SIZE_BREAKDOWN;
 	let fatSliceOffset = 0;
 	let fatSliceSize: number | undefined;
+	let stringXrefs: Map<number, string[]> | null = null;
 
 	const result = (): BinaryAnalysisResult => ({
 		header,
@@ -258,6 +264,7 @@ async function runBinaryAnalysis(
 		security: { findings, hardening },
 		hooks,
 		size,
+		stringXrefs,
 		errors,
 		fatSliceOffset,
 		fatSliceSize
@@ -405,7 +412,8 @@ async function runBinaryAnalysis(
 
 	// Strings (CFString resolution), ObjC and Swift need the fixup maps.
 	// Header/symbol/size-only scans can skip them.
-	const needsFixups = !isEncrypted && !(options.skipStrings && options.skipObjC && options.skipSwift);
+	const needsFixups =
+		!isEncrypted && (!(options.skipStrings && options.skipObjC && options.skipSwift) || !!options.withStringXrefs);
 	const needsObjectImage = header.filetype === MH_OBJECT && (needsFixups || !options.skipSize);
 
 	// Step 7: Build chained fixup map
@@ -457,7 +465,7 @@ async function runBinaryAnalysis(
 	const textSeg = segments.find((s) => s.segname.trim() === "__TEXT");
 	let funcStarts: bigint[] = [];
 	if (
-		(!options.skipStrings || !options.skipSize || !options.skipSecurity) &&
+		(!options.skipStrings || !options.skipSize || !options.skipSecurity || options.withStringXrefs) &&
 		textSeg &&
 		lcResult.functionStartsInfo
 	) {
@@ -528,7 +536,7 @@ async function runBinaryAnalysis(
 
 	// Step 9: Parse symbols
 	let rawSymbols: ParserSymbol[] = [];
-	if (!options.skipSymbols) {
+	if (!options.skipSymbols || options.withStringXrefs) {
 		progress("Parsing symbols...", 26);
 		await yieldToEventLoop();
 		try {
@@ -545,10 +553,12 @@ async function runBinaryAnalysis(
 				machoFile.littleEndian,
 				machoFile.is64Bit
 			);
-			symbols = convertSymbols(rawSymbols);
-			for (const symbol of symbols) {
-				const demangled = demangleSwiftSymbol(symbol.name);
-				if (demangled) symbol.demangled = demangled;
+			if (!options.skipSymbols) {
+				symbols = convertSymbols(rawSymbols);
+				for (const symbol of symbols) {
+					const demangled = demangleSwiftSymbol(symbol.name);
+					if (demangled) symbol.demangled = demangled;
+				}
 			}
 		} catch (err) {
 			const msg = errorMessage(err);
@@ -710,8 +720,21 @@ async function runBinaryAnalysis(
 	}
 
 	// Inline strings change the findings but not the code or tables this map comes from,
-	// so the second security pass reuses it.
-	let stringXrefs: Map<number, string[]> | null = null;
+	// so it is only ever built once.
+	const findStringXrefs = (onProgress?: (percent: number) => void): Map<number, string[]> => {
+		stringXrefs ??= buildStringXrefMap(
+			buffer,
+			segments,
+			funcStarts,
+			rawSymbols,
+			machoFile!.littleEndian,
+			rebaseMap,
+			machoFile!.header.cputype,
+			machoFile!.is64Bit,
+			onProgress
+		);
+		return stringXrefs;
+	};
 
 	// Steps 12-12b: Security scan, then function-name attribution for string findings.
 	// Run again after deferred inline strings are merged so findings stay complete.
@@ -764,15 +787,7 @@ async function runBinaryAnalysis(
 			await yieldToEventLoop();
 			try {
 				if (textSeg) {
-					stringXrefs ??= buildStringXrefMap(
-						buffer,
-						segments,
-						funcStarts,
-						rawSymbols,
-						machoFile!.littleEndian,
-						rebaseMap,
-						machoFile!.header.cputype,
-						machoFile!.is64Bit,
+					const xrefs = findStringXrefs(
 						reportProgress
 							? (percent) => report("Resolving function references...", 82 + percent * 0.16)
 							: undefined
@@ -784,10 +799,9 @@ async function runBinaryAnalysis(
 							const match = finding.location.match(/offset=0x([0-9a-f]+)/);
 							if (match) {
 								const offset = parseInt(match[1]!, 16);
-								const names = stringXrefs.get(offset);
+								const names = xrefs.get(offset);
 								if (names && names.length > 0) {
-									const raw = names[0]!;
-									finding.functionName = demangleSwiftSymbol(raw) ?? formatFunctionName(raw);
+									finding.functionName = functionDisplayName(names[0]!);
 								}
 							}
 						}
@@ -801,6 +815,7 @@ async function runBinaryAnalysis(
 	};
 
 	await runSecurityPass(true);
+	if (options.withStringXrefs && !isEncrypted) findStringXrefs();
 
 	// Step 13: Detect hooks
 	if (!options.skipHooks) {
@@ -888,6 +903,7 @@ async function runBinaryAnalysis(
 					if (!options.skipHooks) {
 						hooks = detectHooks(symbols, classes, strings, codeHookedClasses);
 					}
+					out.stringXrefs = stringXrefs;
 					out.strings = strings;
 					out.security = { findings, hardening };
 					if (!options.skipHooks) out.hooks = hooks;

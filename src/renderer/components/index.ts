@@ -1,7 +1,7 @@
 export { CollapsibleList } from "./collapsible-list";
 export type { ContextMenuItem } from "./context-menu";
 export { closeContextMenu, copyItems, showContextMenu } from "./context-menu";
-export type { Column } from "./data-table";
+export type { Column, TableRow } from "./data-table";
 export { closeDropdown, Dropdown } from "./dropdown";
 export type { FilterChip, Tone } from "./elements";
 export {

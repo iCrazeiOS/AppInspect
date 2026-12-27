@@ -117,6 +117,11 @@ export class SearchTable {
 		this.table.setPlaceholder(placeholder);
 	}
 
+	/** Draw the rows again, after what is in them has changed in a way no filter looks at. */
+	render(): void {
+		this.table.render();
+	}
+
 	/** Clear the search, or replace it, keeping the case sensitivity. */
 	setSearch(term: string): void {
 		this.searchBar.setValue(term, false);

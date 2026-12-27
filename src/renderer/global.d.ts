@@ -1,4 +1,10 @@
-import type { AppSettings, FilePreviewContent, LibraryGraphData, SizeTreeNode } from "../shared/types";
+import type {
+	AppSettings,
+	FilePreviewContent,
+	LibraryGraphData,
+	SizeTreeNode,
+	StringReferences
+} from "../shared/types";
 import type {
 	AnalysisSummary,
 	SectionData,
@@ -47,6 +53,7 @@ export interface AppInspectAPI {
 	): Promise<InvokeChannelMap["compare-files"]["result"]>;
 	closeComparison(sessionId: string): Promise<void>;
 	getLibraryGraph(sessionId: string): Promise<LibraryGraphData>;
+	getStringReferences(sessionId: string): Promise<StringReferences>;
 	getSizeTree(sessionId: string): Promise<SizeTreeNode>;
 	readHex(
 		sessionId: string,

@@ -4,6 +4,7 @@ import { type BinaryDiff, countItems, type DiffItem, sumCounts, type VersionDiff
 import type { SectionName } from "../../shared/ipc-types";
 import type { AnalysisResult, LibraryGraphData } from "../../shared/types";
 import {
+	addStringUsers,
 	buildDiffOverview,
 	buildDiffSection,
 	buildHexSearchResult,
@@ -28,6 +29,26 @@ describe("nonNegativeInt", () => {
 		expect(nonNegativeInt.safeParse(1.5).success).toBe(false);
 		expect(nonNegativeInt.safeParse(Number.POSITIVE_INFINITY).success).toBe(false);
 		expect(nonNegativeInt.safeParse(0).success).toBe(true);
+	});
+});
+
+describe("addStringUsers", () => {
+	it("names the functions, and says how many there are beyond those listed", () => {
+		const functions = Array.from({ length: 25 }, (_, i) => ({ name: `f${i}` }));
+		const byOffset = new Map([
+			[16, [3]],
+			[32, functions.map((_, i) => i)]
+		]);
+		const binary = [16, 32, 48].map((offset) => ({ value: `${offset}`, sectionSource: "__cstring", offset }));
+		const { binary: described } = addStringUsers({ total: 3, binary }, { functions, byOffset }) as {
+			binary: { usedBy: string[]; usedByTotal?: number }[];
+		};
+		expect(described.map(({ usedBy, usedByTotal }) => [usedBy.length, usedByTotal])).toEqual([
+			[1, undefined],
+			[20, 25],
+			[0, undefined]
+		]);
+		expect(described[0]!.usedBy).toEqual(["f3"]);
 	});
 });
 

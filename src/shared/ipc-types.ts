@@ -22,6 +22,7 @@ import type {
 	SizeBreakdown,
 	SizeTreeNode,
 	StringEntry,
+	StringReferences,
 	SwiftMetadata,
 	SymbolEntry
 } from "./types";
@@ -246,6 +247,10 @@ export type InvokeChannelMap = {
 	"get-library-graph": {
 		params: { sessionId: string };
 		result: LibraryGraphData;
+	};
+	"get-string-references": {
+		params: { sessionId: string };
+		result: StringReferences;
 	};
 	"get-size-tree": {
 		params: { sessionId: string };
