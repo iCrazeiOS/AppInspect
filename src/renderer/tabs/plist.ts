@@ -163,7 +163,21 @@ export function renderPlist(container: HTMLElement, plist: Record<string, PlistV
 	const { facts, chips } = buildSummary(plist);
 	const cards = el("div", "card-grid");
 	if (facts.length > 0) {
-		cards.appendChild(buildCard("Bundle", ...facts.map(({ label, value }) => buildKV(label, value))));
+		const rows = facts.map(({ label, value }) => buildKV(label, value));
+		if (rows.length > 1) {
+			const half = Math.ceil(rows.length / 2);
+			const columns = el("div", "pl-bundle-columns");
+			for (const columnRows of [rows.slice(0, half), rows.slice(half)]) {
+				const column = el("div", "pl-bundle-column");
+				column.append(...columnRows);
+				columns.appendChild(column);
+			}
+			const layout = el("div", "pl-bundle");
+			layout.appendChild(columns);
+			cards.appendChild(buildCard("Bundle", layout));
+		} else {
+			cards.appendChild(buildCard("Bundle", ...rows));
+		}
 	}
 	if (chips.length > 0) {
 		const groups = chips.map(({ label, items, titles, isWarning }) => {
