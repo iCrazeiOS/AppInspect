@@ -531,7 +531,8 @@ export function getBinaryHardening(
 		arc: arcStatus(params, symbolNames),
 		stackCanaries: hasStackCanaries(symbolNames),
 		encrypted: params.encryption !== null && params.encryption.cryptid !== 0,
-		stripped: params.symbols.length < 10
+		// Imports and exports have to stay for dyld, so only local symbols tell. Objects keep theirs for the linker.
+		stripped: params.fileType !== MH_OBJECT && !params.symbols.some((symbol) => symbol.type === "local")
 	};
 }
 

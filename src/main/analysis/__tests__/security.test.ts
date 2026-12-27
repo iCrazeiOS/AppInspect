@@ -244,12 +244,7 @@ describe("Security Scan Engine", () => {
 	it("returns correct BinaryHardening summary", () => {
 		const h = getBinaryHardening(
 			baseParams({
-				symbols: [
-					makeSym("_objc_release"),
-					makeSym("___stack_chk_fail"),
-					// enough symbols so stripped is false
-					...Array.from({ length: 20 }, (_, i) => makeSym(`_sym${i}`))
-				],
+				symbols: [makeSym("_objc_release"), makeSym("___stack_chk_fail"), makeSym("_main", "local")],
 				sectionNames: ["__objc_classlist"],
 				encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
 			})
@@ -259,13 +254,16 @@ describe("Security Scan Engine", () => {
 		expect(h.arc).toBe(true);
 		expect(h.stackCanaries).toBe(true);
 		expect(h.encrypted).toBe(false); // cryptid == 0
-		expect(h.stripped).toBe(false); // 22 symbols
+		expect(h.stripped).toBe(false);
 	});
 
-	it("reports stripped when symbol count < 10", () => {
-		const h = getBinaryHardening(baseParams({ symbols: [makeSym("_main")], headerFlags: 0 }));
-		expect(h.stripped).toBe(true);
-		expect(h.pie).toBe(false);
+	it("takes a binary without local symbols as stripped, whatever it imports and exports", () => {
+		const stripped = (fileType: number, ...types: SymbolEntry["type"][]) =>
+			getBinaryHardening(baseParams({ fileType, symbols: types.map((type, i) => makeSym(`_${i}`, type)) }))
+				.stripped;
+		expect(stripped(MH_EXECUTE, ...Array(50).fill("imported"), "exported")).toBe(true);
+		expect(stripped(MH_EXECUTE, "imported", "local")).toBe(false);
+		expect(stripped(1, "exported")).toBe(false);
 	});
 
 	it("emits no binary-hardening findings for a fully hardened binary", () => {
