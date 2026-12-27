@@ -190,6 +190,7 @@ export function registerIPCHandlers(): void {
 			const summary = summarise(result);
 			event.sender.send("analysis-complete", { sessionId });
 			session.startDeferredWork();
+			void session.prepareImages();
 			return { sessionId, result: summary };
 		} catch (err) {
 			sendError(event, sessionId, err);

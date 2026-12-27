@@ -58,6 +58,22 @@ describe("dyld_shared_cache", () => {
 		expect((await session.analyseBinary(1, () => {})).objc.classes.map((c) => c.name)).toEqual(["Demo"]);
 	});
 
+	it("switches to an image without analysing it again, or at all once that was done ahead", async () => {
+		const { session } = await open(create("iOS 27, arm64e"), [DEMO, BASE]);
+		let steps = 0;
+		const switchTo = async (index: number) => {
+			steps = 0;
+			const { objc } = await session.analyseBinary(index, () => steps++);
+			return [objc.classes[0]!.name, steps > 0];
+		};
+		const preparing = session.prepareImages();
+		// Waits for what is under way
+		expect(await switchTo(1)).toEqual(["Base", false]);
+		await preparing;
+		expect(await switchTo(0)).toEqual(["Demo", false]);
+		expect(await switchTo(1)).toEqual(["Base", false]);
+	});
+
 	it("says what to choose from", async () => {
 		const cache = create("iOS 12, arm64");
 		await expect(open(cache, [])).rejects.toThrow("holds 2 images");

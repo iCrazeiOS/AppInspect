@@ -153,7 +153,7 @@ function parseFilterPlist(buf: Buffer): Record<string, unknown> {
 }
 
 /** How many strings and symbols finished analyses may hold together before the oldest are dropped. */
-const MAX_KEPT_ENTRIES = 400_000;
+const MAX_KEPT_ENTRIES = 2_000_000;
 
 const ASAR_UNREADABLE = "app.asar could not be read";
 
@@ -205,6 +205,8 @@ export class AnalysisSession {
 	private staticLibraries = new Map<string, string>();
 	/** Finished analyses of binaries looked at before, one per slice, least recently used first. */
 	private keptAnalyses: { binaryIndex: number; analysis: BinaryAnalysisResult }[] = [];
+	/** The analysis that `prepareImages` is at. */
+	private preparing: { binaryIndex: number; analysis: Promise<BinaryAnalysisResult> } | null = null;
 	/** Defer the main binary's inline Swift small-string scan until after the GUI summary is returned. */
 	private deferInlineStrings = false;
 	/** The active binary's own analysis, before it was merged with the container's data into `result`. */
@@ -298,6 +300,25 @@ export class AnalysisSession {
 			work.timer = null;
 			if (this.deferredWork === work) void this.runDeferredWork(work);
 		}, 0);
+	}
+
+	/**
+	 * Analyse the other images chosen from a dyld_shared_cache, so that switching to one does not take
+	 * a wait. Ends early when they are more than are kept.
+	 */
+	async prepareImages(): Promise<void> {
+		if (this.result?.overview.sourceType !== "dyldcache") return;
+		await this.ensureComplete();
+		for (const binaryIndex of this.binaries.keys()) {
+			if (this.disposed) return;
+			if (this.keptAnalyses.some((kept) => kept.binaryIndex === binaryIndex)) continue;
+			const count = this.keptAnalyses.length;
+			this.preparing = { binaryIndex, analysis: this.resolveAnalysis(binaryIndex) };
+			// Switching to it tries again, and says what is wrong
+			await this.preparing.analysis.catch(() => {});
+			this.preparing = null;
+			if (this.keptAnalyses.length <= count) return;
+		}
 	}
 
 	/** Wait for deferred work to finish. Consumers that read strings, security, hooks, or exports call this first. */
@@ -1110,6 +1131,7 @@ export class AnalysisSession {
 		const request = ++this.switchRequest;
 		const requiredArch = cpuType === undefined ? null : { cpuType, cpuSubtype };
 		const arch = requiredArch ?? this.preferredArch;
+		if (this.preparing?.binaryIndex === binaryIndex) await this.preparing.analysis.catch(() => {});
 		const kept = this.findAnalysis(binaryIndex, arch, !requiredArch);
 		const { result: binaryResult, deferred } = kept
 			? { result: kept, deferred: null }
