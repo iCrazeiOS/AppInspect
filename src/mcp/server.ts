@@ -368,6 +368,32 @@ server.registerTool(
 );
 
 server.registerTool(
+	"get_endpoints",
+	{
+		description:
+			"What the app connects or links to, and how others open it: URLs in the active binary's strings and in the " +
+			"bundle's text files (JS, plists, configs, app.asar), sorted by host, then the URL schemes it registers " +
+			"(kind 'scheme') and its associated domains (kind 'domain'). Each URL is listed once, with the offset of " +
+			"its string or the file it is in as source. XML namespaces, licence links and the like are left out. " +
+			"A host such as %@ is only known when the app runs.",
+		inputSchema: {
+			filter: z.string().optional().describe("Case-insensitive substring to match against the URL or host"),
+			offset: nonNegativeInt.optional().describe("Endpoints to skip (default: 0)"),
+			limit: nonNegativeInt.optional().describe(`Max endpoints to return (default: ${DEFAULT_LIMIT})`),
+			path: pathParam
+		}
+	},
+	async ({ filter = "", offset = 0, limit = DEFAULT_LIMIT, path }) => {
+		const lower = filter.toLowerCase();
+		const matching = getSession(path)
+			.getEndpoints()
+			.filter(({ value, host }) => value.toLowerCase().includes(lower) || host?.includes(lower));
+		const endpoints = matching.slice(offset, offset + limit);
+		return ok({ total: matching.length, offset, limit, returned: endpoints.length, endpoints });
+	}
+);
+
+server.registerTool(
 	"get_size_tree",
 	{
 		description:

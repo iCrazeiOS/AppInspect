@@ -22,7 +22,9 @@ export type NavigationTarget =
 			kind: "hardening";
 			key: "pie" | "stackCanaries";
 	  }
-	| { sectionTab: "hex"; kind: "hex"; offset: number };
+	| { sectionTab: "hex"; kind: "hex"; offset: number }
+	/** Only the section itself */
+	| { sectionTab: "infoPlist" | "entitlements"; kind: "section" };
 
 type NavigationHost = (sessionId: string, target: NavigationTarget) => void;
 

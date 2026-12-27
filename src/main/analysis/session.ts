@@ -24,6 +24,7 @@ import type {
 	AnalysisResult,
 	AsarEntry,
 	ElectronInfo,
+	Endpoint,
 	FileEntry,
 	FilePreviewContent,
 	HookInfo,
@@ -59,7 +60,7 @@ import { decodeBomText, isBinaryPlist, parseInfoPlist, parsePlistBuffer } from "
 import { parseOpenStepPlist } from "../parser/plist-openstep";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import { OpenedFiles } from "../util/opened-files";
-import { cachedListDir } from "../util/read-dir";
+import { cachedListDir, type ListDir } from "../util/read-dir";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisOutcome, BinaryAnalysisResult, DeferredBinaryWork, ScanOptions } from "./binary-pipeline";
 import {
@@ -80,6 +81,7 @@ import {
 	tagWithBinary
 } from "./containers/shared";
 import { findBundleDebugArtifacts } from "./debug-artifacts";
+import { type FileUrl, findEndpoints } from "./endpoints";
 import { buildFilePreview, readFilePreview } from "./file-preview";
 import { buildFileTree } from "./file-tree";
 import { detectFileType } from "./file-type";
@@ -108,7 +110,11 @@ export interface DeferredSectionProgress {
 }
 
 /** Record where findings whose `source` is relative to `root` sit relative to the bundle. */
-function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: string): SecurityFinding[] {
+function locateInBundle<T extends { source?: string; path?: string }>(
+	findings: T[],
+	root: string,
+	bundlePath: string
+): T[] {
 	if (root === bundlePath) return findings;
 	return findings.map((finding) =>
 		finding.source === undefined
@@ -169,6 +175,8 @@ export class AnalysisSession {
 	private electronFindings: SecurityFinding[] = [];
 	/** Findings about the container rather than one binary; shown whichever binary is active. */
 	private containerFindings: SecurityFinding[] = [];
+	/** URLs in the files that were scanned for findings. */
+	private readonly fileUrls = new Map<string, FileUrl>();
 	/** Tagged findings of every scanned binary by index; empty unless `scanAllBinaries` is on. */
 	private binaryFindings = new Map<number, SecurityFinding[]>();
 	/** Architecture chosen for the whole file. Binaries without it use their default slice. */
@@ -558,6 +566,13 @@ export class AnalysisSession {
 		};
 	}
 
+	// ── Endpoints ────────────────────────────────────────────────────
+
+	/** URLs of the active binary and the bundle's files, with the app's URL schemes and associated domains. */
+	getEndpoints(): Endpoint[] {
+		return this.result ? findEndpoints(this.result, this.fileUrls) : [];
+	}
+
 	// ── String references ──────────────────────────────────────────────
 
 	/** Which functions use each string of a binary, by default the active one. Worked out once per slice. */
@@ -901,7 +916,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 72);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = scanBundleFiles(appBundlePath, plists, list);
+				bundleFindings = this.scanFiles(appBundlePath, appBundlePath, plists, list);
 			} catch (err) {
 				const msg = errorMessage(err);
 				errors.push(`Bundle file scan error: ${msg}`);
@@ -1143,6 +1158,17 @@ export class AnalysisSession {
 		};
 	}
 
+	/** Look for secrets and URLs in the files under `root`, which is the bundle or a folder in it. */
+	private scanFiles(root: string, bundlePath: string, plists: PlistCache, list: ListDir): SecurityFinding[] {
+		const urls = new Map<string, FileUrl>();
+		const findings = scanBundleFiles(root, plists, list, urls);
+		const files = locateInBundle([...urls.values()], root, bundlePath);
+		[...urls.keys()].forEach((url, i) => {
+			this.fileUrls.set(url, files[i]!);
+		});
+		return locateInBundle(findings, root, bundlePath);
+	}
+
 	/** Record the container's findings, scan the other binaries if enabled, and merge both with the main binary's. */
 	private async mergeSecurity(
 		mainResult: BinaryAnalysisResult,
@@ -1280,7 +1306,7 @@ export class AnalysisSession {
 		if (this.needsSection("security")) {
 			progressCallback("Scanning package files...", 72);
 			await yieldToEventLoop();
-			packageFindings = scanBundleFiles(extraction.dataDir, plists, list);
+			packageFindings = this.scanFiles(extraction.dataDir, extraction.dataDir, plists, list);
 			progressCallback("Checking debug artifacts...", 78);
 			await yieldToEventLoop();
 			packageFindings.push(...findBundleDebugArtifacts(extraction.dataDir, list));
@@ -1429,7 +1455,7 @@ export class AnalysisSession {
 				const appFiles = readAppDirectoryTextFiles(info.appPath);
 				this.electronFindings = [
 					...this.electronFindings,
-					...(hasBundleScan ? [] : scanBundleFileContents(appFiles)),
+					...(hasBundleScan ? [] : scanBundleFileContents(appFiles, this.fileUrls)),
 					...scanElectronText(info, appFiles)
 				];
 				return info;
@@ -1448,7 +1474,7 @@ export class AnalysisSession {
 			const textFiles = [...files, ...unpackedHtml];
 			this.electronFindings = [
 				...this.electronFindings,
-				...scanBundleFileContents(files),
+				...scanBundleFileContents(files, this.fileUrls),
 				...scanElectronText(info, textFiles)
 			];
 		} catch (err) {
@@ -1542,7 +1568,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = locateInBundle(scanBundleFiles(bundleRoot, plists, list), bundleRoot, bundlePath);
+				bundleFindings = this.scanFiles(bundleRoot, bundlePath, plists, list);
 			} catch {
 				// Non-critical
 			}
@@ -1746,7 +1772,7 @@ export class AnalysisSession {
 			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
 			try {
-				bundleFindings = locateInBundle(scanBundleFiles(libraryDir, plists, list), libraryDir, xcframeworkPath);
+				bundleFindings = this.scanFiles(libraryDir, xcframeworkPath, plists, list);
 			} catch {
 				// Non-critical
 			}

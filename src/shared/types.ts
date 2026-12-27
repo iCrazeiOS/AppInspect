@@ -234,6 +234,20 @@ export interface StringReferences {
 	byOffset: Map<number, number[]>;
 }
 
+/** A place an app connects or links to, or by which others can open it. */
+export interface Endpoint {
+	/** A URL, a scheme the app registers, or a domain that it is associated with. */
+	kind: "url" | "scheme" | "domain";
+	value: string;
+	host?: string;
+	/** The file it is in; not set for a string of the active binary. */
+	source?: string;
+	/** Path of `source` in the bundle, when they differ. */
+	path?: string;
+	/** Offset of the string it is in. */
+	offset?: number;
+}
+
 export interface LocalisationString {
 	key: string;
 	value: string;

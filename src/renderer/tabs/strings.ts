@@ -1,10 +1,10 @@
 /**
  * Strings tab: displays extracted string entries with search and filters by
- * section. Supports toggling between binary strings and localisation strings.
+ * section. Supports switching between binary strings, localisation strings and endpoints.
  */
 
 import type { StringsSectionData } from "../../shared/ipc-types";
-import type { StringEntry, StringReferences } from "../../shared/types";
+import type { Endpoint, StringEntry, StringReferences } from "../../shared/types";
 import {
 	type Column,
 	copyItems,
@@ -18,6 +18,7 @@ import { announce, navigateTo, takePendingTarget } from "../navigation";
 import { getTabState, setTabState } from "../tab-state";
 import { el } from "../utils/dom";
 import { binaryLabel } from "../utils/format";
+import { resolveFile } from "../utils/security-references";
 
 const BINARY_COLUMNS: Column[] = [
 	{ key: "value", label: "String value" },
@@ -33,7 +34,19 @@ const LOCALISATION_COLUMNS: Column[] = [
 	{ key: "file", label: "File", width: "30%" }
 ];
 
-type Mode = "binary" | "localisation";
+const ENDPOINT_COLUMNS: Column[] = [
+	{ key: "host", label: "Host", width: "260px" },
+	{ key: "value", label: "Endpoint" },
+	{ key: "foundIn", label: "Found in", width: "240px" }
+];
+
+const ENDPOINT_KINDS: Record<Endpoint["kind"], string> = {
+	url: "URLs",
+	scheme: "URL schemes",
+	domain: "Associated domains"
+};
+
+type Mode = "binary" | "localisation" | "endpoints";
 
 interface StringRow extends Record<string, string | number> {
 	value: string;
@@ -43,6 +56,15 @@ interface StringRow extends Record<string, string | number> {
 	offsetHex: string;
 	/** The first function that uses it, and how many more do. */
 	usedBy: string;
+}
+
+interface EndpointRow extends Record<string, string | number> {
+	kind: Endpoint["kind"];
+	host: string;
+	value: string;
+	foundIn: string;
+	/** Position in the list of endpoints. */
+	index: number;
 }
 
 /** Most functions a menu offers for one string. */
@@ -137,8 +159,13 @@ export function renderStrings(
 		getTabState<string[]>(sessionId, "strings", "languages") ?? (english.length > 0 ? english : languages)
 	);
 
+	let endpoints: Endpoint[] = [];
+	let endpointRows: EndpointRow[] = [];
+	const activeKinds = new Set<string>(Object.keys(ENDPOINT_KINDS));
+
 	// ── Filter chips ──
-	const activeFilters = (): Set<string> => (mode === "binary" ? activeSections : activeLanguages);
+	const activeFilters = (): Set<string> =>
+		mode === "binary" ? activeSections : mode === "endpoints" ? activeKinds : activeLanguages;
 	const chips = new FilterChips<string>(
 		[],
 		(name) => activeFilters().has(name),
@@ -152,12 +179,22 @@ export function renderStrings(
 	);
 
 	function saveFilters(): void {
+		if (mode === "endpoints") return;
 		setTabState(sessionId, "strings", mode === "binary" ? "sections" : "languages", [...activeFilters()]);
 	}
 
 	function updateChips(): void {
-		const names = mode === "binary" ? sections : languages;
-		chips.setChips(names.map((name) => ({ value: name, label: name })));
+		let names = mode === "binary" ? sections : languages;
+		if (mode === "endpoints") {
+			const kinds = Object.keys(ENDPOINT_KINDS).filter((kind) => endpointRows.some((row) => row.kind === kind));
+			names = kinds.length > 1 ? kinds : [];
+		}
+		chips.setChips(
+			names.map((name) => ({
+				value: name,
+				label: mode === "endpoints" ? ENDPOINT_KINDS[name as Endpoint["kind"]] : name
+			}))
+		);
 		// The filters do not apply to other binaries
 		chips.element.classList.toggle("hidden", isAllBinaries || names.length === 0);
 	}
@@ -179,15 +216,30 @@ export function renderStrings(
 	const binaryColumns = BINARY_COLUMNS.map((column) =>
 		column.key === "usedBy" ? { ...column, onOpen: openUsedBy } : column
 	);
-	const currentView = () =>
-		mode === "binary"
-			? { columns: binaryColumns, storageKey: "cols:strings:binary", rows: binaryRows, searchKeys: ["value"] }
-			: {
-					columns: LOCALISATION_COLUMNS,
-					storageKey: "cols:strings:localisation",
-					rows: localisationRows,
-					searchKeys: ["key", "value"]
-				};
+	const endpointColumns = ENDPOINT_COLUMNS.map((column) =>
+		column.key === "foundIn" ? { ...column, onOpen: openEndpoint } : column
+	);
+	const views: Record<Mode, () => ConstructorParameters<typeof SearchTable>[0]["view"]> = {
+		binary: () => ({
+			columns: binaryColumns,
+			storageKey: "cols:strings:binary",
+			rows: binaryRows,
+			searchKeys: ["value"]
+		}),
+		localisation: () => ({
+			columns: LOCALISATION_COLUMNS,
+			storageKey: "cols:strings:localisation",
+			rows: localisationRows,
+			searchKeys: ["key", "value"]
+		}),
+		endpoints: () => ({
+			columns: endpointColumns,
+			storageKey: "cols:strings:endpoints",
+			rows: endpointRows,
+			searchKeys: ["value", "host"],
+			nouns: ["endpoint", "endpoints"]
+		})
+	};
 
 	updateChips();
 	const table = new SearchTable({
@@ -195,7 +247,7 @@ export function renderStrings(
 		section: "strings",
 		binaryCount,
 		nouns: ["string", "strings"],
-		view: currentView(),
+		view: views[mode](),
 		crossView: {
 			columns: [
 				{ key: "value", label: "String value" },
@@ -207,7 +259,8 @@ export function renderStrings(
 			})
 		},
 		filters: chips.element,
-		isShown: ({ source, language }) => {
+		isShown: ({ source, language, kind }) => {
+			if (kind !== undefined) return activeKinds.has(String(kind));
 			if (source !== undefined) return isSourceShown(String(source));
 			return !language || activeLanguages.has(String(language));
 		},
@@ -221,25 +274,44 @@ export function renderStrings(
 		mode = next;
 		setTabState(sessionId, "strings", "mode", mode);
 		updateChips();
-		table.setView(currentView());
+		table.setView(views[mode]());
+		if (mode === "endpoints") void loadEndpoints();
 	}
 
 	const wrapper = el("div", "tab-view tab-view--fill");
 	const modes = new Segmented<Mode>(
 		[
 			{ value: "binary", label: "Binary" },
-			{ value: "localisation", label: "Localisations" }
+			...(localisationEntries.length > 0 ? [{ value: "localisation" as const, label: "Localisations" }] : []),
+			{ value: "endpoints", label: "Endpoints" }
 		],
 		mode,
 		switchMode
 	);
-	if (localisationEntries.length > 0) {
-		const toolbar = el("div", "toolbar");
-		toolbar.appendChild(modes.element);
-		wrapper.appendChild(toolbar);
-	}
-	wrapper.appendChild(table.element);
+	const toolbar = el("div", "toolbar");
+	toolbar.appendChild(modes.element);
+	wrapper.append(toolbar, table.element);
 	container.appendChild(wrapper);
+
+	async function loadEndpoints(): Promise<void> {
+		try {
+			endpoints = await window.api.getEndpoints(sessionId);
+		} catch (err) {
+			console.error("[AppInspect] Failed to list endpoints:", err);
+			return;
+		}
+		endpointRows = endpoints.map(({ kind, host = "", value, source = "Binary strings" }, index) => ({
+			kind,
+			host,
+			value,
+			foundIn: source,
+			index
+		}));
+		if (mode !== "endpoints") return;
+		updateChips();
+		table.setView(views.endpoints());
+	}
+	if (mode === "endpoints") void loadEndpoints();
 
 	async function loadReferences(): Promise<void> {
 		try {
@@ -275,11 +347,8 @@ export function renderStrings(
 		table.applyFilters(false);
 	}
 
-	// ── Cross-tab jump from a Security finding ──
-	const target = takePendingTarget(sessionId, "strings");
-	if (target?.kind === "string") {
-		const { offset, value } = target;
-
+	/** Select a string, showing it if it is hidden. */
+	function showString({ offset, value }: { offset?: number; value?: string }): void {
 		// The saved mode, search or filters may hide the row.
 		if (mode !== "binary") {
 			modes.select("binary");
@@ -293,7 +362,7 @@ export function renderStrings(
 		if (!row) {
 			if (offset !== undefined) navigateTo(sessionId, { sectionTab: "hex", kind: "hex", offset });
 			else announce("String not found in this binary");
-			return { addEntries };
+			return;
 		}
 
 		if (!isSourceShown(row.source)) {
@@ -308,5 +377,18 @@ export function renderStrings(
 			if (table.jumpTo(isTarget)) announce("Opened string in Strings");
 		});
 	}
+
+	/** Go to where an endpoint was found. */
+	function openEndpoint(row: TableRow): void {
+		const { kind, source, path, offset } = endpoints[Number(row.index)]!;
+		if (kind === "scheme") navigateTo(sessionId, { sectionTab: "infoPlist", kind: "section" });
+		else if (kind === "domain") navigateTo(sessionId, { sectionTab: "entitlements", kind: "section" });
+		else if (source !== undefined) navigateTo(sessionId, resolveFile(path ?? source));
+		else showString({ offset });
+	}
+
+	// ── Cross-tab jump from a Security finding ──
+	const target = takePendingTarget(sessionId, "strings");
+	if (target?.kind === "string") showString(target);
 	return { addEntries };
 }

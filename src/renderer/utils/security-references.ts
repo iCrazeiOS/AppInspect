@@ -106,6 +106,13 @@ function electronFileTarget(path: string): NavigationTarget {
 	return { sectionTab: "electron", kind: "electron", view: "files", path };
 }
 
+/** Where to see a file of the bundle. The Files tab does not list what is inside an Electron archive. */
+export function resolveFile(path: string): NavigationTarget {
+	return path.startsWith(ELECTRON_ASAR_PREFIX)
+		? electronFileTarget(path.slice(ELECTRON_ASAR_PREFIX.length))
+		: { sectionTab: "files", kind: "file", path };
+}
+
 /** The symbols a finding about functions names as evidence; empty for any other finding. */
 export function evidenceSymbols({ category, evidence }: SecurityFinding): string[] {
 	return SYMBOL_CATEGORIES.has(category) ? evidence.split(", ").filter(Boolean) : [];
@@ -149,11 +156,7 @@ export function resolveReference(
 		case "source": {
 			const source = finding.source?.trim();
 			if (!source) return null;
-
-			// Whatever was found, the Files tab does not list what is inside the archive
-			if (ctx.hasElectron && source.startsWith(ELECTRON_ASAR_PREFIX)) {
-				return electronFileTarget(source.slice(ELECTRON_ASAR_PREFIX.length));
-			}
+			if (ctx.hasElectron && source.startsWith(ELECTRON_ASAR_PREFIX)) return resolveFile(source);
 
 			if (finding.category.startsWith("electron-")) {
 				if (!ctx.hasElectron) return null;

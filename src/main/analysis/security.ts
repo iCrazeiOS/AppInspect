@@ -14,6 +14,7 @@ import type { BinaryHardening, EncryptionInfo, SecurityFinding, StringEntry, Sym
 import { MH_EXECUTE, MH_OBJECT, MH_PIE } from "../parser/macho";
 import { loadSettings } from "../settings";
 import { checkDebugArtifacts } from "./debug-artifacts";
+import { collectFileUrls, type FileUrl } from "./endpoints";
 import type { HijackableLibraries } from "./library-hijack";
 
 // ── Constants ──
@@ -413,8 +414,13 @@ function isAssetJSON(content: string): boolean {
  *
  * Scans line-by-line to prevent greedy patterns (e.g. URL-with-credentials)
  * from spanning across unrelated content and producing false positives.
+ *
+ * Adds the URLs of the files to `urls`, as this is the one time they are read.
  */
-export function scanBundleFileContents(files: Iterable<BundleFileEntry>): SecurityFinding[] {
+export function scanBundleFileContents(
+	files: Iterable<BundleFileEntry>,
+	urls: Map<string, FileUrl> = new Map()
+): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>(); // dedupe by category+message+evidence+source
 	const budget: SecretScanBudget = { base64Decodes: MAX_BUNDLE_BASE64_DECODES };
@@ -430,6 +436,8 @@ export function scanBundleFileContents(files: Iterable<BundleFileEntry>): Securi
 		// Skip package manager metadata (npm registry URLs trigger false positives)
 		const baseName = file.relativePath.split("/").pop() ?? "";
 		if (baseName === "package-lock.json" || baseName === "yarn.lock") continue;
+
+		collectFileUrls(urls, file.relativePath, file.content);
 
 		const scope = secretScanScope(file.content);
 		const jailbreakPatterns = JAILBREAK_PATTERNS.filter((pattern) => pattern.test(file.content));

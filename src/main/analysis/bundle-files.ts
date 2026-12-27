@@ -13,6 +13,7 @@ import { decodeBomText, parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
 import { withoutAsar } from "../util/no-asar";
 import { type ListDir, listDir, readDirSorted } from "../util/read-dir";
+import type { FileUrl } from "./endpoints";
 import type { BundleFileEntry } from "./security";
 import { isScannableFile, scanBundleFileContents } from "./security";
 
@@ -59,13 +60,14 @@ export function readBundleFiles(appBundlePath: string, plists: PlistCache = new 
 	return withoutAsar(() => [...readFiles(appBundlePath, plists)]);
 }
 
-/** Scan the files `readBundleFiles` returns, holding only one in memory at a time. */
+/** Scan the files `readBundleFiles` returns, holding only one in memory at a time. Adds the URLs in them to `urls`. */
 export function scanBundleFiles(
 	appBundlePath: string,
 	plists: PlistCache = new Map(),
-	list: ListDir = listDir
+	list: ListDir = listDir,
+	urls: Map<string, FileUrl> = new Map()
 ): SecurityFinding[] {
-	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists, list)));
+	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists, list), urls));
 }
 
 function* readFiles(appBundlePath: string, plists: PlistCache, list: ListDir = listDir): Generator<BundleFileEntry> {

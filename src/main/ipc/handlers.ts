@@ -218,6 +218,8 @@ export function registerIPCHandlers(): void {
 
 	handle("get-string-references", ({ sessionId }) => getSession(sessionId).getStringReferences());
 
+	handle("get-endpoints", ({ sessionId }) => getSession(sessionId).getEndpoints());
+
 	handle("get-size-tree", ({ sessionId }) => getSession(sessionId).getSizeTree());
 
 	handle("close-session", ({ sessionId }) => closeSession(sessionId));

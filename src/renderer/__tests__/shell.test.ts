@@ -74,6 +74,7 @@ const api = {
 		}
 		return null;
 	},
+	getEndpoints: async () => [],
 	getStringReferences: async () => ({ functions: [], byOffset: new Map() }),
 	closeSession: async (sessionId) => {
 		calls.push(["closeSession", sessionId]);

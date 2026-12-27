@@ -1,5 +1,6 @@
 import type {
 	AppSettings,
+	Endpoint,
 	FilePreviewContent,
 	LibraryGraphData,
 	SizeTreeNode,
@@ -54,6 +55,7 @@ export interface AppInspectAPI {
 	closeComparison(sessionId: string): Promise<void>;
 	getLibraryGraph(sessionId: string): Promise<LibraryGraphData>;
 	getStringReferences(sessionId: string): Promise<StringReferences>;
+	getEndpoints(sessionId: string): Promise<Endpoint[]>;
 	getSizeTree(sessionId: string): Promise<SizeTreeNode>;
 	readHex(
 		sessionId: string,

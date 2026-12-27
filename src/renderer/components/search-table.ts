@@ -32,6 +32,8 @@ interface SearchTableOptions {
 interface SearchTableView extends TableView {
 	/** Keys of the values that the search looks in. */
 	searchKeys: string[];
+	/** What a row is, when not what the others of the table are. */
+	nouns?: [string, string];
 }
 
 export class SearchTable {
@@ -96,8 +98,9 @@ export class SearchTable {
 
 	/** Filter again, after the filters or the rows themselves have changed. */
 	applyFilters(toTop = true): void {
-		const { nouns, isShown } = this.options;
+		const { isShown } = this.options;
 		const isLocal = !this.cross.isActive;
+		const nouns = (isLocal && this.view.nouns) || this.options.nouns;
 		const matches = this.matches;
 		const { searchKeys } = this.view;
 		this.table.setFilter((row) => {

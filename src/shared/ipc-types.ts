@@ -7,6 +7,7 @@ import type {
 	AsarEntry,
 	BinaryHardening,
 	ElectronInfo,
+	Endpoint,
 	FatArch,
 	FileEntry,
 	FilePreviewContent,
@@ -253,6 +254,10 @@ export type InvokeChannelMap = {
 	"get-string-references": {
 		params: { sessionId: string };
 		result: StringReferences;
+	};
+	"get-endpoints": {
+		params: { sessionId: string };
+		result: Endpoint[];
 	};
 	"get-size-tree": {
 		params: { sessionId: string };

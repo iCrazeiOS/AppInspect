@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld("api", {
 	closeComparison: (sessionId: string) => ipcRenderer.invoke("close-comparison", { sessionId }),
 	getLibraryGraph: (sessionId: string) => ipcRenderer.invoke("get-library-graph", { sessionId }),
 	getStringReferences: (sessionId: string) => ipcRenderer.invoke("get-string-references", { sessionId }),
+	getEndpoints: (sessionId: string) => ipcRenderer.invoke("get-endpoints", { sessionId }),
 	getSizeTree: (sessionId: string) => ipcRenderer.invoke("get-size-tree", { sessionId }),
 	readHex: (sessionId: string, offset: number, length: number) =>
 		ipcRenderer.invoke("read-hex", { sessionId, offset, length }),
