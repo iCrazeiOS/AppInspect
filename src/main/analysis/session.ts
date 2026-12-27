@@ -91,7 +91,12 @@ import { type HexReadResult, readHexAt, searchHexInFile } from "./hex";
 import { buildLibraryGraph } from "./library-graph";
 import { checkPrivacyManifests } from "./privacy-manifest";
 import { type ProgressCallback, scaleProgress } from "./progress";
-import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
+import {
+	type BinarySearchIndex,
+	type CrossBinarySearchResult,
+	listMethods,
+	type SearchableSection
+} from "./search-index";
 import { dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
 import { describeStringReferences } from "./string-references";
@@ -567,6 +572,49 @@ export class AnalysisSession {
 		};
 	}
 
+	// ── Objective-C headers ──────────────────────────────────────────
+
+	/** What to export headers of: every binary, or one. The objects of a static library count as one. */
+	listHeaderGroups(binaryIndex?: number): { name: string; binaryIndexes: number[] }[] {
+		if (binaryIndex !== undefined) {
+			const binary = this.binaries[binaryIndex];
+			if (!binary) throw new Error(`Binary index ${binaryIndex} out of range (0-${this.binaries.length - 1})`);
+			return [{ name: binary.name, binaryIndexes: [binaryIndex] }];
+		}
+		const groups = new Map<string, { name: string; binaryIndexes: number[] }>();
+		this.binaries.forEach(({ name, path: binaryPath }, index) => {
+			const directory = path.dirname(binaryPath);
+			const library = this.staticLibraries.get(directory);
+			const key = library ? directory : binaryPath;
+			const slice = / \([^()]+\)$/.exec(name)?.[0] ?? "";
+			const group = groups.get(key) ?? {
+				name: library ? path.basename(library) + slice : name,
+				binaryIndexes: []
+			};
+			group.binaryIndexes.push(index);
+			groups.set(key, group);
+		});
+		return [...groups.values()];
+	}
+
+	/** The Objective-C metadata of a binary, running only the parsers it takes unless it was analysed before. */
+	async readObjCMetadata(
+		binaryIndex: number
+	): Promise<
+		Pick<BinaryAnalysisResult, "classes" | "categories" | "protocols" | "protocolDetails" | "encryptionInfo">
+	> {
+		await this.ensureComplete();
+		const kept = this.needsSection("objc") ? this.findAnalysis(binaryIndex, this.preferredArch) : null;
+		if (kept) return kept;
+		return analyseBinaryFile(
+			this.binaries[binaryIndex]!.path,
+			() => {},
+			this.preferredArch?.cpuType,
+			this.preferredArch?.cpuSubtype,
+			{ ...this.scanOptions(new Set(["objc"])), isArchOptional: true }
+		);
+	}
+
 	// ── Endpoints ────────────────────────────────────────────────────
 
 	/** URLs of the active binary and the bundle's files, with the app's URL schemes and associated domains. */
@@ -671,9 +719,10 @@ export class AnalysisSession {
 		return result.ok ? this.openedFiles.add(entryPath, result.data.data) : null;
 	}
 
-	/** Read a file from the loaded container for preview, confined to session roots. */
+	/** Read a file from the loaded container for preview, confined to session roots. Relative paths start at the bundle. */
 	readWorkspaceFile(filePath: string, maxBytes: number, includeImage = false): FilePreviewContent | null {
-		return readFilePreview(filePath, this.getAllowedOpenRoots(), maxBytes, includeImage);
+		const resolved = path.resolve(this.appBundlePath ?? path.dirname(this.filePath), filePath);
+		return readFilePreview(resolved, this.getAllowedOpenRoots(), maxBytes, includeImage);
 	}
 
 	// ── Size treemap ────────────────────────────────────────────────────
@@ -764,6 +813,7 @@ export class AnalysisSession {
 					));
 				index.set(i, {
 					objc: result.classes.map((c) => c.name),
+					objcMethods: listMethods(result),
 					strings: result.strings.map((s) => s.value),
 					symbols: result.symbols.map((s) => s.demangled ?? s.name),
 					symbolTypes: result.symbols.map((s) => s.type),
@@ -774,6 +824,7 @@ export class AnalysisSession {
 			} catch {
 				index.set(i, {
 					objc: [],
+					objcMethods: [],
 					strings: [],
 					symbols: [],
 					symbolTypes: [],
@@ -830,6 +881,14 @@ export class AnalysisSession {
 					if (section === "swift") result.descriptorAddress = entry.swiftAddresses[i];
 					results.push(result);
 				}
+			}
+			// A single character is in nearly every method
+			if (section !== "objc" || query.length < 2) continue;
+			const isWholeName = query.includes("[");
+			for (const { owner, selector, isClassMethod } of entry.objcMethods) {
+				const match = `${isClassMethod ? "+" : "-"}[${owner} ${selector}]`;
+				if (!matcher(isWholeName ? match : selector)) continue;
+				results.push({ binaryIndex, binaryName: bin.name, binaryType: bin.type, match });
 			}
 		}
 

@@ -34,6 +34,8 @@ interface TypeListOptions<T> {
 	isShown: (item: T, matches: Matcher | null) => boolean;
 	/** The item that a result of searching every binary stands for. */
 	findResult: (result: CrossBinarySearchResult) => T | undefined;
+	/** Open a result that stands for part of an item, such as one of its methods. Returns whether it did. */
+	openPart?: (result: CrossBinarySearchResult) => boolean;
 	/** `isOpened` is false when the selection only moved there with the arrow keys. */
 	onSelect: (item: T, isOpened: boolean) => void;
 	filters?: HTMLElement;
@@ -111,7 +113,7 @@ export class TypeList<T> {
 
 	/** Show the list. Call once a selection can be handled, as there may be one waiting. */
 	start(): void {
-		const { sessionId, section, findResult, onLeaveOtherBinaries, onScopeChange } = this.options;
+		const { sessionId, section, findResult, openPart, onLeaveOtherBinaries, onScopeChange } = this.options;
 		onScopeChange?.(this.cross.isActive);
 		const saved = getSearchState(sessionId, section);
 		if (saved?.term || saved?.caseSensitive) {
@@ -121,8 +123,10 @@ export class TypeList<T> {
 		}
 		if (onLeaveOtherBinaries && !saved?.term) this.cross.listAll();
 
-		const item = pending?.section === section ? findResult(pending.result) : undefined;
+		const result = pending?.section === section ? pending.result : null;
 		pending = null;
+		if (result && openPart?.(result)) return;
+		const item = result ? findResult(result) : undefined;
 		if (item !== undefined) {
 			this.reveal(item);
 			// Again after the tab's stored scroll has been restored
@@ -137,7 +141,8 @@ export class TypeList<T> {
 			const { results } = this.cross;
 			this.list.setRows(results, true, RESULT_ROW_HEIGHT);
 			this.list.setPlaceholder(this.cross.buildPlaceholder(this.searchBar.getValue()));
-			this.searchBar.updateCount(results.length, results.length, plural(results.length, ...nouns));
+			const resultNouns: [string, string] = this.options.openPart ? ["match", "matches"] : nouns;
+			this.searchBar.updateCount(results.length, results.length, plural(results.length, ...resultNouns));
 			return;
 		}
 		this.shown = items.filter((item) => isShown(item, this.matches));
@@ -166,13 +171,20 @@ export class TypeList<T> {
 
 	/** Select an item reached from elsewhere, clearing the filters and the search if they hide it. */
 	reveal(item: T): void {
-		if (this.cross.isActive || !this.shown.includes(item)) {
-			this.cross.setActive(false);
-			this.options.resetFilters?.();
-			this.options.onScopeChange?.(false);
-			this.searchBar.setValue("", false);
-		}
+		if (this.cross.isActive || !this.shown.includes(item)) this.listAll();
 		this.select(item, true);
+	}
+
+	/** List this binary's items again when those of every binary are shown. */
+	leaveOtherBinaries(): void {
+		if (this.cross.isActive) this.listAll();
+	}
+
+	private listAll(): void {
+		this.cross.setActive(false);
+		this.options.resetFilters?.();
+		this.options.onScopeChange?.(false);
+		this.searchBar.setValue("", false);
 	}
 
 	private select(item: T, isOpened: boolean): void {
@@ -184,6 +196,7 @@ export class TypeList<T> {
 	private openResult(result: CrossBinarySearchResult): void {
 		const dropdown = document.querySelector<HTMLSelectElement>("#binary-dropdown")!;
 		if (dropdown.value === String(result.binaryIndex)) {
+			if (this.options.openPart?.(result)) return;
 			const item = this.options.findResult(result);
 			if (item !== undefined) this.reveal(item);
 			return;
@@ -209,7 +222,7 @@ export class TypeList<T> {
 			element.title = name;
 		}
 		element.addEventListener("contextmenu", (event) =>
-			showContextMenu(event, copyItems([`${this.options.nouns[0]} name`, name]))
+			showContextMenu(event, copyItems([/^[-+]\[/.test(name) ? "method" : `${this.options.nouns[0]} name`, name]))
 		);
 		return element;
 	}

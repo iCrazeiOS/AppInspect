@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { ObjCMethod } from "../../../shared/types";
 import { AnalysisSession, analyseBinaryFile } from "../orchestrator";
-import type { BinarySearchIndex } from "../search-index";
+import { type BinarySearchIndex, listMethods } from "../search-index";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-search-index-test");
 const TEST_FILE = path.join(TMP_DIR, "dylib-test.bin");
@@ -92,6 +93,7 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 		await session.analyseMachO(TEST_FILE, () => {});
 		const entry: BinarySearchIndex = {
 			objc: [],
+			objcMethods: [],
 			strings: [],
 			symbols: [],
 			symbolTypes: [],
@@ -129,6 +131,38 @@ describe("AnalysisSession.searchAllBinaries swift section", () => {
 		const session = new AnalysisSession();
 		await session.analyseMachO(TEST_FILE, () => {});
 		expect(await session.searchAllBinaries("x", "swift", () => {})).toEqual([]);
+	});
+});
+
+describe("AnalysisSession.searchAllBinaries objc section", () => {
+	const method = (selector: string, _isClassMethod?: boolean) =>
+		({ selector, signature: "", _isClassMethod }) as unknown as ObjCMethod;
+
+	async function search(query: string): Promise<string[]> {
+		const session = new AnalysisSession();
+		await session.analyseMachO(TEST_FILE, () => {});
+		const objcMethods = listMethods({
+			classes: [{ name: "Login", methods: [method("loginWithToken:"), method("shared", true), method("")] }],
+			categories: [{ name: "Extras", className: "NSString", methods: [method("loginHash")] }]
+		} as unknown as Parameters<typeof listMethods>[0]);
+		const entry = { objc: ["Login"], objcMethods } as unknown as BinarySearchIndex;
+		(session as unknown as { searchIndex: Promise<Map<number, BinarySearchIndex>> }).searchIndex = Promise.resolve(
+			new Map([[0, entry]])
+		);
+		return (await session.searchAllBinaries(query, "objc", () => {})).map(({ match }) => match);
+	}
+
+	it("matches classes by name and methods by selector, those of categories too", async () => {
+		expect(await search("login")).toEqual(["Login", "-[Login loginWithToken:]", "-[NSString(Extras) loginHash]"]);
+		expect(await search("shared")).toEqual(["+[Login shared]"]);
+	});
+
+	it("matches the whole method name when the query is written like one", async () => {
+		expect(await search("[Login s")).toEqual(["+[Login shared]"]);
+	});
+
+	it("leaves methods out for a single character, as when every class is listed", async () => {
+		expect(await search("l")).toEqual(["Login"]);
 	});
 });
 

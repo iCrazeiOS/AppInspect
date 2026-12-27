@@ -187,6 +187,7 @@ export function renderObjC(
 	let member: Member | null = null;
 	/** Row of the selected member. */
 	let memberRow: HTMLElement | null = null;
+	const memberOfRow = new WeakMap<HTMLElement, Member>();
 	/** Titles of member groups the user has closed, which stay closed for other classes. */
 	const closedGroups = new Set<string>();
 
@@ -272,6 +273,7 @@ export function renderObjC(
 		renderRow: (cls) => el("div", undefined, cls.name),
 		isShown: (cls, matches) => !matches || matches(cls.name),
 		findResult: (result) => classByName.get(result.match),
+		openPart: ({ match }) => openMethod(match),
 		onSelect: (cls, isOpened) => show({ kind: "class", value: cls }, isOpened),
 		onLeaveOtherBinaries: isEmpty ? () => renderObjC(container, data, binaryCount, sessionId) : undefined,
 		isWide: true
@@ -330,6 +332,37 @@ export function renderObjC(
 		show(target, isNew);
 	}
 
+	/** Open the class or category of a method given as `-[Class method:]`, and select it. */
+	function openMethod(name: string): boolean {
+		const [, sign, className, categoryName, selector] = /^([-+])\[(\S+?)(?:\(([^)]*)\))? (.+)\]$/.exec(name) ?? [];
+		if (!selector) return false;
+		const isMethod = (method: ObjCMethod): boolean =>
+			method.selector === selector && !!method._isClassMethod === (sign === "+");
+		const cls = categoryName === undefined ? classByName.get(className!) : undefined;
+		const category = categories.find(
+			(item) => item.className === className && item.name === categoryName && item.methods.some(isMethod)
+		);
+		const method = (cls ?? category)?.methods.find(isMethod);
+		if (!method) return false;
+		if (cls) open({ kind: "class", value: cls });
+		else {
+			classList.leaveOtherBinaries();
+			open({ kind: "category", value: category! });
+		}
+		memberSearch.setValue("", false);
+		// After the tab's stored scroll has been restored
+		requestAnimationFrame(() => {
+			if (cls) classList.highlight(cls);
+			const row = Array.from(detail.querySelectorAll<HTMLElement>(".detail-row")).find(
+				(element) => memberOfRow.get(element)?.value === method
+			);
+			if (!row) return;
+			selectMember({ kind: "method", value: method }, row);
+			row.scrollIntoView({ block: "center" });
+		});
+		return true;
+	}
+
 	function openProtocol(name: string): void {
 		const protocol = protocolByName.get(name);
 		if (protocol) open({ kind: "protocol", value: protocol });
@@ -369,6 +402,7 @@ export function renderObjC(
 	function buildMemberRow(item: Member, onSelect: (row: HTMLElement) => void): HTMLElement {
 		const row = el("li", "detail-row mono");
 		const text = declaration(item);
+		memberOfRow.set(row, item);
 		row.innerHTML = highlightObjC(text);
 		row.title = item.kind === "ivar" ? `${text}  // offset ${item.value.offset}` : text;
 		if (item.value === member?.value) {

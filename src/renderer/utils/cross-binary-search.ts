@@ -16,6 +16,9 @@ const SECTION_NOUNS: Record<SearchableSection, string> = {
 	swift: "Swift types"
 };
 
+/** What a search looks through, when that is more than what is listed. */
+const SEARCH_NOUNS: Partial<Record<SearchableSection, string>> = { objc: "Objective-C classes and methods" };
+
 export class CrossBinarySearch {
 	results: CrossBinarySearchResult[] = [];
 	private _isActive = false;
@@ -114,11 +117,12 @@ export class CrossBinarySearch {
 		if (this.isLoading) return buildLoading("Indexing binaries\u2026");
 		if (this.results.length > 0) return null;
 		const noun = SECTION_NOUNS[this.section];
-		if (term) return buildHint(`No matching ${noun} in any binary.`);
+		const searched = SEARCH_NOUNS[this.section] ?? noun;
+		if (term) return buildHint(`No matching ${searched} in any binary.`);
 		if (this.isExhausted) {
 			return buildHint(`No ${noun} in any of the ${formatCount(this.binaryCount, "binary", "binaries")}.`);
 		}
-		const hint = buildHint(`Search for ${noun} in all binaries.`);
+		const hint = buildHint(`Search for ${searched} in all binaries.`);
 		const link = el("button", "link", `Show all ${noun}`);
 		link.type = "button";
 		link.addEventListener("click", () => this.listAll());

@@ -87,5 +87,9 @@ describe("AnalysisSession.getEndpoints", () => {
 		expect(session.getEndpoints()).toMatchObject([
 			{ kind: "url", value: "https://api.a.test", path: "Contents/Resources/config.json" }
 		]);
+		// Which is how to read them
+		expect(session.readWorkspaceFile("Contents/Resources/config.json", 1024)?.text).toContain("api.a.test");
+		fs.writeFileSync(path.join(root, "outside.json"), "{}");
+		expect(session.readWorkspaceFile("../outside.json", 1024)).toBeNull();
 	});
 });

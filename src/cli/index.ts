@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import { version } from "../../package.json";
 import { AnalysisSession, diffSessions, sectionsForDiff } from "../main/analysis/orchestrator";
 import { formatDiffLines } from "../main/export/diff-text";
+import { exportHeaderFolders } from "../main/export/header-folders";
 import { exportAnalysisChunks } from "../main/export/json";
 import { exportSarif, findingsAtOrAbove } from "../main/export/sarif";
 import { gatherChunks, writeFileChunks } from "../main/util/write-chunks";
@@ -19,6 +20,7 @@ import type { ArchPreference } from "../shared/arch";
 import { ARCH_NAMES, parseArch } from "../shared/arch";
 import { printable } from "../shared/diff-format";
 import { errorMessage } from "../shared/error";
+import { formatCount } from "../shared/format";
 import { SECTION_NAMES, type SectionName } from "../shared/ipc-types";
 import { jsonChunks } from "../shared/json";
 import type { AnalysisResult } from "../shared/types";
@@ -32,7 +34,7 @@ export interface CliOptions {
 	file?: string;
 	/** Newer version to compare `file` with; set for the diff command only. */
 	newFile?: string;
-	command: "analyse" | "diff";
+	command: "analyse" | "diff" | "headers";
 	format: OutputFormat;
 	sections?: SectionName[];
 	binary?: number;
@@ -50,12 +52,15 @@ export class UsageError extends Error {}
 
 const USAGE = `Usage: appinspect <file-or-folder> [options]
        appinspect diff <old> <new> [options]
+       appinspect headers <file-or-folder> --out <folder> [options]
 
 Analyse an iOS/macOS binary (IPA, DEB, .app bundle, .xcframework, Mach-O, dylib, or
 static library), or scan a folder for binaries, static libraries and .deb packages.
 With diff, compare two versions of one and print a summary. Accepts --json, --section,
---arch, --out, --no-clobber, --no-pretty and --quiet. To analyse a file that is itself
-called diff, write ./diff.
+--arch, --out, --no-clobber, --no-pretty and --quiet.
+With headers, write Objective-C headers for every binary in it, with a folder for each.
+Accepts --binary, --arch, --no-clobber and --quiet.
+To analyse a file that is itself called diff or headers, write ./diff or ./headers.
 
 Options:
   --json                Emit the full analysis (default), or the full diff, as JSON
@@ -67,8 +72,9 @@ Options:
   --binary <index>      Analyse a specific binary index instead of the main one
   --arch <name>         Analyse a specific architecture slice of fat binaries:
                         ${ARCH_NAMES.join("|")}
-  --out <path>          Write output to a file (overwrites if it exists; default: stdout)
-  --no-clobber          Refuse to overwrite an existing --out file
+  --out <path>          Write output to a file (overwrites if it exists; default:
+                        stdout), or headers to a folder
+  --no-clobber          Refuse to write to an --out path that exists
   --pretty              Pretty-print JSON (default)
   --no-pretty           Minify JSON
   --fail-on <level>     Exit 3 when a finding at/above this severity exists:
@@ -77,14 +83,19 @@ Options:
   --version             Print version
   --help, -h            Print this help`;
 
-/** Options that only make sense for the analysis of a single file. */
-const ANALYSE_ONLY_OPTIONS = ["--sarif", "--binary", "--fail-on"];
+/** Options that make no sense for a command. */
+const INAPPLICABLE_OPTIONS: Record<CliOptions["command"], string[]> = {
+	analyse: [],
+	diff: ["--sarif", "--binary", "--fail-on"],
+	headers: ["--json", "--sarif", "--section", "--pretty", "--no-pretty", "--fail-on"]
+};
 
 /** Parse CLI arguments. Pure — throws UsageError on invalid input. */
 export function parseArgs(argv: string[]): CliOptions {
-	const isDiff = argv[0] === "diff";
+	const command = argv[0] === "diff" || argv[0] === "headers" ? argv[0] : "analyse";
+	const isDiff = command === "diff";
 	const options: CliOptions = {
-		command: isDiff ? "diff" : "analyse",
+		command,
 		format: isDiff ? "text" : "json",
 		noClobber: false,
 		pretty: true,
@@ -95,9 +106,9 @@ export function parseArgs(argv: string[]): CliOptions {
 	};
 	const sections: SectionName[] = [];
 
-	for (let i = isDiff ? 1 : 0; i < argv.length; i++) {
+	for (let i = command === "analyse" ? 0 : 1; i < argv.length; i++) {
 		const arg = argv[i]!;
-		if (isDiff && ANALYSE_ONLY_OPTIONS.includes(arg)) throw new UsageError(`${arg} does not apply to diff`);
+		if (INAPPLICABLE_OPTIONS[command].includes(arg)) throw new UsageError(`${arg} does not apply to ${command}`);
 		switch (arg) {
 			case "--json":
 				options.format = "json";
@@ -230,6 +241,35 @@ async function runDiff(
 	return writeOutput(output, options);
 }
 
+async function runHeaders(
+	file: string,
+	outputDir: string,
+	{ arch, binary }: CliOptions,
+	progress: (phase: string, percent: number) => void
+): Promise<number> {
+	try {
+		const session = new AnalysisSession();
+		session.setRequestedSections(["objc"]);
+		// With --binary, only that binary has to contain the --arch slice, not the main one.
+		if (arch && binary === undefined) session.setPreferredArch(arch);
+		await session.analyseFile(file, progress);
+		if (binary !== undefined) await session.analyseBinary(binary, progress, arch?.cpuType, arch?.cpuSubtype);
+
+		const folders = await exportHeaderFolders(session, outputDir, progress, binary);
+		for (const { name, folder, headers, skipped } of folders) {
+			const written = folder ? [`${formatCount(headers, "header")} in ${folder}`] : [];
+			const outcome = [...written, ...(skipped ? [`skipped (${skipped})`] : [])].join(", ");
+			process.stdout.write(`${printable(`${name}: ${outcome || "no Objective-C classes"}`)}\n`);
+		}
+		const total = folders.reduce((sum, { headers }) => sum + headers, 0);
+		process.stdout.write(`Wrote ${formatCount(total, "header")} to ${outputDir}\n`);
+		return total === 0 && folders.some(({ skipped }) => skipped) ? 1 : 0;
+	} catch (err) {
+		process.stderr.write(`error: ${errorMessage(err)}\n`);
+		return 1;
+	}
+}
+
 async function main(argv: string[]): Promise<number> {
 	let options: CliOptions;
 	try {
@@ -256,6 +296,10 @@ async function main(argv: string[]): Promise<number> {
 		process.stderr.write(`error: ${missing}\n\n${USAGE}\n`);
 		return 2;
 	}
+	if (options.command === "headers" && !options.out) {
+		process.stderr.write(`error: headers needs --out, the folder to write to\n\n${USAGE}\n`);
+		return 2;
+	}
 	for (const input of newFile ? [file, newFile] : [file]) {
 		if (fs.existsSync(input)) continue;
 		process.stderr.write(`error: file not found: ${input}\n`);
@@ -263,7 +307,7 @@ async function main(argv: string[]): Promise<number> {
 	}
 
 	if (options.out && options.noClobber && fs.existsSync(options.out)) {
-		process.stderr.write(`error: refusing to overwrite existing file: ${options.out}\n`);
+		process.stderr.write(`error: refusing to overwrite: ${options.out}\n`);
 		return 1;
 	}
 
@@ -272,6 +316,7 @@ async function main(argv: string[]): Promise<number> {
 		: (phase: string, percent: number) => process.stderr.write(`${printable(phase)} (${percent}%)\n`);
 
 	if (newFile) return runDiff(file, newFile, options, progress);
+	if (options.command === "headers") return runHeaders(file, options.out!, options, progress);
 
 	const session = new AnalysisSession();
 	// With --binary, only that binary has to contain the --arch slice, not the main one.

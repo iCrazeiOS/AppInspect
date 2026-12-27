@@ -115,4 +115,12 @@ describe("parseArgs", () => {
 		expect(parseArgs(["./diff"])).toMatchObject({ command: "analyse", file: "./diff" });
 		expect(parseArgs(["diff", "./diff", "diff"])).toMatchObject({ file: "./diff", newFile: "diff" });
 	});
+
+	it("parses the headers command and rejects what does not apply to it", () => {
+		const options = parseArgs(["headers", "/tmp/App.ipa", "--out", "headers", "--binary", "2", "--quiet"]);
+		expect(options).toMatchObject({ command: "headers", file: "/tmp/App.ipa", out: "headers", binary: 2 });
+		expect(parseArgs(["./headers"])).toMatchObject({ command: "analyse", file: "./headers" });
+		expect(() => parseArgs(["headers", "/tmp/App.ipa", "--sarif"])).toThrow(UsageError);
+		expect(() => parseArgs(["headers", "/tmp/App.ipa", "/tmp/Other.ipa"])).toThrow(UsageError);
+	});
 });

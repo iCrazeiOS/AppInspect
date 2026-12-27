@@ -18,7 +18,7 @@ import { clearCache, getCacheInfo } from "../analysis/cache";
 import { AnalysisSession, Comparisons, isSupportedFile } from "../analysis/orchestrator";
 import { sectionAvailability } from "../analysis/section-availability";
 import { getSectionData } from "../analysis/section-data";
-import { buildHeaders } from "../export/headers";
+import { writeHeaders } from "../export/header-folders";
 import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
 import { isInsideAny } from "../util/safe-path";
@@ -289,9 +289,8 @@ export function registerIPCHandlers(): void {
 		);
 		if (!outputDir) return { success: false };
 
-		const files = buildHeaders({ ...objc, binaryName: session.getActiveBinaryName() });
-		for (const file of files) writeFileSync(path.join(outputDir, file.name), file.content, "utf-8");
-		return { success: true, path: outputDir, files: files.length };
+		const files = writeHeaders(outputDir, { ...objc, binaryName: session.getActiveBinaryName() });
+		return { success: true, path: outputDir, files };
 	});
 
 	handleSession("export-asar", { success: false }, async ({ sessionId }, event) => {

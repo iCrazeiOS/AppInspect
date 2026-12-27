@@ -22,6 +22,7 @@ import { version } from "../../package.json";
 import { MAX_HEX_MATCHES } from "../main/analysis/hex";
 import { AnalysisSession, diffSessions, formatHexdump, pruneCache } from "../main/analysis/orchestrator";
 import { getSectionData } from "../main/analysis/section-data";
+import { exportHeaderFolders } from "../main/export/header-folders";
 import { fingerprint } from "../main/util/fingerprint";
 import { isReallyInside } from "../main/util/safe-path";
 import { ARCH_NAMES, type ArchPreference, parseArch } from "../shared/arch";
@@ -190,6 +191,13 @@ function flattenAsar(entries: AsarEntry[]): AsarEntry[] {
 
 const server = new McpServer({ name: "appinspect", version });
 
+const maxBytesParam = z
+	.number()
+	.optional()
+	.describe(
+		`Max bytes to read (default: ${FILE_PREVIEW_BYTES}; capped at ${FILE_PREVIEW_FULL_BYTES / (1024 * 1024)} MB)`
+	);
+
 server.registerTool(
 	"analyse_file",
 	{
@@ -340,7 +348,12 @@ server.registerTool(
 			"and the offset and limit used.",
 		inputSchema: {
 			query: z.string().describe("Search query"),
-			section: z.enum(SEARCHABLE_SECTIONS).describe("Section to search (objc matches ObjC class names)"),
+			section: z
+				.enum(SEARCHABLE_SECTIONS)
+				.describe(
+					"Section to search (objc matches class names and, from 2 characters, method selectors, given as " +
+						"-[Class method:]; with a [ in the query, that whole name is matched)"
+				),
 			isRegex: z.boolean().optional().describe("Treat query as regex (default: false)"),
 			caseSensitive: z.boolean().optional().describe("Case-sensitive match (default: false)"),
 			offset: nonNegativeInt.optional().describe("Matches to skip (default: 0)"),
@@ -424,6 +437,49 @@ server.registerTool(
 );
 
 server.registerTool(
+	"export_headers",
+	{
+		description:
+			"Write Objective-C headers (.h) for the classes, categories and protocols of every binary in the loaded " +
+			"container, or of one, to a directory on disk, with a folder per binary. Creates the directory as needed " +
+			"and overwrites existing files. Returns the headers written per binary; `skipped` says why a binary has " +
+			"none, e.g. because it is encrypted. For single classes, use get_section with section objc and names.",
+		inputSchema: {
+			outputDir: z.string().describe("Absolute directory to write the folders into"),
+			binary: nonNegativeInt
+				.optional()
+				.describe("Index of the only binary to export (from overview.ipa.binaries; default: all)"),
+			path: pathParam
+		}
+	},
+	async ({ outputDir, binary, path }) => {
+		const binaries = await exportHeaderFolders(getSession(path), outputDir, noop, binary);
+		return ok({ outputDir, headers: binaries.reduce((sum, { headers }) => sum + headers, 0), binaries });
+	}
+);
+
+server.registerTool(
+	"read_file",
+	{
+		description:
+			"Read a file of the loaded container, such as a plist, script or configuration file, by its path from " +
+			"the files section or relative to the bundle (as in the source of findings and endpoints). Only files " +
+			"inside the opened file can be read. Text is returned as is and binary plists as XML; images and other " +
+			"binary files return metadata only. For files in an app.asar, use read_asar_file.",
+		inputSchema: {
+			file: z.string().describe("Path of the file, absolute or relative to the bundle"),
+			maxBytes: maxBytesParam,
+			path: pathParam
+		}
+	},
+	async ({ file, maxBytes = FILE_PREVIEW_BYTES, path }) => {
+		const content = getSession(path).readWorkspaceFile(file, maxBytes);
+		if (!content) throw new Error(`Could not read ${file}. It has to be a file inside the one that is open.`);
+		return ok(content);
+	}
+);
+
+server.registerTool(
 	"list_asar",
 	{
 		description:
@@ -466,14 +522,7 @@ server.registerTool(
 			"archive to disk.",
 		inputSchema: {
 			file: z.string().describe("Archive-relative path, e.g. from list_asar"),
-			maxBytes: z
-				.number()
-				.optional()
-				.describe(
-					`Max bytes to read (default: ${FILE_PREVIEW_BYTES}; capped at ${
-						FILE_PREVIEW_FULL_BYTES / (1024 * 1024)
-					} MB)`
-				),
+			maxBytes: maxBytesParam,
 			path: pathParam
 		}
 	},
