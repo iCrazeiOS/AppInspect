@@ -1237,8 +1237,11 @@ function findObjCSection(sections: Section64[], sectname: string): Section64 | n
 
 // ── Method List Parsing ──────────────────────────────────────────────
 
-/** Bit 31 of entsizeAndFlags indicates relative method selectors. */
+/** Flags in entsizeAndFlags of a list whose entries hold distances rather than pointers. */
 const METHOD_LIST_FLAG_RELATIVE = 0x80000000;
+/** Only in a dyld_shared_cache: names, or types, are distances from strings that all its images share. */
+const METHOD_LIST_FLAG_SHARED_NAMES = 0x40000000;
+const METHOD_LIST_FLAG_SHARED_TYPES = 0x20000000;
 
 /**
  * Build a method entry. `extended` is a protocol's fuller encoding of the same types, naming classes
@@ -1265,7 +1268,7 @@ function parseMethodList(
 	segments: Segment64[],
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
-	methodListVmaddr: bigint | null = null,
+	methodListVmaddr: bigint,
 	isInstance = true,
 	is64Bit = true,
 	extendedTypes: string[] = []
@@ -1290,63 +1293,37 @@ function parseMethodList(
 		// Relative method entries: 12 bytes each (same for 32 and 64-bit)
 		// name_offset(int32) + types_offset(int32) + imp_offset(int32)
 		const entrySize = 12;
+		// Distances are between addresses: in the file, segments can be further apart
+		const readStringAt = (vmaddr: bigint): string => {
+			const offset = vmaddrToFileOffset(vmaddr, segments);
+			return offset === null ? "" : readString(view, offset);
+		};
+		const hasSharedNames = (entsizeAndFlags & METHOD_LIST_FLAG_SHARED_NAMES) !== 0;
+		const hasSharedTypes = (entsizeAndFlags & METHOD_LIST_FLAG_SHARED_TYPES) !== 0;
 
 		for (let i = 0; i < count; i++) {
 			const entryOffset = entriesStart + i * entrySize;
 			if (entryOffset + entrySize > view.byteLength) break;
+			const entryVmaddr = methodListVmaddr + BigInt(8 + i * entrySize);
 
-			// name_offset is a signed 32-bit relative offset from its own position
+			// To a reference to the selector, which is not in this file when it is from a shared cache
 			const nameRelOffset = view.getInt32(entryOffset, le);
-			const selectorRefFileOffset = entryOffset + nameRelOffset;
-
 			let name = "";
-
-			if (selectorRefFileOffset >= 0 && selectorRefFileOffset + ptrSize <= view.byteLength) {
-				// Normal case: selref is within the file
-				const selectorVmaddr = resolvePointer(view, selectorRefFileOffset, rebaseMap, le, segments, is64Bit);
-				if (selectorVmaddr !== 0n) {
-					const selectorFileOffset = vmaddrToFileOffset(selectorVmaddr, segments);
-					if (selectorFileOffset !== null) {
-						name = readString(view, selectorFileOffset);
-					}
-				}
+			const selectorRef = hasSharedNames
+				? null
+				: vmaddrToFileOffset(entryVmaddr + BigInt(nameRelOffset), segments);
+			if (selectorRef !== null && selectorRef + ptrSize <= view.byteLength) {
+				name = readStringAt(resolvePointer(view, selectorRef, rebaseMap, le, segments, is64Bit));
 			}
+			// An older shared cache does not mark such names, which can lead to other bytes by chance
+			if (!isLikelySelector(name)) name = "";
 
-			// Shared cache fallback: the relative offset targets a selref outside
-			// this extracted file. Compute the selref's vmaddr from the method
-			// entry's vmaddr and try to resolve the selector string directly.
-			if (name.length === 0 && methodListVmaddr !== null) {
-				const entryVmaddr = methodListVmaddr + BigInt(8 + i * entrySize);
-				const selrefVmaddr = entryVmaddr + BigInt(nameRelOffset);
-				// The selref vmaddr may be outside our segments (in another cache image),
-				// but sometimes the selector string vmaddr can be found in __objc_selrefs
-				// within our file. Try looking up the selref in our local selrefs.
-				const localSelrefOff = vmaddrToFileOffset(selrefVmaddr, segments);
-				if (localSelrefOff !== null) {
-					const selVmaddr = resolvePointer(view, localSelrefOff, rebaseMap, le, segments, is64Bit);
-					if (selVmaddr !== 0n) {
-						const selOff = vmaddrToFileOffset(selVmaddr, segments);
-						if (selOff !== null) name = readString(view, selOff);
-					}
-				}
-			}
-
-			// A relative name offset that lands inside the file by chance can resolve to
-			// non-selector bytes; drop those so the entry is treated as unresolved.
-			if (name.length > 0 && !isLikelySelector(name)) name = "";
-
-			// types_offset is a signed 32-bit relative offset from its own position
 			const typesRelOffset = view.getInt32(entryOffset + 4, le);
-			const typesFileOffset = entryOffset + 4 + typesRelOffset;
-			const typeEncoding =
-				typesFileOffset >= 0 && typesFileOffset < view.byteLength ? readString(view, typesFileOffset) : "";
+			const typeEncoding = hasSharedTypes ? "" : readStringAt(entryVmaddr + BigInt(4 + typesRelOffset));
 
-			// imp_offset is relative to its own position (zero for protocol methods)
+			// Zero for protocol methods
 			const impRelOffset = view.getInt32(entryOffset + 8, le);
-			const imp =
-				impRelOffset !== 0 && methodListVmaddr !== null
-					? methodListVmaddr + BigInt(8 + i * entrySize + 8 + impRelOffset)
-					: 0n;
+			const imp = impRelOffset !== 0 ? entryVmaddr + BigInt(8 + impRelOffset) : 0n;
 
 			// Keep entry even with empty name — the orchestrator can fill it
 			// from symbol table data for shared cache binaries. Record the raw name
@@ -1619,11 +1596,28 @@ function readClassNameAt(
 	return readString(view, nameFileOffset);
 }
 
-/** What names the classes a binary takes from other libraries. */
-interface ClassImports {
+/** What names classes besides their own data. */
+interface ClassNames {
+	/** For those a binary takes from other libraries. */
 	bindMap?: Map<number, { symbolName: string; ordinal?: number }>;
 	/** Install names of the linked libraries in load-command order. */
 	libraries: string[];
+	/** Name of the class at an address by its symbol, for a library whose names stayed behind in a shared cache. */
+	findSymbol: (classVmaddr: bigint) => string;
+}
+
+function createClassSymbolLookup(symbols: readonly { name: string; address: bigint }[]): ClassNames["findSymbol"] {
+	let names: Map<bigint, string> | null = null;
+	return (classVmaddr) => {
+		if (!names) {
+			names = new Map();
+			for (const { name, address } of symbols) {
+				const className = address === 0n ? null : classNameFromBindSymbol(name);
+				if (className) names.set(address, className);
+			}
+		}
+		return names.get(classVmaddr) ?? "";
+	};
 }
 
 /**
@@ -1638,7 +1632,7 @@ function resolveClassReference(
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit: boolean,
-	{ bindMap, libraries }: ClassImports
+	{ bindMap, libraries, findSymbol }: ClassNames
 ): { name: string; framework?: string } {
 	const bind = bindMap?.get(fieldFileOffset);
 	if (bind) {
@@ -1651,7 +1645,7 @@ function resolveClassReference(
 	let classVmaddr = resolvePointer(view, fieldFileOffset, rebaseMap, le, segments, is64Bit);
 	if (is64Bit) classVmaddr = classVmaddr & POINTER_MASK;
 	if (classVmaddr === 0n) return { name: "" };
-	return { name: readClassNameAt(view, classVmaddr, segments, rebaseMap, le, is64Bit) };
+	return { name: readClassNameAt(view, classVmaddr, segments, rebaseMap, le, is64Bit) || findSymbol(classVmaddr) };
 }
 
 // ── Class Parsing ────────────────────────────────────────────────────
@@ -1670,12 +1664,13 @@ function resolveClassReference(
  */
 function parseClass(
 	view: DataView,
+	classVmaddr: bigint,
 	classFileOffset: number,
 	segments: Segment64[],
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit = true,
-	imports: ClassImports
+	classNames: ClassNames
 ): ObjCClass | null {
 	const classSize = is64Bit ? CLASS_T_SIZE_64 : CLASS_T_SIZE_32;
 	const dataOffset = is64Bit ? CLASS_T_DATA_OFFSET_64 : CLASS_T_DATA_OFFSET_32;
@@ -1709,9 +1704,7 @@ function parseClass(
 	if (nameVmaddr === 0n) return null;
 
 	const nameFileOffset = vmaddrToFileOffset(nameVmaddr, segments);
-	if (nameFileOffset === null) return null;
-
-	const className = readString(view, nameFileOffset);
+	const className = nameFileOffset === null ? classNames.findSymbol(classVmaddr) : readString(view, nameFileOffset);
 	if (className.length === 0) return null;
 
 	// superclass pointer within class_t (in-file class or external bind)
@@ -1722,7 +1715,7 @@ function parseClass(
 		rebaseMap,
 		le,
 		is64Bit,
-		imports
+		classNames
 	);
 
 	const methods = parseMethodListField(view, roFileOffset + roMethodsOffset, segments, rebaseMap, le, is64Bit, true);
@@ -1815,7 +1808,7 @@ function parseCategories(
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit: boolean,
-	imports: ClassImports
+	classNames: ClassNames
 ): ObjCCategory[] {
 	const catlistSection = findObjCSection(sections, "__objc_catlist");
 	if (!catlistSection) return [];
@@ -1862,7 +1855,15 @@ function parseCategories(
 		const name = nameFileOffset !== null ? readString(view, nameFileOffset) : "";
 		if (name.length === 0) continue;
 
-		const cls = resolveClassReference(view, catFileOffset + clsOffset, segments, rebaseMap, le, is64Bit, imports);
+		const cls = resolveClassReference(
+			view,
+			catFileOffset + clsOffset,
+			segments,
+			rebaseMap,
+			le,
+			is64Bit,
+			classNames
+		);
 
 		const methods = [
 			...parseMethodListField(view, catFileOffset + instMethodsOffset, segments, rebaseMap, le, is64Bit, true),
@@ -2117,10 +2118,11 @@ export function extractObjCMetadata(
 	rebaseMap: Map<number, bigint>,
 	littleEndian: boolean,
 	is64Bit: boolean = true,
-	bindMap?: ClassImports["bindMap"],
-	libraries: string[] = []
+	bindMap?: ClassNames["bindMap"],
+	libraries: string[] = [],
+	symbols: readonly { name: string; address: bigint }[] = []
 ): ObjCMetadata {
-	const imports: ClassImports = { bindMap, libraries };
+	const classNames: ClassNames = { bindMap, libraries, findSymbol: createClassSymbolLookup(symbols) };
 	const view = new DataView(buffer);
 	const le = littleEndian;
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
@@ -2164,7 +2166,7 @@ export function extractObjCMetadata(
 			if (classFileOffset === null) continue;
 
 			// Steps 3-5: Parse the class
-			const cls = parseClass(view, classFileOffset, segments, rebaseMap, le, is64Bit, imports);
+			const cls = parseClass(view, classVmaddr, classFileOffset, segments, rebaseMap, le, is64Bit, classNames);
 			if (cls) {
 				result.classes.push(cls);
 			}
@@ -2172,7 +2174,7 @@ export function extractObjCMetadata(
 	}
 
 	// Step 6: Parse categories from __objc_catlist
-	result.categories = parseCategories(view, sections, segments, rebaseMap, le, is64Bit, imports);
+	result.categories = parseCategories(view, sections, segments, rebaseMap, le, is64Bit, classNames);
 
 	// Step 7: Parse protocols with details
 	const protoResult = parseProtocolsWithDetails(view, sections, segments, rebaseMap, le, is64Bit);

@@ -460,6 +460,48 @@ describe("objc", () => {
 			expect(result.classes[0]!.methods.map((m) => m.selector)).toEqual(["initWithFrame:"]);
 		});
 
+		it("reads a library whose names stayed behind in a shared cache", () => {
+			const view = new DataView(new ArrayBuffer(0x3000));
+			const [text, data] = [0x180000000n, 0x1a0000000n];
+			// Closer together in the file than in memory
+			const segments = [
+				makeSegment("__TEXT", text, 0x1000n, 0n, 0x1000n),
+				makeSegment("__DATA", data, 0x2000n, 0x1000n, 0x2000n)
+			];
+			const classVmaddr = data + 0x100n;
+			view.setBigUint64(0x1000, classVmaddr, true);
+			view.setBigUint64(0x1100 + 32, data + 0x200n, true);
+			// The class's name is elsewhere in the cache
+			view.setBigUint64(0x1200 + 24, 0x190000000n, true);
+			view.setBigUint64(0x1200 + 32, text + 0x100n, true);
+
+			view.setUint32(0x100, 0x80000000 | 12, true);
+			view.setUint32(0x104, 1, true);
+			view.setInt32(0x108, Number(data + 0x300n - (text + 0x108n)), true);
+			view.setInt32(0x10c, 0x200 - 0x10c, true);
+			view.setInt32(0x110, 0x400 - 0x110, true);
+			view.setBigUint64(0x1300, text + 0x300n, true);
+			writeCString(view, 0x200, "v16@0:8");
+			writeCString(view, 0x300, "start");
+
+			const section = makeSection("__DATA", "__objc_classlist", data, 8n, 0x1000);
+			const symbols = [{ name: "_OBJC_CLASS_$_Demo", address: classVmaddr }];
+			const { classes } = extractObjCMetadata(
+				view.buffer,
+				[section],
+				segments,
+				new Map(),
+				true,
+				true,
+				undefined,
+				[],
+				symbols
+			);
+			expect(classes.map((c) => c.name)).toEqual(["Demo"]);
+			expect(classes[0]!.methods.map((m) => m.signature)).toEqual(["-(void)start"]);
+			expect(classes[0]!.methods[0]!._imp).toBe(text + 0x400n);
+		});
+
 		it("extracts class protocol conformances from baseProtocols", () => {
 			// Layout:
 			//   0x0000 - 0x0008: __objc_classlist (1 pointer)

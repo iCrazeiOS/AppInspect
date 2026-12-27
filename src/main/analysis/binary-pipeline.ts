@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { type ArchPreference, archMatches, describeArchs, formatArch, selectSlice } from "../../shared/arch";
 import { errorMessage } from "../../shared/error";
 import type { SectionName } from "../../shared/ipc-types";
-import { isMacOSPlatform } from "../../shared/macho";
+import { isMacOSPlatform, MH_DYLIB_IN_CACHE } from "../../shared/macho";
 import type {
 	AnalysisFailure,
 	AnalysisResult,
@@ -604,7 +604,8 @@ async function runBinaryAnalysis(
 				machoFile.littleEndian,
 				machoFile.is64Bit,
 				bindMap,
-				lcResult.libraries.map((library) => library.name)
+				lcResult.libraries.map((library) => library.name),
+				rawSymbols
 			);
 			classes = objcMeta.classes;
 			categories = objcMeta.categories;
@@ -717,6 +718,8 @@ async function runBinaryAnalysis(
 		for (const m of proto.optionalClassMethods) describeIfUnnamed(m, false);
 	}
 
+	const isFromSharedCache = (header.flags & MH_DYLIB_IN_CACHE) !== 0;
+
 	// Step 11: Parse code signature + entitlements
 	if (!options.skipCodesign) {
 		progress("Parsing code signature...", 62);
@@ -726,7 +729,6 @@ async function runBinaryAnalysis(
 			fail("The provisioning profile could not be read", ["entitlements"], profileResult.error);
 		}
 		const profile = profileResult?.ok ? profileResult.data : null;
-		const { filetype } = machoFile.header;
 		if (lcResult.codeSignatureInfo) {
 			const csResult = parseCodeSignature(
 				buffer,
@@ -734,7 +736,7 @@ async function runBinaryAnalysis(
 				lcResult.codeSignatureInfo.size
 			);
 			if (csResult.ok) {
-				signing = describeSigning(csResult.data, profile, filetype, buildVersion?.platform);
+				signing = describeSigning(csResult.data, profile, header.filetype, buildVersion?.platform);
 				if (csResult.data.entitlements) {
 					entitlements = convertEntitlements(csResult.data.entitlements);
 					entitlementsRaw = csResult.data.entitlementsRaw;
@@ -745,8 +747,9 @@ async function runBinaryAnalysis(
 			} else {
 				fail("The code signature could not be read", ["entitlements"], csResult.error);
 			}
-		} else {
-			signing = describeSigning(null, profile, filetype, buildVersion?.platform);
+		} else if (!isFromSharedCache) {
+			// A dyld_shared_cache is signed as a whole, which says nothing about a library taken from it
+			signing = describeSigning(null, profile, header.filetype, buildVersion?.platform);
 		}
 		// What an iOS app without entitlements of its own may be given when it is signed again
 		if (entitlements.length === 0 && profile?.Entitlements && !isMacOSPlatform(buildVersion?.platform)) {
@@ -887,8 +890,9 @@ async function runBinaryAnalysis(
 	await runSecurityPass(true);
 	if (options.withStringXrefs && !isEncrypted) findStringXrefs();
 
-	// Step 13: Detect hooks
-	if (!options.skipHooks) {
+	// Step 13: Detect hooks. A library Apple put in its dyld_shared_cache is no tweak
+	const skipHooks = options.skipHooks || isFromSharedCache;
+	if (!skipHooks) {
 		if (symbols.some((symbol) => symbol.type === "imported" && MESSAGE_HOOK_SYMBOLS.has(symbol.name))) {
 			try {
 				codeHookedClasses = findHookedObjCClasses(
@@ -968,13 +972,13 @@ async function runBinaryAnalysis(
 					percent = 100;
 					flush(true);
 					await runSecurityPass(false);
-					if (!options.skipHooks) {
+					if (!skipHooks) {
 						hooks = detectHooks(symbols, classes, strings, codeHookedClasses);
 					}
 					out.stringXrefs = stringXrefs;
 					out.strings = strings;
 					out.security = { findings, hardening };
-					if (!options.skipHooks) out.hooks = hooks;
+					if (!skipHooks) out.hooks = hooks;
 				})();
 				return completion;
 			}

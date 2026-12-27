@@ -96,6 +96,7 @@ export const MH_DYLIB = 6;
 
 /** Header flag of a position-independent executable. */
 export const MH_PIE = 0x200000;
+export const MH_DYLIB_IN_CACHE = 0x80000000;
 
 const FILE_TYPE_NAMES: Record<number, string> = {
 	[MH_OBJECT]: "MH_OBJECT",
@@ -114,7 +115,7 @@ export function decodeFileType(filetype: number): string {
 }
 
 /** MH_* flags from Apple XNU mach-o/loader.h, by bit */
-const HEADER_FLAG_NAMES = [
+const HEADER_FLAG_NAMES: (string | undefined)[] = [
 	"MH_NOUNDEFS",
 	"MH_INCRLINK",
 	"MH_DYLDLINK",
@@ -143,7 +144,10 @@ const HEADER_FLAG_NAMES = [
 	"MH_APP_EXTENSION_SAFE",
 	"MH_NLIST_OUTOFSYNC_WITH_DYLDINFO",
 	"MH_SIM_SUPPORT",
-	"MH_IMPLICIT_PAGEZERO"
+	"MH_IMPLICIT_PAGEZERO",
+	undefined,
+	undefined,
+	"MH_DYLIB_IN_CACHE"
 ];
 
 export function decodeHeaderFlags(flags: number): string[] {
