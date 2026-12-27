@@ -7,15 +7,12 @@ import { buildBadge, buildCard, buildCheck, buildEmptyState, buildKV, buildTagLi
 import { announce, takePendingTarget } from "../navigation";
 import { el, revealJump } from "../utils/dom";
 import { countTitle, formatCount, formatSize, plural } from "../utils/format";
-import { decodeCpuType, decodeFileType, decodePlatform, isMacOSPlatform } from "../utils/macho";
+import { decodeCpuType, decodeFileType, decodePlatform, isMacOSPlatform, MH_DYLIB, MH_OBJECT } from "../utils/macho";
 
 type OverviewData = AnalysisResult["overview"] & {
 	hooks?: HookInfo;
 	electron?: AnalysisResult["electron"];
 };
-
-const MH_OBJECT = 1;
-const MH_DYLIB = 6;
 
 /** Display names for XCFramework Info.plist SupportedPlatform / SupportedPlatformVariant */
 const XCF_PLATFORM_NAMES: Record<string, string> = {

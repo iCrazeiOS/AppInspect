@@ -95,17 +95,20 @@ export function matchTreePath(paths: string[], raw: string): string | null {
 export function resolveHardeningTarget(finding: SecurityFinding): NavigationTarget | null {
 	// The Overview card describes the active binary; only findings outside it name a source.
 	if (finding.category !== "binary-hardening" || finding.source) return null;
-	const message = finding.message.toLowerCase();
-	let key: "pie" | "arc" | "stackCanaries" | "rpath" | undefined;
-	if (message.includes("pie")) key = "pie";
-	else if (message.includes("stack canar")) key = "stackCanaries";
-	else if (message.includes("arc")) key = "arc";
-	else if (message.includes("rpath")) key = "rpath";
-	return { sectionTab: "overview", kind: "hardening", ...(key ? { key } : {}) };
+	if (finding.message.startsWith("PIE")) return { sectionTab: "overview", kind: "hardening", key: "pie" };
+	if (finding.message.startsWith("Stack canaries")) {
+		return { sectionTab: "overview", kind: "hardening", key: "stackCanaries" };
+	}
+	return null;
 }
 
 function electronFileTarget(path: string): NavigationTarget {
 	return { sectionTab: "electron", kind: "electron", view: "files", path };
+}
+
+/** The symbols a finding about functions names as evidence; empty for any other finding. */
+export function evidenceSymbols({ category, evidence }: SecurityFinding): string[] {
+	return SYMBOL_CATEGORIES.has(category) ? evidence.split(", ").filter(Boolean) : [];
 }
 
 /** Resolve one reference field of a finding into a navigation target. */
@@ -140,10 +143,6 @@ export function resolveReference(
 					view: "package",
 					fuse: match[1]
 				};
-			}
-			if (inActiveBinary && SYMBOL_CATEGORIES.has(finding.category)) {
-				const name = finding.evidence.trim();
-				return name ? { sectionTab: "symbols", kind: "symbol", name } : null;
 			}
 			return null;
 		}

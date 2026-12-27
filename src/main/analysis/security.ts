@@ -11,15 +11,12 @@ import * as path from "node:path";
 
 import { formatCount } from "../../shared/format";
 import type { BinaryHardening, EncryptionInfo, SecurityFinding, StringEntry, SymbolEntry } from "../../shared/types";
-import { LC_RPATH } from "../parser/load-commands";
+import { MH_EXECUTE, MH_OBJECT, MH_PIE } from "../parser/macho";
 import { loadSettings } from "../settings";
 import { checkDebugArtifacts } from "./debug-artifacts";
+import type { HijackableLibraries } from "./library-hijack";
 
 // ── Constants ──
-
-const MH_PIE = 0x200000;
-const MH_OBJECT = 1;
-const MH_EXECUTE = 2;
 
 /** Sections listing the ObjC classes and categories a binary implements, so code that ARC applies to. */
 const OBJC_CODE_SECTIONS = new Set(["__objc_classlist", "__objc_nlclslist", "__objc_catlist"]);
@@ -90,6 +87,14 @@ function isCommentPrefix(prefix: string): boolean {
 	return lineComment !== -1 && !prefix.slice(0, lineComment).endsWith(":");
 }
 
+/** A user name and password that stand for real ones: `user:pass`, or a template's `${name}:${key}`. */
+const CREDENTIAL_PLACEHOLDER_RE =
+	/\/\/(?:[^@]*[{}<>][^@]*|(?:user(?:name)?|login|name):(?:pass(?:word|wd)?|pwd?|secret))@/i;
+
+function isPlausibleUrlCredential(match: RegExpExecArray): boolean {
+	return !CREDENTIAL_PLACEHOLDER_RE.test(match[0]);
+}
+
 /** The quoted value at the end of an assignment match. */
 function assignedValue(match: RegExpExecArray): string {
 	return /['"]([^'"]*)$/.exec(match[0])?.[1] ?? "";
@@ -101,6 +106,8 @@ function isPlausiblePasswordAssignment(match: RegExpExecArray, text: string): bo
 	// CSS selectors / bracket expressions, e.g. "[type=password]".
 	if (value.startsWith("[") || value.startsWith(".") || value.startsWith("#")) return false;
 	if (value.includes("[") && value.includes("]")) return false;
+	// The character an icon font uses for an icon named "password", e.g. "\\E827".
+	if (/^\\+[eu]?[0-9a-f]{3,6}$/i.test(value)) return false;
 
 	const normalized = normalizeLeet(value);
 	// Property names, enum members and documentation that merely mention a password.
@@ -173,7 +180,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
 		name: "URL with credentials",
 		literal: "://",
 		pattern: /https?:\/\/[^\s/:@'"]{1,64}:[^\s/@'"]{1,64}@[^\s'"]+/g,
-		message: "URL with embedded credentials found"
+		message: "URL with embedded credentials found",
+		validate: isPlausibleUrlCredential
 	},
 	{
 		name: "Google/Firebase API Key",
@@ -288,33 +296,50 @@ function classifySecret(def: SecretPattern, match: string): { severity: Security
 
 // ── Insecure API patterns ──
 
-const UNSAFE_API_SYMBOLS: Array<{
+interface ApiGroup {
 	names: string[];
 	category: string;
 	severity: SecurityFinding["severity"];
-	/** If set, use this severity on iOS instead of the default */
-	iosSeverity?: SecurityFinding["severity"];
 	message: string;
-}> = [
+	/** Severity on iOS, where it differs. */
+	iosSeverity?: SecurityFinding["severity"];
+	/** Unremarkable elsewhere. */
+	isIOSOnly?: boolean;
+}
+
+/** Functions worth knowing about. Each group is reported once, naming the ones that are used. */
+const API_GROUPS: ApiGroup[] = [
 	{
-		names: ["_strcpy", "_strcat", "_sprintf", "_gets", "_scanf", "_vsprintf"],
+		names: ["_gets"],
 		category: "unsafe-api",
 		severity: "warning",
-		iosSeverity: "info",
-		message: "Memory-unsafe function used"
+		message: "Reads input without any length limit"
+	},
+	{
+		names: ["_strcpy", "_strcat", "_sprintf", "_scanf", "_vsprintf"],
+		category: "unsafe-api",
+		severity: "info",
+		message: "Memory-unsafe functions used"
 	},
 	{
 		names: ["_CC_MD5", "_CC_SHA1", "_MD5_Init", "_SHA1_Init"],
 		category: "weak-crypto",
 		severity: "info",
-		message: "Weak cryptographic function used"
+		message: "Weak hash functions used"
 	},
 	{
-		names: ["_system", "_popen", "_fork", "_execve"],
+		names: ["_system", "_popen"],
 		category: "dangerous-api",
 		severity: "warning",
 		iosSeverity: "info",
-		message: "Dangerous system call used"
+		message: "Runs commands through the shell"
+	},
+	{
+		names: ["_fork", "_execve"],
+		category: "dangerous-api",
+		severity: "info",
+		isIOSOnly: true,
+		message: "Uses process functions that the iOS sandbox blocks"
 	}
 ];
 
@@ -469,7 +494,8 @@ export interface SecurityScanParams {
 	symbols: SymbolEntry[];
 	headerFlags: number;
 	encryption: EncryptionInfo | null;
-	loadCommands: Array<{ cmd: number; [key: string]: unknown }>;
+	/** Libraries that could be loaded from somewhere other than the app or the system. */
+	hijackableLibraries: HijackableLibraries[];
 	/** Platform from LC_BUILD_VERSION (2 = iOS, 1 = macOS, etc.) */
 	platform?: number;
 	segmentNames: string[];
@@ -510,6 +536,7 @@ export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
 			sectionNames: params.sectionNames,
 			strings: params.strings,
 			debugSymbolCount: params.debugSymbolCount,
+			isObjectFile: params.fileType === MH_OBJECT,
 			onProgress: (percent) => report(58 + percent * 0.42)
 		})
 	);
@@ -571,14 +598,12 @@ function truncate(s: string, max = 500): string {
 
 function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
-	// An object only references the canary and ARC runtime symbols when its own
-	// functions need them, so their absence says nothing about an unlinked object
-	// (or static library member).
+	// An object only references the canary symbols when its own functions need them,
+	// so their absence says nothing about an unlinked object (or static library member).
 	if (params.fileType === MH_OBJECT) return findings;
 
 	const symbolNames = new Set(params.symbols.map((s) => s.name));
 	const isIOS = params.platform != null && IOS_PLATFORMS.has(params.platform);
-	const isMacOS = params.platform === 1 || params.platform === 6; // macOS, Mac Catalyst
 
 	// PIE (skip on iOS — always required by App Store)
 	if (!isIOS && pieStatus(params) === false) {
@@ -590,63 +615,29 @@ function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFindi
 		});
 	}
 
-	// Stack canaries
-	if (!hasStackCanaries(symbolNames)) {
+	// Compilers leave canaries out of code without stack buffers, so only code that could overflow one counts
+	const unsafe = API_GROUPS.filter((group) => group.category === "unsafe-api")
+		.flatMap((group) => group.names)
+		.filter((name) => symbolNames.has(name));
+	if (unsafe.length > 0 && !hasStackCanaries(symbolNames)) {
 		findings.push({
 			severity: "warning",
 			category: "binary-hardening",
-			message: "Stack canaries not detected",
-			evidence: "No stack canary symbols found"
+			message: "Stack canaries not detected in code that uses memory-unsafe functions",
+			evidence: unsafe.join(", ")
 		});
 	}
 
-	// ARC
-	if (arcStatus(params, symbolNames) === false) {
+	for (const { directory, libraries } of params.hijackableLibraries) {
 		findings.push({
 			severity: "warning",
 			category: "binary-hardening",
-			message: "ARC (Automatic Reference Counting) not detected",
-			evidence: "No ObjC ARC symbols found"
-		});
-	}
-
-	// Rpath (warning on macOS only — potential hijack vector; skip on iOS — sandboxed)
-	const hasRpath = params.loadCommands.some((lc) => lc.cmd === LC_RPATH);
-	if (hasRpath && !isIOS) {
-		findings.push({
-			severity: isMacOS ? "warning" : "info",
-			category: "binary-hardening",
-			message: isMacOS ? "Rpath present — potential hijack vector on macOS" : "Rpath present",
-			evidence: "LC_RPATH load command found"
+			message: "Libraries can be loaded from a folder outside the app",
+			evidence: `${directory}: ${libraries.join(", ")}`
 		});
 	}
 
 	return findings;
-}
-
-/**
- * Reduce low-signal binary-hardening noise for Electron launcher binaries:
- * drop ARC/stack-canary checks (not meaningful for the tiny launcher) and
- * downgrade the macOS rpath warning to info. PIE and other findings are kept.
- */
-export function adjustElectronHardeningFindings(findings: SecurityFinding[]): SecurityFinding[] {
-	const result: SecurityFinding[] = [];
-	for (const finding of findings) {
-		if (finding.category === "binary-hardening") {
-			if (
-				finding.message === "ARC (Automatic Reference Counting) not detected" ||
-				finding.message === "Stack canaries not detected"
-			) {
-				continue;
-			}
-			if (finding.message === "Rpath present — potential hijack vector on macOS") {
-				result.push({ ...finding, severity: "info" });
-				continue;
-			}
-		}
-		result.push(finding);
-	}
-	return result;
 }
 
 // ── Shared secret matching ──
@@ -1035,22 +1026,12 @@ function checkSecretPatterns(strings: StringEntry[], onProgress?: (percent: numb
 }
 
 function checkInsecureAPIs(symbols: SymbolEntry[], isIOS: boolean): SecurityFinding[] {
-	const findings: SecurityFinding[] = [];
-
-	for (const sym of symbols) {
-		for (const group of UNSAFE_API_SYMBOLS) {
-			if (group.names.includes(sym.name)) {
-				findings.push({
-					severity: isIOS && group.iosSeverity ? group.iosSeverity : group.severity,
-					category: group.category,
-					message: `${group.message}: ${sym.name}`,
-					evidence: sym.name
-				});
-			}
-		}
-	}
-
-	return findings;
+	const symbolNames = new Set(symbols.map((symbol) => symbol.name));
+	return API_GROUPS.flatMap(({ names, category, severity, iosSeverity, isIOSOnly, message }) => {
+		const used = names.filter((name) => symbolNames.has(name));
+		if (used.length === 0 || (isIOSOnly && !isIOS)) return [];
+		return [{ severity: (isIOS && iosSeverity) || severity, category, message, evidence: used.join(", ") }];
+	});
 }
 
 function checkJailbreakDetection(strings: StringEntry[], onProgress?: (percent: number) => void): SecurityFinding[] {

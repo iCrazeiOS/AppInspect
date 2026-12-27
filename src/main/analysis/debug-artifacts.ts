@@ -18,6 +18,8 @@ export interface DebugArtifactParams {
 	strings: StringEntry[];
 	/** Count of N_STAB (debug) symbols retained in the symbol table. */
 	debugSymbolCount: number;
+	/** An unlinked object, which normally keeps its debug information for the linker. */
+	isObjectFile: boolean;
 	/** Receives 0–100 while scanning strings for embedded paths. */
 	onProgress?: (percent: number) => void;
 }
@@ -25,12 +27,14 @@ export interface DebugArtifactParams {
 const DWARF_SEGMENT = "__DWARF";
 const DWARF_SECTIONS = new Set(["__debug_info", "__debug_str", "__debug_line", "__debug_abbrev", "__debug_aranges"]);
 
-// Bounded to user/build roots (never system roots) plus path-like tokens ending
-// in a source extension.
+/** Absolute paths below user and build folders, or to source files. */
 const DEV_PATH_RE =
-	/(?<![\w.])(?:\/Users\/|\/home\/|\/private\/var\/folders\/|\/var\/folders\/|\/Volumes\/|C:\\Users\\)[^\s"'<>|]{0,300}|[^\s"'<>|]{0,300}\/[^\s"'<>|]{0,300}\.(?:swiftinterface|swiftmodule|swift|mm|cpp|cc|hpp|m|c|h)(?=$|[\s"'<>|,)])/g;
-const SYSTEM_PATH_RE = /^(?:\/usr\/|\/System\/|\/Library\/)/;
-const MAX_SOURCE_PATH_FINDINGS = 10;
+	/(?<![\w.:/\\])(?:(?:\/Users\/|\/home\/|\/private\/var\/folders\/|\/var\/folders\/|\/Volumes\/|C:\\Users\\)[^\s"'<>|]{0,300}|\/[^\s"'<>|]{0,300}\.(?:swiftinterface|swiftmodule|swift|mm|cpp|cc|hpp|m|c|h)(?=$|[\s"'<>|,:)]))/g;
+/** Folders that are the same on every Mac. */
+const SHARED_PATH_RE = /^\/(?:usr|System|Library|Applications)\//;
+/** The part of a path that tells whose build it is: `/Users/name`, `C:\Users\name` or `/opt/build`. */
+const BUILD_ROOT_RE = /^(?:C:\\Users\\[^\\]+|\/[^/]+\/[^/]+)/;
+const MAX_BUILD_ROOTS = 10;
 
 export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
@@ -42,7 +46,7 @@ export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFindin
 	];
 	if (dwarfMatches.length > 0) {
 		findings.push({
-			severity: "warning",
+			severity: params.isObjectFile ? "info" : "warning",
 			category: "debug-artifacts",
 			message: "Binary contains DWARF debug information (not stripped)",
 			evidence: [...new Set(dwarfMatches)].join(", ")
@@ -59,32 +63,35 @@ export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFindin
 		});
 	}
 
-	// Developer source paths embedded in strings
-	const seenPaths = new Set<string>();
+	// Developer source paths embedded in strings, one finding per machine or build folder
+	const roots = new Map<string, { offset: number; paths: Set<string> }>();
 	for (let i = 0; i < params.strings.length; i++) {
 		if ((i & 0xff) === 0) params.onProgress?.((i / params.strings.length) * 100);
-		if (seenPaths.size >= MAX_SOURCE_PATH_FINDINGS) break;
 		const entry = params.strings[i]!;
 		// Every source path ends in a file extension; this skips large dotless blobs (base64, etc.)
 		if (!entry.value.includes(".")) continue;
 
 		for (const match of entry.value.match(DEV_PATH_RE) ?? []) {
-			if (seenPaths.size >= MAX_SOURCE_PATH_FINDINGS) break;
-
 			const candidate = match.replace(/[.,;:)\]]+$/, "");
-			if (candidate.length < 6 || candidate.length > 300) continue;
-			if (SYSTEM_PATH_RE.test(candidate)) continue;
-			if (seenPaths.has(candidate)) continue;
-
-			seenPaths.add(candidate);
-			findings.push({
-				severity: "info",
-				category: "leaked-source-path",
-				message: "Developer source/build path embedded in binary",
-				evidence: candidate,
-				location: `offset=0x${entry.offset.toString(16)}`
-			});
+			if (candidate.length < 6 || SHARED_PATH_RE.test(candidate)) continue;
+			const root = BUILD_ROOT_RE.exec(candidate)?.[0];
+			if (!root) continue;
+			const known = roots.get(root);
+			if (known) known.paths.add(candidate);
+			else if (roots.size < MAX_BUILD_ROOTS) {
+				roots.set(root, { offset: entry.offset, paths: new Set([candidate]) });
+			}
 		}
+	}
+	for (const [root, { offset, paths }] of roots) {
+		const [first] = paths;
+		findings.push({
+			severity: "info",
+			category: "leaked-source-path",
+			message: "Developer build paths embedded in binary",
+			evidence: paths.size === 1 ? first! : `${formatCount(paths.size, "path")} in ${root}, such as ${first}`,
+			location: `offset=0x${offset.toString(16)}`
+		});
 	}
 
 	params.onProgress?.(100);
@@ -125,6 +132,8 @@ function isVendorPath(relativePath: string): boolean {
 export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listDir): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>();
+	// Apps are built against a library's module interfaces, so it has to ship them
+	const isLibrary = rootPath.endsWith(".xcframework");
 	let visited = 0;
 	let vendorSourceMaps = 0;
 
@@ -210,7 +219,7 @@ export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listD
 				add("source-map", classified.severity, classified.message, relativePath, entry.name, {
 					vendor
 				});
-			} else if (lower.endsWith(".swiftmodule") || lower.endsWith(".swiftinterface")) {
+			} else if (!isLibrary && (lower.endsWith(".swiftmodule") || lower.endsWith(".swiftinterface"))) {
 				add("debug-artifacts", "info", "Swift module interface shipped in bundle", relativePath, entry.name);
 			} else if (lower.endsWith(".bcsymbolmap")) {
 				add("debug-artifacts", "info", "Bitcode symbol map shipped in bundle", relativePath, entry.name);

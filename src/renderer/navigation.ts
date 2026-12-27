@@ -21,7 +21,7 @@ export type NavigationTarget =
 	| {
 			sectionTab: "overview";
 			kind: "hardening";
-			key?: "pie" | "arc" | "stackCanaries" | "stripped" | "rpath";
+			key: "pie" | "stackCanaries";
 	  }
 	| { sectionTab: "hex"; kind: "hex"; offset: number };
 

@@ -90,7 +90,7 @@ import { buildLibraryGraph } from "./library-graph";
 import { checkPrivacyManifests } from "./privacy-manifest";
 import { type ProgressCallback, scaleProgress } from "./progress";
 import type { BinarySearchIndex, CrossBinarySearchResult, SearchableSection } from "./search-index";
-import { adjustElectronHardeningFindings, dedupeAndCapFindings, scanBundleFileContents } from "./security";
+import { dedupeAndCapFindings, scanBundleFileContents } from "./security";
 import { buildSizeTree } from "./size-tree";
 
 /** Progress of the deferred inline string scan, for the GUI. */
@@ -114,10 +114,6 @@ function locateInBundle(findings: SecurityFinding[], root: string, bundlePath: s
 			? finding
 			: { ...finding, path: bundleRelativePath(bundlePath, path.join(root, finding.source)) }
 	);
-}
-
-function ownFindings({ security }: BinaryAnalysisResult, electron: ElectronInfo | null): SecurityFinding[] {
-	return electron ? adjustElectronHardeningFindings(security.findings) : security.findings;
 }
 
 /** Parse a tweak's filter plist. Unlike other plists it is often OpenStep text. Throws when it is malformed. */
@@ -307,14 +303,10 @@ export class AnalysisSession {
 		if (this.binaryFindings.size > 0 && this.appBundlePath && this.binaries[binaryIndex]) {
 			this.binaryFindings.set(
 				binaryIndex,
-				tagWithBinary(
-					ownFindings(binaryResult, result.electron),
-					this.binaries[binaryIndex]!,
-					this.appBundlePath
-				)
+				tagWithBinary(binaryResult.security.findings, this.binaries[binaryIndex]!, this.appBundlePath)
 			);
 		}
-		const security = this.securityFor(binaryIndex, binaryResult, result.electron);
+		const security = this.securityFor(binaryIndex, binaryResult);
 		result.strings = binaryResult.strings;
 		result.security = { ...security, findings: dedupeAndCapFindings(security.findings) };
 		result.hooks = { ...binaryResult.hooks, targetBundles: result.hooks.targetBundles };
@@ -1057,7 +1049,7 @@ export class AnalysisSession {
 					this.scanOptions(new Set(sections))
 				);
 		const result = this.composeBinaryResult(binaryIndex, binaryResult);
-		return { ...result, security: { ...result.security, findings: ownFindings(binaryResult, result.electron) } };
+		return { ...result, security: { ...result.security, findings: binaryResult.security.findings } };
 	}
 
 	/** Findings about the package rather than one of its binaries. */
@@ -1088,7 +1080,7 @@ export class AnalysisSession {
 				hooks: ["deb", "folder"].includes(base.overview.sourceType)
 					? this.tweakHooks(this.binaries[binaryIndex]!, binaryResult)
 					: undefined,
-				security: this.securityFor(binaryIndex, binaryResult, base.electron)
+				security: this.securityFor(binaryIndex, binaryResult)
 			}
 		);
 	}
@@ -1097,15 +1089,11 @@ export class AnalysisSession {
 	 * Security section with one binary active: its own findings, the container's,
 	 * and those of the other scanned binaries.
 	 */
-	private securityFor(
-		binaryIndex: number,
-		binaryResult: BinaryAnalysisResult,
-		electron: ElectronInfo | null
-	): AnalysisResult["security"] {
+	private securityFor(binaryIndex: number, binaryResult: BinaryAnalysisResult): AnalysisResult["security"] {
 		const others = [...this.binaryFindings].filter(([index]) => index !== binaryIndex);
 		return {
 			findings: [
-				...ownFindings(binaryResult, electron),
+				...binaryResult.security.findings,
 				...this.containerFindings,
 				...others.flatMap(([, findings]) => findings)
 			],
@@ -1119,8 +1107,7 @@ export class AnalysisSession {
 		containerFindings: SecurityFinding[],
 		progressCallback: ProgressCallback,
 		startPercent: number,
-		endPercent: number,
-		electron: ElectronInfo | null = null
+		endPercent: number
 	): Promise<AnalysisResult["security"]> {
 		this.containerFindings = containerFindings;
 		progressCallback("Merging security findings...", startPercent);
@@ -1135,13 +1122,10 @@ export class AnalysisSession {
 				this.preferredArch ?? undefined
 			);
 			if (this.binaryFindings.size > 0) {
-				this.binaryFindings.set(
-					0,
-					tagWithBinary(ownFindings(mainResult, electron), this.binaries[0]!, bundlePath)
-				);
+				this.binaryFindings.set(0, tagWithBinary(mainResult.security.findings, this.binaries[0]!, bundlePath));
 			}
 		}
-		return this.securityFor(0, mainResult, electron);
+		return this.securityFor(0, mainResult);
 	}
 
 	// ── Analyse bare Mach-O / dylib ──────────────────────────────────
@@ -1575,8 +1559,7 @@ export class AnalysisSession {
 			[...bundleFindings, ...this.electronFindings, ...bundleArtifactFindings],
 			progressCallback,
 			86,
-			94,
-			electronInfo
+			94
 		);
 
 		// Build file tree — for macOS apps where the only top-level entry is
@@ -1830,14 +1813,7 @@ export class AnalysisSession {
 		const electronInfo = this.needsSection("electron", "security")
 			? await this.loadElectron(folderPath, false, progressCallback, 84, false)
 			: null;
-		const security = await this.mergeSecurity(
-			binaryResult,
-			this.electronFindings,
-			progressCallback,
-			86,
-			94,
-			electronInfo
-		);
+		const security = await this.mergeSecurity(binaryResult, this.electronFindings, progressCallback, 86, 94);
 
 		const list = cachedListDir();
 		let localisationStrings: LocalisationString[] = [];

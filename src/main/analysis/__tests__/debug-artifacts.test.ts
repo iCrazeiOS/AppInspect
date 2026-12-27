@@ -17,6 +17,7 @@ function params(overrides: Partial<Parameters<typeof checkDebugArtifacts>[0]> = 
 		sectionNames: [],
 		strings: [],
 		debugSymbolCount: 0,
+		isObjectFile: false,
 		...overrides
 	};
 }
@@ -31,6 +32,11 @@ describe("checkDebugArtifacts", () => {
 		expect(findings[0]!.category).toBe("debug-artifacts");
 		expect(findings[0]!.message).toContain("DWARF");
 		expect(findings[0]!.evidence).toContain("__DWARF");
+	});
+
+	it("expects DWARF in an object file", () => {
+		const [finding] = checkDebugArtifacts(params({ segmentNames: ["__DWARF"], isObjectFile: true }));
+		expect(finding!.severity).toBe("info");
 	});
 
 	it("warns on DWARF debug sections", () => {
@@ -86,19 +92,27 @@ describe("checkDebugArtifacts", () => {
 		expect(paths[0]!.location).toBe("offset=0x40");
 	});
 
+	it("ignores paths within a module, which Swift embeds in every assertion", () => {
+		expect(checkDebugArtifacts(params({ strings: [makeStr("Login/LoginView.swift")] }))).toEqual([]);
+	});
+
 	it("does not flag system headers matched by the source-extension heuristic", () => {
 		const findings = checkDebugArtifacts(params({ strings: [makeStr("/usr/include/stdio.h")] }));
 		expect(findings.filter((f) => f.category === "leaked-source-path")).toHaveLength(0);
 	});
 
-	it("dedupes and caps source-path findings at 10", () => {
-		const strings = Array.from({ length: 15 }, (_, i) => makeStr(`/Users/alice/dev/project${i}/File.swift`));
-		// Duplicate one entry to confirm dedupe
-		strings.push(makeStr("/Users/alice/dev/project0/File.swift"));
-
-		const findings = checkDebugArtifacts(params({ strings }));
-		const paths = findings.filter((f) => f.category === "leaked-source-path");
-		expect(paths).toHaveLength(10);
+	it("reports each build folder once, with how many paths are in it", () => {
+		const strings = [
+			makeStr("/Users/alice/app/A.swift", 0x10),
+			makeStr("/Users/alice/app/B.swift", 0x20),
+			makeStr("/Users/alice/app/A.swift", 0x30),
+			makeStr("error at /opt/build/kit/C.m:12", 0x40)
+		];
+		const paths = checkDebugArtifacts(params({ strings }));
+		expect(paths.map(({ evidence, location }) => [evidence, location])).toEqual([
+			["2 paths in /Users/alice, such as /Users/alice/app/A.swift", "offset=0x10"],
+			["/opt/build/kit/C.m", "offset=0x40"]
+		]);
 	});
 });
 
@@ -190,6 +204,13 @@ describe("findBundleDebugArtifacts", () => {
 			expect(findings).toHaveLength(25);
 			const maps = findings.filter((finding) => finding.category === "source-map");
 			expect(maps.map((finding) => finding.source)).toEqual(["zz-app/app.js.map"]);
+		});
+	});
+
+	it("expects module interfaces in an XCFramework", () => {
+		makeBundle({ "Kit.xcframework/Kit.swiftinterface": "", "Kit.xcframework/main.js.map": "{}" }, (root) => {
+			const findings = findBundleDebugArtifacts(path.join(root, "Kit.xcframework"));
+			expect(findings.map((f) => f.source)).toEqual(["main.js.map"]);
 		});
 	});
 

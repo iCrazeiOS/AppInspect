@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { MH_DYLIB, MH_EXECUTE, MH_OBJECT, MH_PIE } from "../../../shared/macho";
 import type { SecurityFinding, StringEntry, SymbolEntry } from "../../../shared/types";
 import {
-	adjustElectronHardeningFindings,
 	dedupeAndCapFindings,
 	getBinaryHardening,
 	isScannableFile,
@@ -21,16 +21,13 @@ function makeSym(name: string, type: SymbolEntry["type"] = "imported"): SymbolEn
 	return { name, type, address: 0n, sectionIndex: 0 };
 }
 
-const MH_PIE = 0x200000;
-const MH_EXECUTE = 2;
-
 function baseParams(overrides?: Partial<SecurityScanParams>): SecurityScanParams {
 	return {
 		strings: [],
 		symbols: [],
 		headerFlags: MH_PIE,
 		encryption: null,
-		loadCommands: [],
+		hijackableLibraries: [],
 		segmentNames: [],
 		sectionNames: [],
 		debugSymbolCount: 0,
@@ -100,7 +97,7 @@ describe("Security Scan Engine", () => {
 	// baseParams() already defaults to headerFlags: MH_PIE, so every other test in
 	// this file exercises the PIE-set branch. Only the negative case needs stating.
 	it("skips link-time hardening checks for object files", () => {
-		const findings = runSecurityScan(baseParams({ headerFlags: 0, fileType: 1 }));
+		const findings = runSecurityScan(baseParams({ headerFlags: 0, fileType: MH_OBJECT }));
 		expect(findings.filter((f) => f.category === "binary-hardening")).toEqual([]);
 	});
 
@@ -118,7 +115,6 @@ describe("Security Scan Engine", () => {
 	});
 
 	it("treats PIE as not applicable to anything but an executable", () => {
-		const MH_DYLIB = 6;
 		const MH_BUNDLE = 8;
 		for (const fileType of [MH_DYLIB, MH_BUNDLE]) {
 			const params = baseParams({ headerFlags: 0, fileType });
@@ -129,67 +125,62 @@ describe("Security Scan Engine", () => {
 
 	// ── ARC ──
 
-	it("reports missing ARC only when the binary implements ObjC classes or categories", () => {
-		const arc = (sectionNames: string[]) => {
-			const params = baseParams({ sectionNames });
-			return {
-				status: getBinaryHardening(params).arc,
-				reported: runSecurityScan(params).some((f) => f.message.includes("ARC"))
-			};
-		};
+	it("judges ARC only when the binary implements ObjC classes or categories", () => {
+		const arc = (sectionNames: string[]) => getBinaryHardening(baseParams({ sectionNames })).arc;
 		for (const section of ["__objc_classlist", "__objc_nlclslist", "__objc_catlist"]) {
-			expect(arc(["__text", section]), section).toEqual({ status: false, reported: true });
+			expect(arc(["__text", section]), section).toBe(false);
 		}
 		// Selector references and image info come with any code that sends a message
-		expect(arc(["__text", "__objc_selrefs", "__objc_imageinfo"])).toEqual({ status: null, reported: false });
+		expect(arc(["__text", "__objc_selrefs", "__objc_imageinfo"])).toBeNull();
 		// A tweak's hook functions use ARC without the tweak having classes of its own
 		expect(getBinaryHardening(baseParams({ symbols: [makeSym("_objc_release")] })).arc).toBe(true);
 	});
 
 	// ── Stack canaries ──
 
-	it("detects stack canaries via symbol names", () => {
-		// A single canary symbol also leaves the binary "stripped", which emits an
-		// unrelated finding — assert specifically on the canary rule.
-		const params = baseParams({
-			symbols: [makeSym("___stack_chk_guard")]
-		});
-		const findings = runSecurityScan(params);
-		expect(findings.find((f) => f.message.includes("Stack canaries"))).toBeUndefined();
-
-		expect(getBinaryHardening(params).stackCanaries).toBe(true);
-	});
-
-	it("reports missing stack canaries when no canary symbol is present", () => {
-		const findings = runSecurityScan(baseParams());
-		const canary = findings.find((f) => f.message.includes("Stack canaries"));
-		expect(canary).toBeDefined();
-		expect(canary!.severity).toBe("warning");
+	it("reports missing stack canaries only in code that uses memory-unsafe functions", () => {
+		const canary = (...names: string[]) => {
+			const params = baseParams({ symbols: names.map((name) => makeSym(name)) });
+			return {
+				status: getBinaryHardening(params).stackCanaries,
+				evidence: runSecurityScan(params).find((f) => f.message.includes("Stack canaries"))?.evidence
+			};
+		};
+		expect(canary("_strcpy", "_sprintf")).toEqual({ status: false, evidence: "_strcpy, _sprintf" });
+		expect(canary("_strlen")).toEqual({ status: false, evidence: undefined });
+		expect(canary("_strcpy", "___stack_chk_guard")).toEqual({ status: true, evidence: undefined });
 	});
 
 	// ── Insecure APIs ──
 
-	it("warns on memory-unsafe functions like _strcpy", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				symbols: [makeSym("_strcpy"), makeSym("_gets")]
-			})
-		);
-		const unsafe = findings.filter((f) => f.category === "unsafe-api");
-		expect(unsafe.length).toBe(2);
-		expect(unsafe[0]!.severity).toBe("warning");
+	const functionFindings = (platform: number, ...names: string[]) =>
+		runSecurityScan(baseParams({ platform, symbols: names.map((name) => makeSym(name)) }))
+			.filter((f) => f.category !== "binary-hardening")
+			.map(({ severity, category, evidence }) => ({ severity, category, evidence }));
+	const MACOS = 1;
+	const IOS = 2;
+
+	it("reports functions of one kind together", () => {
+		expect(functionFindings(MACOS, "_CC_MD5", "_strcat", "_strcpy")).toEqual([
+			{ severity: "info", category: "unsafe-api", evidence: "_strcpy, _strcat" },
+			{ severity: "info", category: "weak-crypto", evidence: "_CC_MD5" }
+		]);
 	});
 
-	it("reports weak crypto functions as info", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				symbols: [makeSym("_CC_MD5")]
-			})
-		);
-		const weak = findings.filter((f) => f.category === "weak-crypto");
-		expect(weak.length).toBe(1);
-		expect(weak[0]!.severity).toBe("info");
-		expect(weak[0]!.evidence).toBe("_CC_MD5");
+	it("warns about gets, which cannot be used safely", () => {
+		expect(functionFindings(IOS, "_gets")).toEqual([
+			{ severity: "warning", category: "unsafe-api", evidence: "_gets" }
+		]);
+	});
+
+	it("weighs functions that run programs by platform", () => {
+		expect(functionFindings(MACOS, "_system", "_fork")).toEqual([
+			{ severity: "warning", category: "dangerous-api", evidence: "_system" }
+		]);
+		expect(functionFindings(IOS, "_system", "_fork")).toEqual([
+			{ severity: "info", category: "dangerous-api", evidence: "_system" },
+			{ severity: "info", category: "dangerous-api", evidence: "_fork" }
+		]);
 	});
 
 	// ── Jailbreak detection ──
@@ -263,17 +254,13 @@ describe("Security Scan Engine", () => {
 				.stripped;
 		expect(stripped(MH_EXECUTE, ...Array(50).fill("imported"), "exported")).toBe(true);
 		expect(stripped(MH_EXECUTE, "imported", "local")).toBe(false);
-		expect(stripped(1, "exported")).toBe(false);
+		expect(stripped(MH_OBJECT, "exported")).toBe(false);
 	});
 
 	it("emits no binary-hardening findings for a fully hardened binary", () => {
 		const findings = runSecurityScan(
 			baseParams({
-				symbols: [
-					makeSym("_objc_release"),
-					makeSym("___stack_chk_guard"),
-					...Array.from({ length: 10 }, (_, i) => makeSym(`_sym${i}`))
-				],
+				symbols: [makeSym("_objc_release"), makeSym("___stack_chk_guard")],
 				sectionNames: ["__objc_classlist"],
 				encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
 			})
@@ -281,58 +268,14 @@ describe("Security Scan Engine", () => {
 		expect(findings.filter((f) => f.category === "binary-hardening")).toHaveLength(0);
 	});
 
-	// ── Rpath ──
-
-	it("reports LC_RPATH as warning on macOS", () => {
-		const LC_RPATH_VAL = 0x8000001c;
-		const findings = runSecurityScan(
-			baseParams({
-				loadCommands: [{ cmd: LC_RPATH_VAL, path: "/usr/lib" }],
-				platform: 1 // macOS
-			})
-		);
-		const rpath = findings.find((f) => f.message.includes("Rpath"));
-		expect(rpath).toBeDefined();
-		expect(rpath!.severity).toBe("warning");
+	it("names the folder and the libraries that could be hijacked", () => {
+		const hijackableLibraries = [{ directory: "/opt/kit", libraries: ["@rpath/A.dylib", "@rpath/B.dylib"] }];
+		const [finding] = runSecurityScan(baseParams({ hijackableLibraries }));
+		expect(finding).toMatchObject({ severity: "warning", evidence: "/opt/kit: @rpath/A.dylib, @rpath/B.dylib" });
 	});
 
-	it("suppresses PIE and rpath findings on iOS", () => {
-		const LC_RPATH_VAL = 0x8000001c;
-		const findings = runSecurityScan(
-			baseParams({
-				headerFlags: 0,
-				loadCommands: [{ cmd: LC_RPATH_VAL, path: "/usr/lib" }],
-				platform: 2 // iOS
-			})
-		);
-		expect(findings.find((f) => f.message.includes("PIE"))).toBeUndefined();
-		expect(findings.find((f) => f.message.includes("Rpath"))).toBeUndefined();
-	});
-
-	// ── iOS-specific severity adjustments ──
-
-	it("downgrades unsafe C APIs to info on iOS", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				symbols: [makeSym("_strcpy")],
-				platform: 2 // iOS
-			})
-		);
-		const unsafe = findings.filter((f) => f.category === "unsafe-api");
-		expect(unsafe.length).toBe(1);
-		expect(unsafe[0]!.severity).toBe("info");
-	});
-
-	it("downgrades dangerous syscalls to info on iOS", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				symbols: [makeSym("_system"), makeSym("_fork")],
-				platform: 2 // iOS
-			})
-		);
-		const dangerous = findings.filter((f) => f.category === "dangerous-api");
-		expect(dangerous.length).toBe(2);
-		expect(dangerous.every((f) => f.severity === "info")).toBe(true);
+	it("does not report missing PIE on iOS, which requires it", () => {
+		expect(runSecurityScan(baseParams({ headerFlags: 0, platform: IOS }))).toEqual([]);
 	});
 
 	// ── Google/Firebase key severity ──
@@ -563,6 +506,10 @@ describe("password assignment precision", () => {
 		}
 	});
 
+	it("ignores the character of an icon named password", () => {
+		expect(credentialFindings([String.raw`password: '\\E827'`])).toEqual([]);
+	});
+
 	it("keeps real-looking hardcoded passwords", () => {
 		for (const text of ['password = "Tr0ub4dor&3"', "password='S3cr3t!Value'"]) {
 			const [finding] = passwordFindings(text);
@@ -579,6 +526,14 @@ describe("password assignment precision", () => {
 		]) {
 			expect(passwordFindings(text), text).toEqual([]);
 		}
+	});
+});
+
+describe("credentials in URLs", () => {
+	it("ignores placeholders and templates", () => {
+		const urls = ["https://user:pass@host/", "https://username:password@host/", "https://{name}:{key}@host/"];
+		expect(credentialFindings(urls)).toEqual([]);
+		expect(credentialFindings(["https://deploy:hG83kd02@host/"])).toHaveLength(1);
 	});
 });
 
@@ -856,41 +811,5 @@ describe("dedupeAndCapFindings", () => {
 		const note = result.find((f) => f.message.includes("omitted"));
 		expect(note?.severity).toBe("info");
 		expect(note?.message).toContain("10 findings omitted");
-	});
-});
-
-describe("adjustElectronHardeningFindings", () => {
-	function hardening(message: string, severity: SecurityFinding["severity"] = "warning") {
-		return { severity, category: "binary-hardening", message, evidence: "evidence" };
-	}
-
-	it("drops ARC and stack-canary findings", () => {
-		const result = adjustElectronHardeningFindings([
-			hardening("ARC (Automatic Reference Counting) not detected"),
-			hardening("Stack canaries not detected"),
-			hardening("PIE (Position Independent Executable) is not enabled")
-		]);
-		expect(result.map((f) => f.message)).toEqual(["PIE (Position Independent Executable) is not enabled"]);
-	});
-
-	it("downgrades the macOS rpath warning to info", () => {
-		const [finding] = adjustElectronHardeningFindings([
-			hardening("Rpath present — potential hijack vector on macOS")
-		]);
-		expect(finding?.severity).toBe("info");
-		expect(finding?.message).toBe("Rpath present — potential hijack vector on macOS");
-	});
-
-	it("leaves non-hardening findings and PIE untouched", () => {
-		const findings: SecurityFinding[] = [
-			hardening("PIE (Position Independent Executable) is not enabled"),
-			{
-				severity: "critical",
-				category: "credential-leak",
-				message: "Stack canaries not detected",
-				evidence: "unrelated"
-			}
-		];
-		expect(adjustElectronHardeningFindings(findings)).toEqual(findings);
 	});
 });

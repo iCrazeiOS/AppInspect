@@ -1,7 +1,6 @@
 import type { SectionName } from "../../shared/ipc-types";
+import { MH_DYLIB } from "../../shared/macho";
 import type { AnalysisResult } from "../../shared/types";
-
-const MH_DYLIB = 6;
 
 /** Sections that have data worth showing for the given result. Others are hidden in the sidebar. */
 export function sectionAvailability(result: AnalysisResult): Record<SectionName, boolean> {

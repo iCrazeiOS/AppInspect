@@ -32,11 +32,7 @@ export {
 	CPU_TYPE_X86_64
 } from "../../shared/arch";
 
-export const MH_OBJECT = 1;
-export const MH_EXECUTE = 2;
-export const MH_DYLIB = 6;
-
-export const MH_PIE = 0x200000;
+export { MH_DYLIB, MH_EXECUTE, MH_OBJECT, MH_PIE } from "../../shared/macho";
 
 /** Set of all known Mach-O / fat binary magic values. */
 export const MACHO_MAGICS = new Set([

@@ -432,7 +432,8 @@ describe("countStabsSymbols", () => {
 			[
 				{ n_strx: 1, n_type: 0x24, n_sect: 1, n_desc: 0, n_value: 0x1000n }, // N_FUN (STAB)
 				{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x2000n }, // exported
-				{ n_strx: 1, n_type: 0x64, n_sect: 0, n_desc: 0, n_value: 0n } // N_SO (STAB)
+				{ n_strx: 1, n_type: 0x64, n_sect: 0, n_desc: 0, n_value: 0n }, // N_SO (STAB)
+				{ n_strx: 1, n_type: 0x3c, n_sect: 0, n_desc: 0, n_value: 0n } // N_OPT, left by strip
 			],
 			["_func"]
 		);

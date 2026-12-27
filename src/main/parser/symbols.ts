@@ -32,6 +32,8 @@ const NLIST_64_SIZE = 16; // n_strx(4) + n_type(1) + n_sect(1) + n_desc(2) + n_v
 const N_EXT = 0x01;
 const N_TYPE_MASK = 0x0e;
 const N_STAB_MASK = 0xe0;
+/** The marker `strip` leaves behind (`radr://5614542`), a debug symbol in form only. */
+const N_OPT = 0x3c;
 const EXPORT_SYMBOL_FLAGS_KIND_MASK = 0x03;
 const EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE = 0x02;
 const EXPORT_SYMBOL_FLAGS_REEXPORT = 0x08;
@@ -162,7 +164,8 @@ export function countStabsSymbols(buffer: ArrayBuffer, symtabInfo: SymtabInfo | 
 	for (let i = 0; i < symtabInfo.nsyms; i++) {
 		const entryOffset = symtabInfo.symoff + i * entrySize;
 		if (entryOffset + entrySize > buffer.byteLength) break;
-		if ((view.getUint8(entryOffset + 4) & N_STAB_MASK) !== 0) count++;
+		const type = view.getUint8(entryOffset + 4);
+		if ((type & N_STAB_MASK) !== 0 && type !== N_OPT) count++;
 	}
 
 	return count;

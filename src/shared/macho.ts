@@ -85,11 +85,23 @@ export function decodePlatform(platform: number): string {
 	return PLATFORM_NAMES[platform] ?? `Unknown (${platform})`;
 }
 
+/** Whether the platform is macOS or Mac Catalyst. */
+export function isMacOSPlatform(platform: number | undefined): boolean {
+	return platform === 1 || platform === 6;
+}
+
+export const MH_OBJECT = 1;
+export const MH_EXECUTE = 2;
+export const MH_DYLIB = 6;
+
+/** Header flag of a position-independent executable. */
+export const MH_PIE = 0x200000;
+
 const FILE_TYPE_NAMES: Record<number, string> = {
-	1: "MH_OBJECT",
-	2: "MH_EXECUTE",
+	[MH_OBJECT]: "MH_OBJECT",
+	[MH_EXECUTE]: "MH_EXECUTE",
 	5: "MH_CORE",
-	6: "MH_DYLIB",
+	[MH_DYLIB]: "MH_DYLIB",
 	7: "MH_DYLINKER",
 	8: "MH_BUNDLE",
 	9: "MH_DYLIB_STUB",

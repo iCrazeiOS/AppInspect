@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { SecurityFinding } from "../../../shared/types";
 import {
 	collectTreePaths,
+	evidenceSymbols,
 	matchBinaryName,
 	matchTreePath,
 	parseLocationOffset,
@@ -119,13 +120,12 @@ describe("resolveReference", () => {
 		expect(resolveReference(finding({ source: "Frameworks/Bar.framework/Bar" }), "source", ctx)).toBeNull();
 	});
 
-	it("routes unsafe API evidence to Symbols", () => {
-		expect(
-			resolveReference(finding({ category: "unsafe-api", evidence: "_CC_MD5" }), "evidence", emptyContext)
-		).toEqual({ sectionTab: "symbols", kind: "symbol", name: "_CC_MD5" });
-		expect(
-			resolveReference(finding({ category: "weak-crypto", evidence: "_MD5_Init" }), "evidence", emptyContext)
-		).toEqual({ sectionTab: "symbols", kind: "symbol", name: "_MD5_Init" });
+	it("lists the symbols that findings about functions name", () => {
+		expect(evidenceSymbols(finding({ category: "unsafe-api", evidence: "_strcpy, _strcat" }))).toEqual([
+			"_strcpy",
+			"_strcat"
+		]);
+		expect(evidenceSymbols(finding({ category: "credential-leak", evidence: "a, b" }))).toEqual([]);
 	});
 
 	it("routes function names to Symbols", () => {
@@ -266,24 +266,13 @@ describe("resolveHardeningTarget", () => {
 			)
 		).toEqual({ sectionTab: "overview", kind: "hardening", key: "pie" });
 		expect(
-			resolveHardeningTarget(finding({ category: "binary-hardening", message: "Stack canaries not detected" }))
+			resolveHardeningTarget(
+				finding({ category: "binary-hardening", message: "Stack canaries not detected in code" })
+			)
 		).toEqual({ sectionTab: "overview", kind: "hardening", key: "stackCanaries" });
 		expect(
-			resolveHardeningTarget(
-				finding({
-					category: "binary-hardening",
-					message: "ARC (Automatic Reference Counting) not detected"
-				})
-			)
-		).toEqual({ sectionTab: "overview", kind: "hardening", key: "arc" });
-		expect(
-			resolveHardeningTarget(
-				finding({
-					category: "binary-hardening",
-					message: "Rpath present — potential hijack vector on macOS"
-				})
-			)
-		).toEqual({ sectionTab: "overview", kind: "hardening", key: "rpath" });
+			resolveHardeningTarget(finding({ category: "binary-hardening", message: "Libraries can be loaded" }))
+		).toBeNull();
 	});
 
 	it("ignores other categories", () => {

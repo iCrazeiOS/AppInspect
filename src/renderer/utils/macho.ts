@@ -12,7 +12,7 @@ import {
 	CPU_TYPE_X86_64
 } from "../../shared/arch";
 
-export { decodeFileType, decodePlatform } from "../../shared/macho";
+export { decodeFileType, decodePlatform, isMacOSPlatform, MH_DYLIB, MH_OBJECT } from "../../shared/macho";
 
 export const CPU_TYPE_NAMES: Record<number, string> = {
 	[CPU_TYPE_X86]: "x86",
@@ -21,11 +21,6 @@ export const CPU_TYPE_NAMES: Record<number, string> = {
 	[CPU_TYPE_ARM64]: "ARM64",
 	[CPU_TYPE_ARM64_32]: "ARM64_32"
 };
-
-/** Returns true if the platform is macOS or Mac Catalyst */
-export function isMacOSPlatform(platform: number): boolean {
-	return platform === 1 || platform === 6;
-}
 
 export function decodeCpuType(cputype: number): string {
 	return CPU_TYPE_NAMES[cputype] ?? `Unknown (${cputype})`;

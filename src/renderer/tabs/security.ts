@@ -24,6 +24,7 @@ import { el } from "../utils/dom";
 import { plural } from "../utils/format";
 import { compileSearchMatcher } from "../utils/search-matcher";
 import {
+	evidenceSymbols,
 	resolveFindingTargets,
 	resolveHardeningTarget,
 	type SecurityReferenceContext
@@ -134,10 +135,19 @@ function buildFinding(finding: SecurityFinding, sessionId: string, refCtx: Secur
 	if (vendor) top.appendChild(buildBadge("Vendor"));
 	card.append(top, el("div", "sec-message", message));
 
-	if (evidence) {
+	const symbols = evidenceSymbols(finding);
+	if (symbols.length > 0) {
+		const list = el("div", "tag-list");
+		for (const name of symbols) {
+			// Another binary's symbols are not in the Symbols tab
+			const target: NavigationTarget | null = source ? null : { sectionTab: "symbols", kind: "symbol", name };
+			list.append(buildReference(sessionId, "", name, target, name));
+		}
+		card.appendChild(list);
+	} else if (evidence) {
 		card.appendChild(buildEvidence(evidence));
-		// Weak/unsafe API symbols and Electron fuses are navigable from
-		// the evidence too, but the evidence text itself copies from its context menu.
+		// Electron fuses are navigable from the evidence too, but the evidence
+		// text itself copies from its context menu.
 		if (targets.evidence) addReference("", openLabel(targets.evidence), targets.evidence, evidence);
 	}
 	if (functionName) addReference("Referenced in:", functionName, targets.functionName);

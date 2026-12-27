@@ -7,6 +7,7 @@
  */
 
 import { type ArchPreference, archMatches, CPU_TYPE_ARM64, describeArchs, formatArch } from "../../shared/arch";
+import { isMacOSPlatform } from "../../shared/macho";
 import type {
 	AnalysisResult,
 	BinaryHardening,
@@ -66,6 +67,7 @@ import {
 	mergeSwiftSmallStringHits
 } from "./conversion";
 import { detectHooks, MESSAGE_HOOK_SYMBOLS } from "./hook-detection";
+import { findHijackableLibraries } from "./library-hijack";
 import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
@@ -737,7 +739,9 @@ async function runBinaryAnalysis(
 			findings = runSecurityScan({
 				...hardeningInput,
 				strings,
-				loadCommands: lcResult!.loadCommands.map((lc) => ({ cmd: lc.cmd })),
+				hijackableLibraries: isMacOSPlatform(buildVersion?.platform)
+					? findHijackableLibraries(binaryPath, header.filetype, lcResult!)
+					: [],
 				platform: buildVersion?.platform,
 				segmentNames: segments.map((s) => s.segname),
 				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
