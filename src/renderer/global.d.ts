@@ -1,4 +1,14 @@
 import type {
+	AnalysisCompletePayload,
+	AnalysisErrorPayload,
+	AnalysisSummary,
+	DeferredProgressPayload,
+	InvokeChannelMap,
+	ProgressPayload,
+	SearchableSection,
+	SectionName
+} from "../shared/ipc-types";
+import type {
 	AppSettings,
 	Endpoint,
 	FilePreviewContent,
@@ -6,16 +16,6 @@ import type {
 	SizeTreeNode,
 	StringReferences
 } from "../shared/types";
-import type {
-	AnalysisSummary,
-	SectionName,
-	ProgressPayload,
-	AnalysisCompletePayload,
-	AnalysisErrorPayload,
-	DeferredProgressPayload,
-	InvokeChannelMap,
-	SearchableSection
-} from "../shared/ipc-types";
 
 export interface AppInspectAPI {
 	/** Null when it is not a dyld_shared_cache, or could not be read. */
