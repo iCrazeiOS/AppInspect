@@ -11,7 +11,13 @@ import { countTitle } from "../utils/format";
 export function renderHooks(container: HTMLElement, hooks: HookInfo | null): void {
 	container.innerHTML = "";
 
-	if (!hooks || (!hooks.frameworks?.length && !hooks.hookedClasses?.length)) {
+	if (
+		!hooks ||
+		(!hooks.frameworks?.length &&
+			!hooks.hookedClasses?.length &&
+			!hooks.targetBundles?.length &&
+			!hooks.hookSymbols?.length)
+	) {
 		container.appendChild(buildEmptyState({ icon: "\u{1F517}", message: "No hooks detected in this binary." }));
 		return;
 	}

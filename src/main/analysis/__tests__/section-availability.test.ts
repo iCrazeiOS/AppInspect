@@ -100,16 +100,20 @@ describe("sectionAvailability", () => {
 		expect(available.files).toBe(true);
 	});
 
-	it("shows Hooks only for tweak containers with detected hooks", () => {
+	it("shows Hooks for any container with detected hooks", () => {
 		const hooks = {
 			frameworks: ["Substrate"],
 			targetBundles: [],
 			hookedClasses: [],
 			hookSymbols: ["_MSHookMessageEx"]
 		};
-		expect(sectionAvailability(result({ hooks })).hooks).toBe(false);
-		const tweak = result({ hooks });
-		tweak.overview.sourceType = "deb";
-		expect(sectionAvailability(tweak).hooks).toBe(true);
+		expect(sectionAvailability(result({ hooks })).hooks).toBe(true);
+		const emptyTweak = result();
+		emptyTweak.overview.sourceType = "deb";
+		expect(sectionAvailability(emptyTweak).hooks).toBe(false);
+		const targetBundles = result({
+			hooks: { frameworks: [], targetBundles: ["com.example.app"], hookedClasses: [], hookSymbols: [] }
+		});
+		expect(sectionAvailability(targetBundles).hooks).toBe(true);
 	});
 });

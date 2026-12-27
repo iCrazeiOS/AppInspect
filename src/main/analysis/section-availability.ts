@@ -3,20 +3,8 @@ import type { AnalysisResult } from "../../shared/types";
 
 /** Sections that have data worth showing for the given result. Others are hidden in the sidebar. */
 export function sectionAvailability(result: AnalysisResult): Record<SectionName, boolean> {
-	const {
-		overview,
-		swift,
-		objc,
-		entitlements,
-		entitlementsRaw,
-		infoPlist,
-		electron,
-		hooks,
-		files,
-		libraries,
-		symbols
-	} = result;
-	const isTweak = ["deb", "macho", "staticlib", "folder"].includes(overview.sourceType);
+	const { swift, objc, entitlements, entitlementsRaw, infoPlist, electron, hooks, files, libraries, symbols } =
+		result;
 	return {
 		overview: true,
 		strings: true,
@@ -28,7 +16,11 @@ export function sectionAvailability(result: AnalysisResult): Record<SectionName,
 		entitlements: entitlements.length > 0 || Boolean(entitlementsRaw),
 		infoPlist: Object.keys(infoPlist).length > 0,
 		electron: electron != null,
-		hooks: isTweak && (hooks.frameworks.length > 0 || hooks.hookedClasses.length > 0),
+		hooks:
+			hooks.frameworks.length > 0 ||
+			hooks.hookedClasses.length > 0 ||
+			hooks.targetBundles.length > 0 ||
+			hooks.hookSymbols.length > 0,
 		security: true,
 		files: files.length > 0,
 		size: true
