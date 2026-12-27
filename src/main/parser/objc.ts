@@ -868,7 +868,7 @@ export function* enrichMethodsFromSymbols(
 		for (const m of cls.methods) {
 			if (m.selector !== "" || m._imp === undefined) continue;
 			const candidates = byAddress.get(m._imp)?.filter((s) => (s.prefix === "+") === !!m._isClassMethod);
-			if (!candidates || candidates.length !== 1) continue;
+			if (candidates?.length !== 1) continue;
 			const selector = candidates[0]!.selector;
 			nameMethod(m, selector, !m._isClassMethod);
 			if (m._nameOffset !== undefined) recordTrustedOffset(m._nameOffset, selector);
@@ -891,7 +891,7 @@ export function* enrichMethodsFromSymbols(
 						(s.prefix === "+") === !!m._isClassMethod &&
 						(cat.className === "?" || s.className === cat.className)
 				);
-			if (!candidates || candidates.length !== 1) continue;
+			if (candidates?.length !== 1) continue;
 			const match = candidates[0]!;
 			nameMethod(m, match.selector, !m._isClassMethod);
 			if (m._nameOffset !== undefined) recordTrustedOffset(m._nameOffset, match.selector);
