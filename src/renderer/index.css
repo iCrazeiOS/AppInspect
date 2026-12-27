@@ -209,6 +209,8 @@ html, body {
 .mono {
   font-family: var(--font-mono);
   font-size: 12px;
+  /* Ligatures can span adjacent syntax spans and paint punctuation in the wrong colour */
+  font-variant-ligatures: none;
 }
 
 .link {
@@ -569,6 +571,8 @@ button.tag:hover,
   padding: var(--space-s) var(--space-m);
   font-family: var(--font-mono);
   font-size: 12px;
+  /* Ligatures can span adjacent syntax spans and paint punctuation in the wrong colour */
+  font-variant-ligatures: none;
   tab-size: 4;
   background-color: var(--surface);
   border: 1px solid var(--border);
