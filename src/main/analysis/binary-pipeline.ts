@@ -6,6 +6,7 @@
  * continues when individual parsers fail.
  */
 
+import * as path from "node:path";
 import { type ArchPreference, archMatches, describeArchs, formatArch, selectSlice } from "../../shared/arch";
 import { errorMessage } from "../../shared/error";
 import { isMacOSPlatform } from "../../shared/macho";
@@ -28,6 +29,7 @@ import type {
 	PlistValue,
 	SecurityFinding,
 	LoadCommand as SharedLoadCommand,
+	SigningInfo,
 	SizeBreakdown,
 	StringEntry,
 	SwiftMetadata,
@@ -50,6 +52,7 @@ import {
 	refineMethodTypes
 } from "../parser/objc";
 import { buildObjectImage, objectSizeSegments } from "../parser/object-relocations";
+import { parseMobileprovision } from "../parser/plist";
 import { extractStrings } from "../parser/strings";
 import { extractSwiftMetadata } from "../parser/swift";
 import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangle";
@@ -71,6 +74,7 @@ import { detectHooks, MESSAGE_HOOK_SYMBOLS } from "./hook-detection";
 import { findHijackableLibraries } from "./library-hijack";
 import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
+import { describeSigning } from "./signing";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
 import { functionDisplayName } from "./string-references";
 
@@ -93,6 +97,7 @@ export interface BinaryAnalysisResult {
 	swift: SwiftMetadata;
 	entitlements: Entitlement[];
 	entitlementsRaw: string | null;
+	signing: SigningInfo | null;
 	uuid: string | null;
 	teamId: string | null;
 	security: { findings: SecurityFinding[]; hardening: BinaryHardening };
@@ -226,6 +231,7 @@ async function runBinaryAnalysis(
 	};
 	let entitlements: Entitlement[] = [];
 	let entitlementsRaw: string | null = null;
+	let signing: SigningInfo | null = null;
 	let uuid: string | null = null;
 	let teamId: string | null = null;
 	let findings: SecurityFinding[] = [];
@@ -259,6 +265,7 @@ async function runBinaryAnalysis(
 		swift,
 		entitlements,
 		entitlementsRaw,
+		signing,
 		uuid,
 		teamId,
 		security: { findings, hardening },
@@ -699,6 +706,10 @@ async function runBinaryAnalysis(
 	if (!options.skipCodesign) {
 		progress("Parsing code signature...", 62);
 		await yieldToEventLoop();
+		const profileResult = parseMobileprovision(path.dirname(binaryPath));
+		if (profileResult && !profileResult.ok) errors.push(profileResult.error);
+		const profile = profileResult?.ok ? profileResult.data : null;
+		const { filetype } = machoFile.header;
 		if (lcResult.codeSignatureInfo) {
 			const csResult = parseCodeSignature(
 				buffer,
@@ -706,6 +717,7 @@ async function runBinaryAnalysis(
 				lcResult.codeSignatureInfo.size
 			);
 			if (csResult.ok) {
+				signing = describeSigning(csResult.data, profile, filetype, buildVersion?.platform);
 				if (csResult.data.entitlements) {
 					entitlements = convertEntitlements(csResult.data.entitlements);
 					entitlementsRaw = csResult.data.entitlementsRaw;
@@ -716,6 +728,12 @@ async function runBinaryAnalysis(
 			} else {
 				errors.push(`Code signature parse error: ${csResult.error}`);
 			}
+		} else {
+			signing = describeSigning(null, profile, filetype, buildVersion?.platform);
+		}
+		// What an iOS app without entitlements of its own may be given when it is signed again
+		if (entitlements.length === 0 && profile?.Entitlements && !isMacOSPlatform(buildVersion?.platform)) {
+			entitlements = convertEntitlements(profile.Entitlements);
 		}
 	}
 
@@ -943,7 +961,6 @@ export function buildAnalysisResult(
 	overview: AnalysisResult["overview"],
 	opts: {
 		localisationStrings?: LocalisationString[];
-		entitlements?: Entitlement[];
 		infoPlist?: Record<string, PlistValue>;
 		hooks?: HookInfo;
 		security?: AnalysisResult["security"];
@@ -970,8 +987,9 @@ export function buildAnalysisResult(
 			protocolDetails: br.protocolDetails
 		},
 		swift: br.swift,
-		entitlements: opts.entitlements ?? br.entitlements,
+		entitlements: br.entitlements,
 		entitlementsRaw: br.entitlementsRaw,
+		signing: br.signing,
 		infoPlist: opts.infoPlist ?? {},
 		security: { ...security, findings: dedupeAndCapFindings(security.findings) },
 		hooks: opts.hooks ?? br.hooks,

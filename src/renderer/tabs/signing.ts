@@ -1,8 +1,20 @@
 /**
- * Entitlements tab: key-value display with dangerous entitlement highlighting.
+ * Signing tab: how the binary is signed, and its entitlements with the dangerous ones highlighted.
  */
 
-import { buildBadge, buildButton, buildCard, buildEmptyState, JsonTree, Segmented, type Tone } from "../components";
+import type { EntitlementsSectionData } from "../../shared/ipc-types";
+import type { SigningInfo } from "../../shared/types";
+import {
+	buildBadge,
+	buildButton,
+	buildCard,
+	buildEmptyState,
+	buildHint,
+	buildRows,
+	JsonTree,
+	Segmented,
+	type Tone
+} from "../components";
 import { copyText } from "../utils/clipboard";
 import { el } from "../utils/dom";
 import { highlightSource } from "../utils/source-highlight";
@@ -18,23 +30,42 @@ function flagTone(key: string): Tone | null {
 	return RISKY_KEYS.includes(key) ? "orange" : null;
 }
 
-export function renderEntitlements(
-	container: HTMLElement,
-	data: { entries?: Record<string, unknown> | null; raw?: string | null } | null,
-	sessionId: string = ""
-): void {
-	container.innerHTML = "";
+/** The date alone: when in the day a profile expires makes no difference. */
+function buildExpiry(expires: string): string | HTMLElement {
+	const date = expires.slice(0, 10);
+	return Date.parse(expires) < Date.now() ? buildBadge(`Expired ${date}`, "red") : date;
+}
 
-	const entries = data?.entries ?? {};
-	const raw = data?.raw || null;
+function buildSigningCard({ type, signer, hardenedRuntime, profile }: SigningInfo): HTMLElement {
+	const rows = buildRows({
+		"Signing type": type === "Unsigned" ? buildBadge(type, "yellow") : type,
+		"Signed by": signer ?? null,
+		"Hardened runtime":
+			hardenedRuntime === undefined
+				? null
+				: buildBadge(hardenedRuntime ? "Enabled" : "Not enabled", hardenedRuntime ? "green" : "yellow"),
+		"Provisioning profile": profile?.type ?? null,
+		"Profile expires": profile?.expires ? buildExpiry(profile.expires) : null,
+		"Devices in profile": profile?.deviceCount === undefined ? null : String(profile.deviceCount)
+	});
+	return buildCard("Code signature", ...rows);
+}
+
+export function renderSigning(
+	container: HTMLElement,
+	{ entries, raw, signing }: EntitlementsSectionData["data"],
+	sessionId: string
+): void {
 	const keys = Object.keys(entries);
+	const wrapper = el("div", "tab-view");
+	container.replaceChildren(wrapper);
+	if (signing) wrapper.appendChild(buildSigningCard(signing));
 
 	if (keys.length === 0 && !raw) {
-		container.appendChild(buildEmptyState({ icon: "\u{1F512}", message: "No entitlements found in this binary." }));
+		wrapper.appendChild(buildHint("This binary has no entitlements."));
 		return;
 	}
 
-	const wrapper = el("div", "tab-view");
 	const body = el("div", "tab-view");
 
 	function renderRaw(xml: string): void {
@@ -92,7 +123,6 @@ export function renderEntitlements(
 		wrapper.appendChild(toolbar);
 	}
 	wrapper.appendChild(body);
-	container.appendChild(wrapper);
 
 	if (keys.length === 0 && raw) renderRaw(raw);
 	else renderParsed();

@@ -16,9 +16,10 @@ const READERS: {
 	symbols: ({ symbols }) => symbols,
 	objc: ({ objc }) => objc,
 	swift: ({ swift }) => swift,
-	entitlements: ({ entitlements, entitlementsRaw }) => ({
+	entitlements: ({ entitlements, entitlementsRaw, signing }) => ({
 		entries: entitlementsToObject(entitlements),
-		raw: entitlementsRaw
+		raw: entitlementsRaw,
+		signing
 	}),
 	infoPlist: ({ infoPlist }) => infoPlist,
 	electron: ({ electron }) => electron,

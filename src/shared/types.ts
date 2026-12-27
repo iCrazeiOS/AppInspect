@@ -348,6 +348,26 @@ export interface Entitlement {
 	value: PlistValue;
 }
 
+export interface ProvisioningProfile {
+	/** "Development", "Ad hoc", "Enterprise", "App Store" or "Developer ID" */
+	type: string;
+	/** ISO 8601 date */
+	expires?: string;
+	/** Devices it is limited to */
+	deviceCount?: number;
+}
+
+/** How a binary is signed. Taken from the signature as it is, which is not verified. */
+export interface SigningInfo {
+	/** What the certificate is for, e.g. "App Store" or "Development", or else "Ad hoc" or "Unsigned". */
+	type: string;
+	/** Common name of the certificate. */
+	signer?: string;
+	/** Set for macOS executables. */
+	hardenedRuntime?: boolean;
+	profile?: ProvisioningProfile;
+}
+
 // ── Security ──
 
 export interface SecurityFinding {
@@ -841,6 +861,8 @@ export interface AnalysisResult {
 	entitlements: Entitlement[];
 	/** Raw entitlements XML plist from the code signature, when present. */
 	entitlementsRaw: string | null;
+	/** Null when it does not apply, or the signature could not be read. */
+	signing: SigningInfo | null;
 	infoPlist: { [key: string]: PlistValue };
 	electron: ElectronInfo | null;
 	security: {

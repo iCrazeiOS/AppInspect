@@ -19,6 +19,7 @@ import type {
 	ObjCMetadata,
 	PlistValue,
 	SecurityFinding,
+	SigningInfo,
 	SizeBreakdown,
 	SizeTreeNode,
 	StringEntry,
@@ -86,6 +87,7 @@ export interface EntitlementsSectionData {
 		entries: Record<string, unknown>;
 		/** Raw XML plist exactly as embedded in the code signature, when present. */
 		raw: string | null;
+		signing: SigningInfo | null;
 	};
 }
 

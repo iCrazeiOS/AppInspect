@@ -46,6 +46,11 @@ export function buildKV(label: string, value: string | HTMLElement): HTMLElement
 	return row;
 }
 
+/** Values by their label, as rows of a card. Null leaves the row out. */
+export function buildRows(rows: Record<string, string | HTMLElement | null>): HTMLElement[] {
+	return Object.entries(rows).flatMap(([label, value]) => (value === null ? [] : [buildKV(label, value)]));
+}
+
 /** A status, e.g. "Encrypted". */
 export function buildBadge(text: string, tone?: Tone): HTMLElement {
 	return el("span", toned("badge", tone), text);

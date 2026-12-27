@@ -261,8 +261,9 @@ server.registerTool(
 			"categories and protocols), swift (Swift nominal types with stored " +
 			"properties, superclasses, protocols, method implementations with " +
 			"addresses, protocol requirements, and protocol witness tables), " +
-			"entitlements (parsed code-signing entitlements as entries, plus the " +
-			"raw XML plist in raw when embedded), infoPlist " +
+			"entitlements (parsed code-signing entitlements as entries, the " +
+			"raw XML plist in raw when embedded, and in signing who signed it, the kind of " +
+			"certificate, hardened runtime and provisioning profile), infoPlist " +
 			"(Info.plist), electron (Electron version, fuses, ASAR header integrity " +
 			"status (header hash only), " +
 			"package.json, source maps, native addons), security (findings + hardening), " +

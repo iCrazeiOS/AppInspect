@@ -8,7 +8,6 @@ import { activeFileTabId, type FileTabState, getActiveFileTab, getFileTab } from
 import { takePendingTarget } from "../navigation";
 import { refreshCompareFiles, renderCompare } from "../tabs/compare";
 import { renderElectron } from "../tabs/electron";
-import { renderEntitlements } from "../tabs/entitlements";
 import { renderFiles } from "../tabs/files";
 import { renderHeaders } from "../tabs/headers";
 import { renderHex } from "../tabs/hex";
@@ -18,6 +17,7 @@ import { renderObjC } from "../tabs/objc";
 import { renderOverview } from "../tabs/overview";
 import { renderPlist } from "../tabs/plist";
 import { renderSecurity } from "../tabs/security";
+import { renderSigning } from "../tabs/signing";
 import { renderSize } from "../tabs/size";
 import { renderStrings } from "../tabs/strings";
 import { renderSwift } from "../tabs/swift";
@@ -270,7 +270,7 @@ function renderSectionData(panel: HTMLElement, sectionData: SectionData, tab: Fi
 			renderSwift(panel, sectionData.data, sid, currentBinary, binCount);
 			break;
 		case "entitlements":
-			renderEntitlements(panel, sectionData.data, sid);
+			renderSigning(panel, sectionData.data, sid);
 			break;
 		case "infoPlist":
 			renderPlist(panel, sectionData.data, sid);

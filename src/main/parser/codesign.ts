@@ -2,7 +2,7 @@
  * Code Signature + Entitlements Parser
  *
  * Parses the code signature SuperBlob embedded in a Mach-O binary.
- * Extracts entitlements (XML plist) and code directory metadata.
+ * Extracts entitlements (XML plist), code directory metadata and the signer's name.
  *
  * IMPORTANT: All code signature structures use BIG-ENDIAN byte order,
  * unlike the rest of the little-endian Mach-O file.
@@ -11,6 +11,7 @@
  * certificate chains, or parse requirements blobs.
  */
 
+import { parseSignerName } from "./cms";
 import { readCString } from "./load-commands";
 import { parseXmlPlist } from "./plist";
 import type { Result } from "./result";
@@ -20,11 +21,16 @@ import type { Result } from "./result";
 export const CS_MAGIC_SUPERBLOB = 0xfade0cc0;
 export const CS_MAGIC_ENTITLEMENTS = 0xfade7171;
 export const CS_MAGIC_CODEDIRECTORY = 0xfade0c02;
+export const CS_MAGIC_BLOBWRAPPER = 0xfade0b01;
 
 // ── Blob Type Constants ──────────────────────────────────────────────
 
 export const CS_SLOT_CODEDIRECTORY = 0x00000;
 export const CS_SLOT_ENTITLEMENTS = 0x00005;
+export const CS_SLOT_SIGNATURE = 0x10000;
+
+/** Code directory flag of the hardened runtime. */
+export const CS_RUNTIME = 0x10000;
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -53,6 +59,8 @@ export interface CodeSignatureResult {
 	entitlements: Record<string, unknown> | null;
 	entitlementsRaw: string | null;
 	codeDirectory: CodeDirectory | null;
+	/** Common name of the certificate it was signed with; null for an ad hoc signature. */
+	signer: string | null;
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────
@@ -206,7 +214,8 @@ export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize
 	const result: CodeSignatureResult = {
 		entitlements: null,
 		entitlementsRaw: null,
-		codeDirectory: null
+		codeDirectory: null,
+		signer: null
 	};
 
 	// Process each blob
@@ -231,6 +240,15 @@ export function parseCodeSignature(buffer: ArrayBuffer, csOffset: number, csSize
 				const cd = parseCodeDirectoryBlob(view, blobAbsOffset, blobMaxLen);
 				if (cd) {
 					result.codeDirectory = cd;
+				}
+				break;
+			}
+
+			case CS_SLOT_SIGNATURE: {
+				if (view.getUint32(blobAbsOffset, false) !== CS_MAGIC_BLOBWRAPPER) break;
+				const length = Math.min(view.getUint32(blobAbsOffset + 4, false), blobMaxLen);
+				if (length > 8) {
+					result.signer = parseSignerName(new Uint8Array(buffer, blobAbsOffset + 8, length - 8));
 				}
 				break;
 			}

@@ -3,7 +3,16 @@
  */
 
 import type { AnalysisResult, HookInfo } from "../../shared/types";
-import { buildBadge, buildCard, buildCheck, buildEmptyState, buildKV, buildTagList, type Tone } from "../components";
+import {
+	buildBadge,
+	buildCard,
+	buildCheck,
+	buildEmptyState,
+	buildKV,
+	buildRows,
+	buildTagList,
+	type Tone
+} from "../components";
 import { announce, takePendingTarget } from "../navigation";
 import { el, revealJump } from "../utils/dom";
 import { countTitle, formatCount, formatSize, plural } from "../utils/format";
@@ -29,11 +38,6 @@ const XCF_VARIANT_NAMES: Record<string, string> = {
 };
 
 // ── Card builders ──
-
-/** Text values as rows; null leaves the row out. */
-function buildRows(rows: Record<string, string | HTMLElement | null>): HTMLElement[] {
-	return Object.entries(rows).flatMap(([label, value]) => (value === null ? [] : [buildKV(label, value)]));
-}
 
 function buildHardeningCard({ header, hardening }: OverviewData): HTMLElement {
 	// PIE is a property of linked images; an object file (static library member) has none yet

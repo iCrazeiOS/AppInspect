@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import {
+	CS_MAGIC_BLOBWRAPPER,
 	CS_MAGIC_CODEDIRECTORY,
 	CS_MAGIC_ENTITLEMENTS,
 	CS_MAGIC_SUPERBLOB,
 	CS_SLOT_CODEDIRECTORY,
 	CS_SLOT_ENTITLEMENTS,
+	CS_SLOT_SIGNATURE,
 	parseCodeSignature
 } from "../codesign";
+import { buildCms, LEAF_NAME } from "./cms-fixtures";
 
 // ── Fixture Helpers ──────────────────────────────────────────────────
 
@@ -164,6 +167,21 @@ function buildCodeDirectoryBlob(opts: {
 // ── Tests ────────────────────────────────────────────────────────────
 
 describe("parseCodeSignature", () => {
+	it("reads the signer's name, which an ad hoc signature's empty wrapper has none of", () => {
+		const signerOf = (cms: Uint8Array): string | null => {
+			const data = new Uint8Array(8 + cms.length);
+			writeU32BE(new DataView(data.buffer), 0, CS_MAGIC_BLOBWRAPPER);
+			writeU32BE(new DataView(data.buffer), 4, data.length);
+			data.set(cms, 8);
+			const buffer = buildSuperBlob([{ type: CS_SLOT_SIGNATURE, data }], 64);
+			const result = parseCodeSignature(buffer, 64, buffer.byteLength - 64);
+			if (!result.ok) throw new Error(result.error);
+			return result.data.signer;
+		};
+		expect(signerOf(buildCms(["authority", "leaf"], true))).toBe(LEAF_NAME);
+		expect(signerOf(new Uint8Array(0))).toBeNull();
+	});
+
 	it("should parse a SuperBlob with entitlements and code directory", () => {
 		const xml = buildEntitlementsXml({
 			"com.apple.security.app-sandbox": true,

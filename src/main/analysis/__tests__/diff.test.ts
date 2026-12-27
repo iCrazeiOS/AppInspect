@@ -33,6 +33,7 @@ function result(parts: Partial<BinaryAnalysisResult> = {}): AnalysisResult {
 		swift: { types: [], protocols: [], conformances: [], present: false, unresolvedConformances: 0 },
 		entitlements: [],
 		entitlementsRaw: null,
+		signing: null,
 		uuid: null,
 		teamId: null,
 		security: {

@@ -44,6 +44,9 @@ export interface MobileprovisionData {
 	ProvisionsAllDevices: boolean | undefined;
 }
 
+/** Where a bundle keeps its profile, seen from its executable: on iOS, then on macOS. */
+const PROFILE_PATHS = ["embedded.mobileprovision", path.join("..", "embedded.provisionprofile")];
+
 // ── Helpers ───────────────────────────────────────────────────────────
 
 /**
@@ -192,16 +195,13 @@ export function parseInfoPlist(appBundlePath: string): Result<InfoPlistData> | n
 }
 
 /**
- * Parse embedded.mobileprovision from an extracted .app bundle directory.
+ * Parse the provisioning profile that belongs to the executable in a directory.
  * Extracts the XML plist from the CMS/DER envelope by finding XML boundaries.
- * Returns null when embedded.mobileprovision does not exist.
+ * Returns null when there is no profile.
  */
-export function parseMobileprovision(appBundlePath: string): Result<MobileprovisionData> | null {
-	const provisionPath = path.join(appBundlePath, "embedded.mobileprovision");
-
-	if (!fs.existsSync(provisionPath)) {
-		return null;
-	}
+export function parseMobileprovision(executableDir: string): Result<MobileprovisionData> | null {
+	const provisionPath = PROFILE_PATHS.map((relative) => path.join(executableDir, relative)).find(fs.existsSync);
+	if (!provisionPath) return null;
 
 	try {
 		const buf = fs.readFileSync(provisionPath);

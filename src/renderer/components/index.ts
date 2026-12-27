@@ -12,6 +12,7 @@ export {
 	buildHint,
 	buildKV,
 	buildLoading,
+	buildRows,
 	buildStats,
 	buildTag,
 	buildTagList,

@@ -24,7 +24,6 @@ import type {
 	AnalysisResult,
 	AsarEntry,
 	ElectronInfo,
-	Entitlement,
 	FileEntry,
 	FilePreviewContent,
 	HookInfo,
@@ -56,7 +55,7 @@ import {
 	isMacOSAppBundle,
 	resolveWrappedAppBundle
 } from "../ipa/extractor";
-import { decodeBomText, isBinaryPlist, parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
+import { decodeBomText, isBinaryPlist, parseInfoPlist, parsePlistBuffer } from "../parser/plist";
 import { parseOpenStepPlist } from "../parser/plist-openstep";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import { OpenedFiles } from "../util/opened-files";
@@ -80,7 +79,6 @@ import {
 	scanAdditionalBinaries,
 	tagWithBinary
 } from "./containers/shared";
-import { convertEntitlements } from "./conversion";
 import { findBundleDebugArtifacts } from "./debug-artifacts";
 import { buildFilePreview, readFilePreview } from "./file-preview";
 import { buildFileTree } from "./file-tree";
@@ -173,8 +171,6 @@ export class AnalysisSession {
 	private containerFindings: SecurityFinding[] = [];
 	/** Tagged findings of every scanned binary by index; empty unless `scanAllBinaries` is on. */
 	private binaryFindings = new Map<number, SecurityFinding[]>();
-	/** The provisioning profile's entitlements, when an IPA's main binary carries none itself. */
-	private provisionedEntitlements: Entitlement[] | null = null;
 	/** Architecture chosen for the whole file. Binaries without it use their default slice. */
 	private preferredArch: ArchPreference | null = null;
 	/** Sections the caller will read; null means run the full analysis. */
@@ -892,18 +888,6 @@ export class AnalysisSession {
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 7, 72);
 
-		// If code-signature entitlements were empty, try mobileprovision
-		if (this.needsSection("entitlements") && binaryResult.entitlements.length === 0) {
-			try {
-				const mpResult = parseMobileprovision(appBundlePath);
-				if (mpResult?.ok && mpResult.data.Entitlements) {
-					this.provisionedEntitlements = convertEntitlements(mpResult.data.Entitlements);
-				}
-			} catch {
-				// Non-critical
-			}
-		}
-
 		// Step 13: Detect app frameworks
 		const libNames = binaryResult.libraries.map((l) => l.name);
 		const appFrameworks = this.needsSection("overview") ? detectAppFrameworks(appBundlePath, libNames) : [];
@@ -992,7 +976,6 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings,
-				entitlements: this.provisionedEntitlements ?? undefined,
 				infoPlist: infoPlistData,
 				security: mergedSecurity,
 				files
@@ -1133,7 +1116,6 @@ export class AnalysisSession {
 			},
 			{
 				localisationStrings: base.localisationStrings,
-				entitlements: (binaryIndex === 0 && this.provisionedEntitlements) || undefined,
 				infoPlist: base.infoPlist,
 				files: base.files,
 				electron: base.electron,

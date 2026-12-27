@@ -10,9 +10,9 @@ import { jsonChunks } from "../../shared/json";
 import type { AnalysisResult } from "../../shared/types";
 
 /** Result fields that belong to a section but are stored beside it */
-const COMPANION_FIELDS: Partial<Record<SectionName, keyof AnalysisResult>> = {
-	strings: "localisationStrings",
-	entitlements: "entitlementsRaw"
+const COMPANION_FIELDS: Partial<Record<SectionName, (keyof AnalysisResult)[]>> = {
+	strings: ["localisationStrings"],
+	entitlements: ["entitlementsRaw", "signing"]
 };
 
 /**
@@ -56,8 +56,7 @@ export function exportAnalysisChunks(
 		data = {};
 		for (const section of sections) {
 			data[section] = result[section];
-			const companion = COMPANION_FIELDS[section];
-			if (companion) data[companion] = result[companion];
+			for (const companion of COMPANION_FIELDS[section] ?? []) data[companion] = result[companion];
 		}
 	}
 
