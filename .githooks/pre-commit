@@ -1,3 +1,6 @@
+#!/bin/sh
+set -e
+
 # Auto-fix lint/format issues and re-stage
 bun run check:fix
 git update-index --again

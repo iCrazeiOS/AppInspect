@@ -5,7 +5,7 @@ Desktop binary analysis tool for iOS/macOS apps. Built with Electron + TypeScrip
 ## Commands
 
 ```bash
-bun install          # Install deps (also sets up Husky hooks via prepare)
+bun install          # Install deps (also sets up the git hooks via prepare)
 bun run build        # Build all targets (main, preload, renderer, css, mcp, cli)
 bun run start        # Build + launch Electron
 bun run typecheck    # tsc --noEmit
@@ -174,7 +174,7 @@ Treat the README as a description of the product at any point in time, not a cha
 
 ## Pre-commit hook
 
-Husky runs Biome auto-fix, re-stages changes, then runs `bun run check && bun run typecheck && bun test` before every commit. Auto-fixable issues are corrected automatically; unfixable lint errors will fail the commit. Do not bypass with `--no-verify`.
+`.githooks/pre-commit` runs Biome auto-fix, re-stages changes, then runs `bun run check && bun run typecheck && bun test` before every commit. Auto-fixable issues are corrected automatically; unfixable lint errors will fail the commit. Do not bypass with `--no-verify`.
 
 ## Cross-platform
 
@@ -195,7 +195,6 @@ Use `process.platform` checks when platform-specific behaviour is needed. Never 
 - `bplist-parser` + `plist` — binary/XML plist parsing
 - `fflate` — ZIP compression/decompression (dev dependency, used in tests)
 - `electron-builder` — packaging. It has hundreds of dependencies, so it lives in `packaging/` with its own lockfile and only the `dist` scripts install it. Update it with `bun update --cwd packaging`
-- `husky` — git hooks
 
 ## Build targets
 

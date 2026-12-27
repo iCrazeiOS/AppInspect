@@ -31,7 +31,7 @@
     "format:check": "biome format ./src ./scripts",
     "check": "biome check ./src ./scripts",
     "check:fix": "biome check --write ./src ./scripts",
-    "prepare": "husky"
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "build": {
     "appId": "com.icraze.appinspect",
@@ -79,8 +79,7 @@
     "@happy-dom/global-registrator": "^21.0.4",
     "@types/bun": "^1.5.0",
     "electron": "^45.8.2",
-    "fflate": "^0.8.4",
-    "husky": "^9.1.7"
+    "fflate": "^0.8.4"
   },
   "peerDependencies": {
     "typescript": "^5.9.3"

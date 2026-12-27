@@ -16,7 +16,7 @@ Thanks for your interest in contributing to AppInspect! This document outlines h
    ```bash
    bun install
    ```
-   This also sets up Husky git hooks via the `prepare` script.
+   This also points git at the hooks in `.githooks/` via the `prepare` script.
 
 4. **Run the app**
    ```bash
