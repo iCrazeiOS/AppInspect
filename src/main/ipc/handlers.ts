@@ -7,7 +7,7 @@
 
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
+import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, type OpenDialogOptions, shell } from "electron";
 import { errorMessage } from "../../shared/error";
 import { FILE_PREVIEW_BYTES } from "../../shared/file-preview";
 import { formatCount, formatSize } from "../../shared/format";
@@ -142,15 +142,29 @@ function senderWindow(event: IpcMainInvokeEvent): BrowserWindow {
 	return win;
 }
 
-/** Ask for a folder to export into. Null when cancelled. */
-async function pickExportFolder(event: IpcMainInvokeEvent, title: string, message: string): Promise<string | null> {
+/** Where the last file or folder was picked. Electron opens every dialog in Downloads unless told otherwise. */
+let lastPickedFolder: string | undefined;
+
+/** Ask for a file or folder. Null when cancelled. */
+async function pickPath(event: IpcMainInvokeEvent, options: OpenDialogOptions): Promise<string | null> {
 	const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
+		defaultPath: lastPickedFolder,
+		...options
+	});
+	const picked = canceled ? undefined : filePaths[0];
+	if (!picked) return null;
+	lastPickedFolder = path.dirname(picked);
+	return picked;
+}
+
+/** Ask for a folder to export into. Null when cancelled. */
+function pickExportFolder(event: IpcMainInvokeEvent, title: string, message: string): Promise<string | null> {
+	return pickPath(event, {
 		title,
 		message,
 		buttonLabel: "Export",
 		properties: ["openDirectory", "createDirectory", "promptToCreate"]
 	});
-	return canceled ? null : (filePaths[0] ?? null);
 }
 
 /** File name to suggest for a JSON export: the app or input file, and the binary where that adds something. */
@@ -416,17 +430,14 @@ export function registerIPCHandlers(): void {
 	handle("open-file-picker", async (args, event) => {
 		try {
 			if (args?.mode === "folder") {
-				const result = await dialog.showOpenDialog(senderWindow(event), {
-					properties: ["openDirectory"]
-				});
-				return result.canceled ? null : (result.filePaths[0] ?? null);
+				return await pickPath(event, { properties: ["openDirectory"] });
 			}
 
 			// On macOS, .app bundles and .xcframeworks are directories that appear as files in
 			// Finder, so we need both openFile and openDirectory. On Windows
 			// and Linux, combining the two flags results in a folder-only
 			// picker, so we only allow openFile (folders can still be dropped).
-			const props: Electron.OpenDialogOptions["properties"] =
+			const props: OpenDialogOptions["properties"] =
 				process.platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"];
 
 			const isMac = process.platform === "darwin";
@@ -448,16 +459,7 @@ export function registerIPCHandlers(): void {
 				{ name: "All Files", extensions: ["*"] }
 			];
 
-			const result = await dialog.showOpenDialog(senderWindow(event), {
-				filters,
-				properties: props
-			});
-
-			if (result.canceled || result.filePaths.length === 0) {
-				return null;
-			}
-
-			return result.filePaths[0] ?? null;
+			return await pickPath(event, { filters, properties: props });
 		} catch {
 			return null;
 		}

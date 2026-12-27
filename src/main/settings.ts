@@ -16,12 +16,10 @@ const DEFAULT_SETTINGS: AppSettings = {
 	maxFileSizeMB: 50
 };
 
-let userDataDir: string;
-try {
-	userDataDir = require("electron").app.getPath("userData");
-} catch {
-	userDataDir = path.join(os.homedir(), ".appinspect");
-}
+// Outside the desktop app, loading the `electron` package would download Electron
+const userDataDir: string = process.versions.electron
+	? require("electron").app.getPath("userData")
+	: path.join(os.homedir(), ".appinspect");
 
 const LIMITS = {
 	maxBundleSizeMB: { min: 1, max: 2000 },

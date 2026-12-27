@@ -14,7 +14,7 @@
     "build:preload": "bun build src/preload/index.ts --outdir dist/preload --target node --format cjs --external electron",
     "build:renderer": "bun build src/renderer/index.ts --outdir dist/renderer --target browser",
     "build:css": "bun scripts/build-css.ts",
-    "start": "bun run build && bun scripts/rename-electron-dev.ts && electron .",
+    "start": "bun run build && install-electron && bun scripts/rename-electron-dev.ts && electron .",
     "dist": "bun run build && electron-builder",
     "dist:mac": "bun run build && electron-builder --mac",
     "dist:win": "bun run build && electron-builder --win",
@@ -75,7 +75,7 @@
     "@biomejs/biome": "^2.6.11",
     "@happy-dom/global-registrator": "^21.0.4",
     "@types/bun": "^1.5.0",
-    "electron": "^35.7.5",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "fflate": "^0.8.4",
     "husky": "^9.1.7"
