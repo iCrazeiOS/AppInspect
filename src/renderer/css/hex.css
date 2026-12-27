@@ -104,6 +104,22 @@
   border-radius: 2px;
 }
 
+.hv-byte--selected {
+  background-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  animation: hv-selection-fade 2750ms ease-out forwards;
+}
+
+@keyframes hv-selection-fade {
+  0%,
+  80% {
+    background-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  }
+
+  100% {
+    background-color: transparent;
+  }
+}
+
 .hv-ascii {
   flex-shrink: 0;
   margin-left: 2ch;

@@ -22,6 +22,9 @@ interface Region extends HexRegion {
 /** Mounted viewer per file tab, so a parked tab keeps its viewer while another tab shows Hex. */
 const hexViewers = new Map<string, HexViewer>();
 
+/** Select the first bytes at a navigation target so the exact offset is obvious. */
+const TARGET_SELECTION_BYTES = 4;
+
 // Mach-O section types with no file backing (offset=0 is meaningless)
 const S_ZEROFILL = 0x01;
 const S_GB_ZEROFILL = 0x0c;
@@ -163,7 +166,7 @@ export function renderHex(container: HTMLElement, data: HexTabData | null, sessi
 	if (seek !== null) {
 		const regionRelativeOffset = seek;
 		requestAnimationFrame(() => {
-			hexViewers.get(sessionId)?.goToOffset(regionRelativeOffset);
+			hexViewers.get(sessionId)?.goToOffset(regionRelativeOffset, TARGET_SELECTION_BYTES);
 			announce("Opened offset in Hex");
 		});
 	}

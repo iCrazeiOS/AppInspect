@@ -45,7 +45,16 @@ function summary(
 				binaries: binaries.map((name) => ({ name, path: name, type: "main", size: 10 }))
 			}
 		},
-		headers: { machO: {}, fatArchs: ARCHS, loadCommands: [] },
+		headers: {
+			machO: {},
+			fatArchs: ARCHS,
+			loadCommands: [
+				{
+					type: "segment",
+					segment: { segname: "__TEXT", fileoff: 0, filesize: 0x200, sections: [] }
+				}
+			]
+		},
 		hooks: { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] },
 		electron: null,
 		errors,
@@ -59,6 +68,10 @@ let results: Record<string, Options | Error>;
 let answerBinary: (index: number, cpuType?: number) => AnalysisSummary | null | Promise<AnalysisSummary | null>;
 let sendDeferred: (data: DeferredProgressPayload) => void;
 let nextFile = "";
+let stringReferences: Awaited<ReturnType<AppInspectAPI["getStringReferences"]>> = {
+	functions: [],
+	byOffset: new Map()
+};
 
 const api = {
 	listCacheImages: async (file) => (results[file] as Options).images ?? null,
@@ -93,7 +106,14 @@ const api = {
 		return null;
 	},
 	getEndpoints: async () => [],
-	getStringReferences: async () => ({ functions: [], byOffset: new Map() }),
+	getStringReferences: async () => stringReferences,
+	readHex: async (_sessionId, offset, length) => ({
+		offset,
+		length,
+		data: Array.from({ length }, (_, i) => (offset + i) & 0xff),
+		fileSize: 0x200
+	}),
+	searchHex: async () => ({ matches: [] }),
 	closeSession: async (sessionId) => {
 		calls.push(["closeSession", sessionId]);
 	},
@@ -156,6 +176,7 @@ beforeEach(async () => {
 	await settle();
 	calls.length = 0;
 	results = { "/a": { binaries: ["Main", "Kit"] }, "/b": {} };
+	stringReferences = { functions: [], byOffset: new Map() };
 	answerBinary = (index, cpuType) =>
 		summary("/a", { binaries: ["Main", "Kit"], arch: cpuType === CPU_TYPE_X86_64 ? 0 : 1, hidden: [`${index}`] });
 });
@@ -361,6 +382,32 @@ describe("what could not be read", () => {
 		const errors = [{ ...failure, message: "Short strings could not be read", sections: ["strings" as const] }];
 		sendDeferred({ sessionId: "/late", phase: "", percent: 100, strings: [], sections: [], done: true, errors });
 		expect($("#failure-banner").textContent).toContain("Short strings could not be read");
+	});
+});
+
+describe("opening a function from the strings table", () => {
+	it("selects the first bytes of a function without a symbol in Hex", async () => {
+		stringReferences = {
+			functions: [{ name: "sub_100000024", offset: 0x24 }],
+			byOffset: new Map([[1, [0]]])
+		};
+		await open("/a");
+		await showSection("strings");
+		await settle();
+
+		const link = Array.from(document.querySelectorAll<HTMLButtonElement>("#tab-strings button.link")).find(
+			(button) => button.textContent === "sub_100000024"
+		);
+		expect(link).toBeDefined();
+		link!.click();
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+
+		expect(isShown("#tab-hex")).toBe(true);
+		const selected = Array.from(
+			document.querySelectorAll<HTMLElement>("#tab-hex .hv-hex-byte.hv-byte--selected")
+		).map((byte) => byte.textContent);
+		expect(selected).toEqual(["24", "25", "26", "27"]);
 	});
 });
 

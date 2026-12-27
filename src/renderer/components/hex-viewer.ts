@@ -36,6 +36,7 @@ const ROW_HEIGHT = 20;
 const CHUNK_SIZE = 65536; // 64 KB per IPC fetch
 const BUFFER_ROWS = 30; // extra rows rendered above/below viewport
 const MAX_SPACER_PX = 30_000_000; // browsers cap scrollHeight around 33M
+const SELECTION_FADE_MS = 2750; // also in hex.css
 
 // Row width in `ch` units for a given bytesPerRow:
 //   offset(9) + hex(N*3) + gaps(floor((N-1)/8)*1.5) + ascii_margin(2) + ascii(N) + padding(~4)
@@ -112,6 +113,9 @@ export class HexViewer {
 	private matchPositions = new Set<number>(); // byte positions within region to highlight
 	private patternLength = 0;
 	private searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Region-relative byte range selected at a cross-tab navigation target. */
+	private selection: { start: number; end: number } | null = null;
+	private selectionTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Incremented per search so a slow response can't overwrite a newer one. */
 	private searchSeq = 0;
 
@@ -159,6 +163,8 @@ export class HexViewer {
 
 	unmount(): void {
 		if (this.searchDebounceTimer) clearTimeout(this.searchDebounceTimer);
+		if (this.selectionTimer) clearTimeout(this.selectionTimer);
+		this.selectionTimer = null;
 		if (this.rafId) cancelAnimationFrame(this.rafId);
 		if (this.resizeRaf) cancelAnimationFrame(this.resizeRaf);
 		this.regionDropdown?.close();
@@ -175,6 +181,7 @@ export class HexViewer {
 		this.rowContainer = null;
 		this.headerWrap = null;
 		this.matchInfoEl = null;
+		this.selection = null;
 		this.chunks.clear();
 		this.pendingChunks.clear();
 	}
@@ -590,17 +597,27 @@ export class HexViewer {
 		// Hex column
 		const hexCol = el("span", "hv-hex");
 		for (let i = 0; i < this.bytesPerRow; i++) {
-			if (i > 0 && i % 8 === 0) hexCol.appendChild(el("span", "hv-hex-gap", " "));
+			if (i > 0 && i % 8 === 0) {
+				let cls = "hv-hex-gap";
+				if (this.isSelected(regionByteOffset + i - 1) && this.isSelected(regionByteOffset + i)) {
+					cls += " hv-byte--selected";
+				}
+				hexCol.appendChild(el("span", cls, " "));
+			}
 			if (i < bytes.length) {
 				const b = bytes[i];
+				const isSelected = this.isSelected(regionByteOffset + i);
 				if (b === undefined) {
-					hexCol.appendChild(el("span", "hv-hex-byte hv-byte--loading", ".."));
+					let cls = "hv-hex-byte hv-byte--loading";
+					if (isSelected) cls += " hv-byte--selected";
+					hexCol.appendChild(el("span", cls, ".."));
 				} else {
 					const isMatch = this.matchPositions.has(regionByteOffset + i);
 					const isNull = b === 0;
 					let cls = "hv-hex-byte";
 					if (isMatch) cls += " hv-byte--match";
 					else if (isNull) cls += " hv-byte--null";
+					if (isSelected) cls += " hv-byte--selected";
 					hexCol.appendChild(el("span", cls, hexByte(b)));
 				}
 			} else {
@@ -613,14 +630,18 @@ export class HexViewer {
 		const asciiCol = el("span", "hv-ascii");
 		for (let i = 0; i < bytes.length; i++) {
 			const b = bytes[i];
+			const isSelected = this.isSelected(regionByteOffset + i);
 			if (b === undefined) {
-				asciiCol.appendChild(el("span", "hv-ascii-char hv-ascii--nonprint", "."));
+				let cls = "hv-ascii-char hv-ascii--nonprint";
+				if (isSelected) cls += " hv-byte--selected";
+				asciiCol.appendChild(el("span", cls, "."));
 			} else {
 				const ch = isPrintable(b) ? String.fromCharCode(b) : ".";
 				const isMatch = this.matchPositions.has(regionByteOffset + i);
 				let cls = "hv-ascii-char";
 				if (isMatch) cls += " hv-byte--match";
 				else if (!isPrintable(b)) cls += " hv-ascii--nonprint";
+				if (isSelected) cls += " hv-byte--selected";
 				asciiCol.appendChild(el("span", cls, ch));
 			}
 		}
@@ -686,11 +707,27 @@ export class HexViewer {
 
 	// ── Navigation ──
 
-	/** Scroll the region so the given region-relative byte is centred. */
-	goToOffset(regionRelativeOffset: number): void {
-		const clamped = Math.max(0, Math.min(regionRelativeOffset, this.opts.regionSize - 1));
-		const row = Math.floor(clamped / this.bytesPerRow);
+	/** Scroll the region so the given region-relative byte is centred, selecting bytes when given a length. */
+	goToOffset(regionRelativeOffset: number, selectLength = 0): void {
+		if (this.opts.regionSize <= 0) return;
+		const start = Math.max(0, Math.min(regionRelativeOffset, this.opts.regionSize - 1));
+		if (this.selectionTimer) clearTimeout(this.selectionTimer);
+		this.selectionTimer = null;
+		this.selection = selectLength > 0 ? { start, end: Math.min(this.opts.regionSize, start + selectLength) } : null;
+		if (this.selection) {
+			this.selectionTimer = setTimeout(() => {
+				this.selection = null;
+				this.selectionTimer = null;
+				this.forceRerender();
+			}, SELECTION_FADE_MS);
+		}
+		const row = Math.floor(start / this.bytesPerRow);
 		this.scrollToRow(row);
+		this.forceRerender();
+	}
+
+	private isSelected(regionOffset: number): boolean {
+		return this.selection !== null && regionOffset >= this.selection.start && regionOffset < this.selection.end;
 	}
 
 	private scrollToRow(row: number): void {
