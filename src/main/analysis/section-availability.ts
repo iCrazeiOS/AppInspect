@@ -1,10 +1,28 @@
 import type { SectionName } from "../../shared/ipc-types";
 import type { AnalysisResult } from "../../shared/types";
 
+const MH_DYLIB = 6;
+
 /** Sections that have data worth showing for the given result. Others are hidden in the sidebar. */
 export function sectionAvailability(result: AnalysisResult): Record<SectionName, boolean> {
-	const { swift, objc, entitlements, entitlementsRaw, infoPlist, electron, hooks, files, libraries, symbols } =
-		result;
+	const {
+		overview,
+		swift,
+		objc,
+		entitlements,
+		entitlementsRaw,
+		infoPlist,
+		electron,
+		hooks,
+		files,
+		libraries,
+		symbols
+	} = result;
+	const hasHooks =
+		hooks.frameworks.length > 0 ||
+		hooks.hookedClasses.length > 0 ||
+		hooks.targetBundles.length > 0 ||
+		hooks.hookSymbols.length > 0;
 	return {
 		overview: true,
 		strings: true,
@@ -16,11 +34,7 @@ export function sectionAvailability(result: AnalysisResult): Record<SectionName,
 		entitlements: entitlements.length > 0 || Boolean(entitlementsRaw),
 		infoPlist: Object.keys(infoPlist).length > 0,
 		electron: electron != null,
-		hooks:
-			hooks.frameworks.length > 0 ||
-			hooks.hookedClasses.length > 0 ||
-			hooks.targetBundles.length > 0 ||
-			hooks.hookSymbols.length > 0,
+		hooks: overview.header.filetype === MH_DYLIB && hasHooks,
 		security: true,
 		files: files.length > 0,
 		size: true

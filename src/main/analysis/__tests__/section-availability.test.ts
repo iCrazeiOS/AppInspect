@@ -100,20 +100,28 @@ describe("sectionAvailability", () => {
 		expect(available.files).toBe(true);
 	});
 
-	it("shows Hooks for any container with detected hooks", () => {
+	it("shows Hooks only for dylibs with detected hooks", () => {
 		const hooks = {
 			frameworks: ["Substrate"],
 			targetBundles: [],
 			hookedClasses: [],
 			hookSymbols: ["_MSHookMessageEx"]
 		};
-		expect(sectionAvailability(result({ hooks })).hooks).toBe(true);
-		const emptyTweak = result();
-		emptyTweak.overview.sourceType = "deb";
-		expect(sectionAvailability(emptyTweak).hooks).toBe(false);
+		const executable = result({ hooks });
+		expect(sectionAvailability(executable).hooks).toBe(false);
+
+		const dylib = result({ hooks });
+		dylib.overview.header.filetype = 6;
+		expect(sectionAvailability(dylib).hooks).toBe(true);
+
+		const emptyDylib = result();
+		emptyDylib.overview.header.filetype = 6;
+		expect(sectionAvailability(emptyDylib).hooks).toBe(false);
+
 		const targetBundles = result({
 			hooks: { frameworks: [], targetBundles: ["com.example.app"], hookedClasses: [], hookSymbols: [] }
 		});
+		targetBundles.overview.header.filetype = 6;
 		expect(sectionAvailability(targetBundles).hooks).toBe(true);
 	});
 });

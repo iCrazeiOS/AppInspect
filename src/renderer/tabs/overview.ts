@@ -15,6 +15,7 @@ type OverviewData = AnalysisResult["overview"] & {
 };
 
 const MH_OBJECT = 1;
+const MH_DYLIB = 6;
 
 /** Display names for XCFramework Info.plist SupportedPlatform / SupportedPlatformVariant */
 const XCF_PLATFORM_NAMES: Record<string, string> = {
@@ -288,9 +289,13 @@ export function renderOverview(container: HTMLElement, data: OverviewData | null
 	const hardeningCard = buildHardeningCard(data);
 	wrapper.append(...buildSourceCards(data), hardeningCard);
 
-	// Compact: the Hooks tab has the full detail
-	const { hooks } = data;
-	if (hooks && (hooks.frameworks?.length || hooks.hookedClasses?.length || hooks.targetBundles?.length)) {
+	// Compact: the Hooks tab has the full detail, and hooks only apply to dylibs
+	const { hooks, header } = data;
+	if (
+		header.filetype === MH_DYLIB &&
+		hooks &&
+		(hooks.frameworks?.length || hooks.hookedClasses?.length || hooks.targetBundles?.length)
+	) {
 		wrapper.appendChild(
 			buildCard(
 				"Hooks",
