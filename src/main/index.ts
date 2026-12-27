@@ -2,6 +2,7 @@ import path from "node:path";
 import { app, BrowserWindow, Menu } from "electron";
 import { pruneCache } from "./analysis/orchestrator";
 import { disposeAllSessions, registerIPCHandlers } from "./ipc/handlers";
+import { clearAbandonedFiles } from "./util/opened-files";
 import { killActiveSystemTools } from "./util/system-exec";
 
 const APP_ROOT = app.getAppPath();
@@ -149,6 +150,7 @@ function buildMenuTemplate(): Electron.MenuItemConstructorOptions[] {
 
 app.whenReady().then(() => {
 	pruneCache();
+	clearAbandonedFiles();
 	registerIPCHandlers();
 	createWindow();
 

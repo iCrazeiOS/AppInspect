@@ -8,7 +8,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type ArchPreference, archMatches, selectSlice } from "../../shared/arch";
 import { printable } from "../../shared/diff-format";
@@ -58,6 +57,7 @@ import {
 import { decodeBomText, isBinaryPlist, parseInfoPlist, parseMobileprovision, parsePlistBuffer } from "../parser/plist";
 import { parseOpenStepPlist } from "../parser/plist-openstep";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
+import { OpenedFiles } from "../util/opened-files";
 import { cachedListDir } from "../util/read-dir";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisOutcome, BinaryAnalysisResult, DeferredBinaryWork, ScanOptions } from "./binary-pipeline";
@@ -152,6 +152,7 @@ export class AnalysisSession {
 	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
 	private searchIndex: Promise<Map<number, BinarySearchIndex>> | null = null;
 	private asarArchive: AsarArchive | null = null;
+	private readonly openedFiles = new OpenedFiles();
 	private electronFindings: SecurityFinding[] = [];
 	/** Findings about the container rather than one binary; shown whichever binary is active. */
 	private containerFindings: SecurityFinding[] = [];
@@ -252,7 +253,7 @@ export class AnalysisSession {
 		await this.runDeferredWork(work);
 	}
 
-	/** Stop background work that has not started and ignore any in-flight completion. */
+	/** Stop background work that has not started, ignore any in-flight completion and delete temporary files. */
 	dispose(): void {
 		this.disposed = true;
 		this.deferredProgressListener = null;
@@ -260,6 +261,7 @@ export class AnalysisSession {
 		if (work?.timer != null) clearTimeout(work.timer);
 		work?.cancel();
 		this.deferredWork = null;
+		this.openedFiles.clear();
 	}
 
 	private runDeferredWork(work: NonNullable<AnalysisSession["deferredWork"]>): Promise<void> {
@@ -597,19 +599,15 @@ export class AnalysisSession {
 	}
 
 	/**
-	 * Write one archive entry to a fresh temp directory so it can be opened with
-	 * the system default app. Returns the file path, or null if it cannot be read.
+	 * Copy one archive entry to a temporary file so it can be opened with the system
+	 * default app, until the session ends. Returns its path, or null if it cannot be read.
 	 */
 	extractAsarFile(entryPath: string): string | null {
 		const archive = this.asarArchive;
 		const record = archive?.files.get(entryPath);
 		if (!archive || !record) return null;
 		const result = readAsarArchiveFile(archive, entryPath, Math.max(1, record.size));
-		if (!result.ok) return null;
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appinspect-open-"));
-		const target = path.join(dir, path.basename(entryPath));
-		fs.writeFileSync(target, result.data.data, { mode: 0o600 });
-		return target;
+		return result.ok ? this.openedFiles.add(entryPath, result.data.data) : null;
 	}
 
 	/** Read a file from the loaded container for preview, confined to session roots. */
