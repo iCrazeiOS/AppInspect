@@ -109,7 +109,7 @@ bun run dist:win:portable  # Windows (portable exe, no install)
 bun run dist:linux      # Linux (AppImage + deb)
 ```
 
-Output goes to `release/`. Uses [electron-builder](https://www.electron.build/) with configuration in the `"build"` field of `package.json`.
+Output goes to `release/`. Uses [electron-builder](https://www.electron.build/) with configuration in the `"build"` field of `package.json`. These commands install it from `packaging/`, which has its own lockfile, so `bun install` does not include it.
 
 ## MCP Server
 

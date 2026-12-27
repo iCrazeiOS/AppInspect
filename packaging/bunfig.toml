@@ -1,0 +1,3 @@
+# Bun reads the configuration of the folder it installs in, so repeat the delay set in ../bunfig.toml
+[install]
+minimumReleaseAge = 604800

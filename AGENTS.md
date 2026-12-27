@@ -194,7 +194,7 @@ Use `process.platform` checks when platform-specific behaviour is needed. Never 
 - `@modelcontextprotocol/sdk` — MCP server (AI agent integration)
 - `bplist-parser` + `plist` — binary/XML plist parsing
 - `fflate` — ZIP compression/decompression (dev dependency, used in tests)
-- `electron-builder` — packaging
+- `electron-builder` — packaging. It has hundreds of dependencies, so it lives in `packaging/` with its own lockfile and only the `dist` scripts install it. Update it with `bun update --cwd packaging`
 - `husky` — git hooks
 
 ## Build targets

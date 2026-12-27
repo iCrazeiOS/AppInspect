@@ -1,0 +1,8 @@
+{
+  "name": "appinspect-packaging",
+  "description": "Tools that package AppInspect for distribution, kept apart so that development does not install them",
+  "private": true,
+  "devDependencies": {
+    "electron-builder": "^26.18.0"
+  }
+}
