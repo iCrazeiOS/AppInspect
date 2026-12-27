@@ -1,6 +1,7 @@
 /** Finds the strings an app looks for to tell whether a device is jailbroken, and the calls that go with them. */
 
 import type { SecurityFinding, StringEntry } from "../../shared/types";
+import type { Steps } from "../util/steps";
 
 /**
  * What only a jailbreak brings along: its apps, folders and libraries, and tools to change how apps run.
@@ -63,10 +64,11 @@ function describeIndicator(value: string, match: string): string {
 }
 
 /** The strings that give a jailbreak check away, with those that support it. Empty when there are only the latter. */
-function findIndicators(strings: readonly StringEntry[]): { entry: StringEntry; text: string }[] {
+function* findIndicators(strings: readonly StringEntry[]): Steps<{ entry: StringEntry; text: string }[]> {
 	const found: { entry: StringEntry; text: string }[] = [];
 	const supporting: { entry: StringEntry; text: string }[] = [];
-	for (const entry of strings) {
+	for (const [i, entry] of strings.entries()) {
+		if ((i & 0xff) === 0) yield;
 		const match = INDICATORS.exec(entry.value)?.[0];
 		if (match) found.push({ entry, text: describeIndicator(entry.value, match) });
 		else if (entry.value.length < 40 && SUPPORTING.test(entry.value)) {
@@ -76,8 +78,8 @@ function findIndicators(strings: readonly StringEntry[]): { entry: StringEntry; 
 	return found.length > 0 ? [...found, ...supporting] : [];
 }
 
-export function checkJailbreakStrings(strings: readonly StringEntry[]): SecurityFinding[] {
-	const found = findIndicators(strings);
+export function* checkJailbreakStrings(strings: readonly StringEntry[]): Steps<SecurityFinding[]> {
+	const found = yield* findIndicators(strings);
 	if (found.length === 0) return [];
 	const location = `offset=0x${found[0]!.entry.offset.toString(16)}`;
 	return [buildFinding(new Set(found.map(({ text }) => text)), { location })];
@@ -91,12 +93,12 @@ export function checkJailbreakText(content: string, source: string): SecurityFin
 }
 
 /** The calls to `CHECK_FUNCTIONS` from functions that also use one of the strings, by name. */
-export function findRelatedCalls(
+export function* findRelatedCalls(
 	strings: readonly StringEntry[],
 	xrefs: ReadonlyMap<number, readonly string[]>,
 	calls: readonly { symbol: string; caller: string | null }[]
-): string[] {
-	const checks = new Set(findIndicators(strings).flatMap(({ entry }) => xrefs.get(entry.offset) ?? []));
+): Steps<string[]> {
+	const checks = new Set((yield* findIndicators(strings)).flatMap(({ entry }) => xrefs.get(entry.offset) ?? []));
 	const related = calls.filter(({ caller }) => caller !== null && checks.has(caller));
 	return [...new Set(related.map(({ symbol }) => `${symbol.slice(1)}()`))].sort();
 }

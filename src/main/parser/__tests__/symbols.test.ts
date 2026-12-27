@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { runSteps } from "../../util/steps";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable, readULEB128, type SymtabInfo } from "../symbols";
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -166,13 +167,13 @@ describe("readULEB128", () => {
 describe("parseSymbolTable", () => {
 	it("returns empty array when symtabInfo is null", () => {
 		const buf = new ArrayBuffer(64);
-		expect(parseSymbolTable(buf, null, true)).toEqual([]);
+		expect(runSteps(parseSymbolTable(buf, null, true))).toEqual([]);
 	});
 
 	it("returns empty array when nsyms is 0", () => {
 		const buf = new ArrayBuffer(64);
 		const info: SymtabInfo = { symoff: 0, nsyms: 0, stroff: 0, strsize: 0 };
-		expect(parseSymbolTable(buf, info, true)).toEqual([]);
+		expect(runSteps(parseSymbolTable(buf, info, true))).toEqual([]);
 	});
 
 	it("classifies exported symbol (N_EXT + defined type)", () => {
@@ -181,7 +182,7 @@ describe("parseSymbolTable", () => {
 			[{ n_strx: 1, n_type: 0x0f, n_sect: 1, n_desc: 0, n_value: 0x1000n }],
 			["_main"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true));
 		expect(symbols).toHaveLength(1);
 		expect(symbols[0]!.name).toBe("_main");
 		expect(symbols[0]!.type).toBe("exported");
@@ -195,7 +196,7 @@ describe("parseSymbolTable", () => {
 			[{ n_strx: 1, n_type: 0x01, n_sect: 0, n_desc: 0, n_value: 0n }],
 			["_objc_msgSend"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true));
 		expect(symbols).toHaveLength(1);
 		expect(symbols[0]!.name).toBe("_objc_msgSend");
 		expect(symbols[0]!.type).toBe("imported");
@@ -207,7 +208,7 @@ describe("parseSymbolTable", () => {
 			[{ n_strx: 1, n_type: 0x0e, n_sect: 2, n_desc: 0, n_value: 0x2000n }],
 			["_helper"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true));
 		expect(symbols).toHaveLength(1);
 		expect(symbols[0]!.name).toBe("_helper");
 		expect(symbols[0]!.type).toBe("local");
@@ -223,7 +224,7 @@ describe("parseSymbolTable", () => {
 			],
 			["_func"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true));
 		expect(symbols).toHaveLength(1);
 		expect(symbols[0]!.address).toBe(0x2000n);
 		expect(symbols[0]!.type).toBe("exported");
@@ -239,7 +240,7 @@ describe("parseSymbolTable", () => {
 			],
 			["_start", "_scanf", "_private"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true));
 		expect(symbols).toHaveLength(3);
 		expect(symbols[0]!.type).toBe("exported");
 		expect(symbols[1]!.type).toBe("imported");
@@ -406,7 +407,7 @@ describe("parseSymbolTable (32-bit)", () => {
 			],
 			["_main", "_scanf", "_helper"]
 		);
-		const symbols = parseSymbolTable(buffer, symtabInfo, true, false);
+		const symbols = runSteps(parseSymbolTable(buffer, symtabInfo, true, false));
 		expect(symbols).toEqual([
 			{ name: "_main", address: 0x1000n, type: "exported", sectionIndex: 1 },
 			{ name: "_scanf", address: 0n, type: "imported", sectionIndex: 0 },

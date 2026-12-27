@@ -232,7 +232,7 @@ describe("deferred inline Swift string scanning", () => {
 		session.setDeferredInlineStrings(true);
 		await session.analyseMachO(TEST_FILE, () => {});
 		const log = spyOn(console, "error").mockImplementation(() => {});
-		const scan = spyOn(smallStrings, "scanSwiftSmallStringsAsync").mockImplementation(async () => {
+		const scan = spyOn(smallStrings, "scanSwiftSmallStrings").mockImplementation(() => {
 			throw new Error("scan failed");
 		});
 		try {
@@ -260,21 +260,20 @@ describe("deferred inline Swift string scanning", () => {
 		const session = new AnalysisSession();
 		session.setDeferredInlineStrings(true);
 		await session.analyseMachO(TEST_FILE, () => {});
-		const originalScan = smallStrings.scanSwiftSmallStringsAsync;
-		let observedStop: (() => boolean) | undefined;
-		const scan = spyOn(smallStrings, "scanSwiftSmallStringsAsync").mockImplementation(
-			async (buffer, segments, cputype, is64Bit, functionStarts, options) => {
-				observedStop = options?.shouldStop;
-				await Bun.sleep(5);
-				return originalScan(buffer, segments, cputype, is64Bit, functionStarts, options);
-			}
-		);
+		let isOver = false;
+		const scan = spyOn(smallStrings, "scanSwiftSmallStrings").mockImplementation(function* () {
+			const end = performance.now() + 5000;
+			while (performance.now() < end) yield;
+			isOver = true;
+			return [];
+		});
 		try {
 			const pending = session.ensureComplete();
+			await Bun.sleep(5);
 			session.dispose();
 			await pending;
-			expect(observedStop).toBeDefined();
-			expect(observedStop!()).toBe(true);
+			expect(scan).toHaveBeenCalled();
+			expect(isOver).toBe(false);
 			expect(session.getResult()!.strings.map((s) => s.value)).not.toContain("mongodb://abc");
 		} finally {
 			scan.mockRestore();

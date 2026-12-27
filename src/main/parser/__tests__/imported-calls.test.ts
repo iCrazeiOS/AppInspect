@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { runSteps } from "../../util/steps";
 import { findDenyAttach, findImportedCalls } from "../imported-calls";
 import type { Section64, Segment64 } from "../load-commands";
 import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../macho";
@@ -60,18 +61,18 @@ describe("findImportedCalls", () => {
 
 describe("findDenyAttach", () => {
 	it("recognises the request that keeps debuggers away, not other uses of ptrace", () => {
-		expect(findDenyAttach(image([movz(0, 31), movz(1, 0), bl(2, 0)]))?.offset).toBe(TEXT + 8);
-		expect(findDenyAttach(image([movz(0, 10), movz(1, 0), bl(2, 0)]))).toBeNull();
-		expect(findDenyAttach(image([movz(0, 31), bl(1, 1)]))).toBeNull();
+		expect(runSteps(findDenyAttach(image([movz(0, 31), movz(1, 0), bl(2, 0)])))?.offset).toBe(TEXT + 8);
+		expect(runSteps(findDenyAttach(image([movz(0, 10), movz(1, 0), bl(2, 0)])))).toBeNull();
+		expect(runSteps(findDenyAttach(image([movz(0, 31), bl(1, 1)])))).toBeNull();
 	});
 
 	it("recognises the system call made without ptrace", () => {
-		expect(findDenyAttach(image([movz(0, 31), movz(16, 26), SVC]))?.offset).toBe(TEXT + 8);
-		expect(findDenyAttach(image([movz(0, 31), movz(16, 4), SVC]))).toBeNull();
+		expect(runSteps(findDenyAttach(image([movz(0, 31), movz(16, 26), SVC])))?.offset).toBe(TEXT + 8);
+		expect(runSteps(findDenyAttach(image([movz(0, 31), movz(16, 4), SVC])))).toBeNull();
 	});
 
 	it("does not guess past a branch or when the register is set to something else", () => {
-		expect(findDenyAttach(image([movz(0, 31), bl(1, 1), bl(2, 0)]))).toBeNull();
-		expect(findDenyAttach(image([movz(0, 31), 0xaa0103e0, bl(2, 0)]))).toBeNull();
+		expect(runSteps(findDenyAttach(image([movz(0, 31), bl(1, 1), bl(2, 0)])))).toBeNull();
+		expect(runSteps(findDenyAttach(image([movz(0, 31), 0xaa0103e0, bl(2, 0)])))).toBeNull();
 	});
 });

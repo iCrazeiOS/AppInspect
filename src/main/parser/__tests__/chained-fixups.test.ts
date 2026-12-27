@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { runSteps } from "../../util/steps";
 import {
 	buildFixupMap,
 	DYLD_CHAINED_PTR_32,
@@ -248,21 +249,21 @@ describe("chained-fixups", () => {
 	describe("buildFixupMap", () => {
 		it("returns empty maps when chainedFixupsOffset is 0", () => {
 			const buf = new ArrayBuffer(64);
-			const result = buildFixupMap(buf, 0, 0, [], true);
+			const result = runSteps(buildFixupMap(buf, 0, 0, [], true));
 			expect(result.rebaseMap.size).toBe(0);
 			expect(result.bindMap.size).toBe(0);
 		});
 
 		it("returns empty maps when chainedFixupsSize is too small", () => {
 			const buf = new ArrayBuffer(256);
-			const result = buildFixupMap(buf, 0, 10, [], true);
+			const result = runSteps(buildFixupMap(buf, 0, 10, [], true));
 			expect(result.rebaseMap.size).toBe(0);
 			expect(result.bindMap.size).toBe(0);
 		});
 
 		it("returns empty maps when data extends beyond buffer", () => {
 			const buf = new ArrayBuffer(64);
-			const result = buildFixupMap(buf, 50, 100, [], true);
+			const result = runSteps(buildFixupMap(buf, 50, 100, [], true));
 			expect(result.rebaseMap.size).toBe(0);
 			expect(result.bindMap.size).toBe(0);
 		});
@@ -287,7 +288,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__TEXT", 0n), dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.rebaseMap.size).toBe(1);
 			const expectedOffset = segOffset + 0 * pageSize + 16;
@@ -316,7 +317,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.rebaseMap.size).toBe(1);
 			const resolved = result.rebaseMap.get(segOffset)!;
@@ -351,7 +352,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.rebaseMap.size).toBe(3);
 			expect(result.rebaseMap.get(segOffset + 8)).toBe(0x1000n);
@@ -379,7 +380,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.bindMap.size).toBe(1);
 			const bind = result.bindMap.get(segOffset)!;
@@ -412,7 +413,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			const bind = result.bindMap.get(segOffset)!;
 			expect(bind.ordinal).toBe(2);
@@ -444,7 +445,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			const bind = result.bindMap.get(segOffset)!;
 			expect(bind.ordinal).toBe(2);
@@ -475,7 +476,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			const bind = result.bindMap.get(segOffset)!;
 			expect(bind.ordinal).toBe(2);
@@ -498,7 +499,7 @@ describe("chained-fixups", () => {
 				importsFormat: 2,
 				imports: [{ lib_ordinal: 1, weak: false, symbolName: "_vtable", addend: 16 }]
 			});
-			const result = buildFixupMap(buf, 256, 512, [dummySegment("__DATA", BigInt(segOffset))], true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, [dummySegment("__DATA", BigInt(segOffset))], true));
 			expect(result.bindMap.get(segOffset)!.addend).toBe(20n);
 		});
 
@@ -521,7 +522,7 @@ describe("chained-fixups", () => {
 					imports
 				});
 				const text = { ...dummySegment("__TEXT", 0n), vmaddr: textBase };
-				return buildFixupMap(buf, 256, 512, [text, dummySegment("__DATA", BigInt(segOffset))], true);
+				return runSteps(buildFixupMap(buf, 256, 512, [text, dummySegment("__DATA", BigInt(segOffset))], true));
 			}
 
 			it("rebases userland formats from the image base and keeps 24-bit bind ordinals", () => {
@@ -579,12 +580,8 @@ describe("chained-fixups", () => {
 			view.setUint32(segmentOffset + 0x1c, maxPointer + 8 + bias, true);
 			view.setUint32(segmentOffset + 0x200, 0x5678, true);
 
-			const { rebaseMap, bindMap } = buildFixupMap(
-				buf,
-				0x100,
-				0x200,
-				[dummySegment("__DATA", BigInt(segmentOffset))],
-				true
+			const { rebaseMap, bindMap } = runSteps(
+				buildFixupMap(buf, 0x100, 0x200, [dummySegment("__DATA", BigInt(segmentOffset))], true)
 			);
 			expect([...rebaseMap]).toEqual([
 				[segmentOffset + 0x10, 0x1234n],
@@ -619,7 +616,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.rebaseMap.size).toBe(1);
 			// Entry is on page 1: segOffset + 1 * pageSize + 0
@@ -652,7 +649,7 @@ describe("chained-fixups", () => {
 				dummySegment("__LINKEDIT", 0x8000n),
 				dummySegment("__DATA", BigInt(segOffset))
 			];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect(result.rebaseMap.size).toBe(1);
 			expect(result.rebaseMap.get(segOffset)).toBe(0xbbbbn);
@@ -678,7 +675,7 @@ describe("chained-fixups", () => {
 
 			const segments = [dummySegment("__TEXT", 0n), dummySegment("__DATA", BigInt(segOffset))];
 			segments[1]!.vmaddr = 0x8000n;
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			expect([...result.rebaseMap.keys()]).toEqual([segOffset + 8]);
 		});
@@ -707,7 +704,7 @@ describe("chained-fixups", () => {
 			});
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset))];
-			const result = buildFixupMap(buf, 256, 512, segments, true);
+			const result = runSteps(buildFixupMap(buf, 256, 512, segments, true));
 
 			// 2 rebases + 1 bind
 			expect(result.rebaseMap.size).toBe(2);
@@ -738,11 +735,11 @@ describe("chained-fixups", () => {
 			view.setUint16(bogusStarts + 20, 0xffff, true); // page_count
 
 			const segments = [dummySegment("__DATA", BigInt(segOffset)), dummySegment("__DATA_CONST", 0x8000n)];
-			expect(buildFixupMap(buf, 256, 512, segments, true).rebaseMap.get(segOffset)).toBe(0xddddn);
+			expect(runSteps(buildFixupMap(buf, 256, 512, segments, true)).rebaseMap.get(segOffset)).toBe(0xddddn);
 
 			// A seg_count far larger than the blob holds is clamped rather than read past the buffer
 			view.setUint32(startsInImage, 0xffffffff, true);
-			expect(buildFixupMap(buf, 256, 512, segments, true).rebaseMap.get(segOffset)).toBe(0xddddn);
+			expect(runSteps(buildFixupMap(buf, 256, 512, segments, true)).rebaseMap.get(segOffset)).toBe(0xddddn);
 		});
 
 		it("walks a chain once when many page starts lead into it", () => {
@@ -757,7 +754,7 @@ describe("chained-fixups", () => {
 			for (let o = dataOffset; o < buf.byteLength; o += 8) view.setBigUint64(o, encodeRebase(1n, 0n, 2), true);
 
 			const segment = dummySegment("__TEXT", BigInt(dataOffset));
-			const { rebaseMap } = buildFixupMap(buf, 256, dataOffset - 256, [segment], true);
+			const { rebaseMap } = runSteps(buildFixupMap(buf, 256, dataOffset - 256, [segment], true));
 			expect(rebaseMap.size).toBe(segmentSize / 8);
 		});
 
@@ -768,7 +765,7 @@ describe("chained-fixups", () => {
 			// Write a header with version != 0
 			view.setUint32(0, 99, true); // fixups_version = 99
 
-			const result = buildFixupMap(buf, 0, 256, [], true);
+			const result = runSteps(buildFixupMap(buf, 0, 256, [], true));
 			expect(result.rebaseMap.size).toBe(0);
 			expect(result.bindMap.size).toBe(0);
 		});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../../shared/arch";
+import { runSteps } from "../../util/steps";
 import { vmaddrToFileOffset } from "../address";
 import { parseLoadCommands } from "../load-commands";
 import { parseMachOHeader } from "../macho";
@@ -432,17 +433,10 @@ describe("object files through the readers", () => {
 				}
 			]
 		});
-		const symbols = parseSymbolTable(image.buffer, lc.symtabInfo, true, true);
+		const symbols = runSteps(parseSymbolTable(image.buffer, lc.symtabInfo, true, true));
 		const cstring = image.segments[0]!.sections[1]!;
-		const xrefs = buildStringXrefMap(
-			image.buffer,
-			image.segments,
-			[],
-			symbols,
-			true,
-			image.rebaseMap,
-			CPU_TYPE_ARM64,
-			true
+		const xrefs = runSteps(
+			buildStringXrefMap(image.buffer, image.segments, [], symbols, true, image.rebaseMap, CPU_TYPE_ARM64, true)
 		);
 		expect(xrefs.get(cstring.offset)).toEqual(["_main"]);
 	});
@@ -479,17 +473,10 @@ describe("object files through the readers", () => {
 				}
 			]
 		});
-		const symbols = parseSymbolTable(image.buffer, lc.symtabInfo, true, true);
+		const symbols = runSteps(parseSymbolTable(image.buffer, lc.symtabInfo, true, true));
 		const cstring = image.segments[0]!.sections[1]!;
-		const xrefs = buildStringXrefMap(
-			image.buffer,
-			image.segments,
-			[],
-			symbols,
-			true,
-			image.rebaseMap,
-			CPU_TYPE_X86_64,
-			true
+		const xrefs = runSteps(
+			buildStringXrefMap(image.buffer, image.segments, [], symbols, true, image.rebaseMap, CPU_TYPE_X86_64, true)
 		);
 		expect(xrefs.get(cstring.offset)).toEqual(["_c"]);
 		expect(xrefs.get(cstring.offset + 0x20)).toEqual(["_$s4Demo5swiftyyF"]);

@@ -14,6 +14,7 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../parser/swift-small-strings";
 import { withoutAsar } from "../util/no-asar";
+import { type Steps, yieldToEventLoop } from "../util/steps";
 
 const CACHE_BASE = path.join(os.homedir(), ".appinspect", "cache");
 
@@ -63,12 +64,24 @@ interface ScanCacheLookup {
 	hits: SmallStringHit[] | null;
 }
 
-function lookupScanCache(
+/** Bytes to hash at a time. */
+const HASH_SIZE = 0x400000;
+
+function* sha256(buffer: ArrayBuffer): Steps<string> {
+	const hash = crypto.createHash("sha256");
+	for (let at = 0; at < buffer.byteLength; at += HASH_SIZE) {
+		hash.update(new Uint8Array(buffer, at, Math.min(HASH_SIZE, buffer.byteLength - at)));
+		yield;
+	}
+	return hash.digest("hex");
+}
+
+function* lookupScanCache(
 	binaryPath: string,
 	slice: SwiftScanSlice,
 	buffer: ArrayBuffer,
 	baseDir: string
-): ScanCacheLookup {
+): Steps<ScanCacheLookup> {
 	let file: string | null = null;
 	let hash: string | null = null;
 	try {
@@ -95,7 +108,7 @@ function lookupScanCache(
 				typeof entry.hash === "string" &&
 				isValidHits(entry.hits, buffer.byteLength)
 			) {
-				hash = crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+				hash = yield* sha256(buffer);
 				if (entry.hash === hash) {
 					if (Date.now() - cacheStat.mtimeMs >= SCAN_CACHE_TOUCH_MS) {
 						const now = new Date();
@@ -111,17 +124,17 @@ function lookupScanCache(
 	return { file, hash, hits: null };
 }
 
-function storeScanCache(
+function* storeScanCache(
 	lookup: ScanCacheLookup,
 	buffer: ArrayBuffer,
 	hits: SmallStringHit[],
 	scanMs: number,
 	baseDir: string
-): void {
+): Steps<void> {
 	if (lookup.file === null) return;
 	if (scanMs >= SCAN_CACHE_MIN_MS) {
 		try {
-			const hash = lookup.hash ?? crypto.createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+			const hash = lookup.hash ?? (yield* sha256(buffer));
 			const payload: SwiftScanCacheEntry = { version: SCAN_CACHE_VERSION, hash, hits };
 			const compressed = zlib.deflateRawSync(JSON.stringify(payload));
 			fs.mkdirSync(baseDir, { recursive: true });
@@ -155,37 +168,19 @@ function storeScanCache(
  * entry. On a metadata miss the slice is not hashed for lookup; it is hashed
  * once to store the new entry if the scan was expensive enough.
  */
-export function cachedSwiftSmallStrings(
+export function* cachedSwiftSmallStrings(
 	binaryPath: string,
 	slice: SwiftScanSlice,
 	buffer: ArrayBuffer,
-	scan: () => SmallStringHit[],
+	scan: () => Steps<SmallStringHit[]>,
 	baseDir = CACHE_BASE
-): SmallStringHit[] {
-	const lookup = lookupScanCache(binaryPath, slice, buffer, baseDir);
+): Steps<SmallStringHit[]> {
+	const lookup = yield* lookupScanCache(binaryPath, slice, buffer, baseDir);
 	if (lookup.hits) return lookup.hits;
 
 	const scanStart = performance.now();
-	const hits = scan();
-	storeScanCache(lookup, buffer, hits, performance.now() - scanStart, baseDir);
-	return hits;
-}
-
-/** `cachedSwiftSmallStrings` for an async scan; a cancelled scan (null) is not cached. */
-export async function cachedSwiftSmallStringsAsync(
-	binaryPath: string,
-	slice: SwiftScanSlice,
-	buffer: ArrayBuffer,
-	scan: () => Promise<SmallStringHit[] | null>,
-	baseDir = CACHE_BASE
-): Promise<SmallStringHit[] | null> {
-	const lookup = lookupScanCache(binaryPath, slice, buffer, baseDir);
-	if (lookup.hits) return lookup.hits;
-
-	const scanStart = performance.now();
-	const hits = await scan();
-	if (hits === null) return null;
-	storeScanCache(lookup, buffer, hits, performance.now() - scanStart, baseDir);
+	const hits = yield* scan();
+	yield* storeScanCache(lookup, buffer, hits, performance.now() - scanStart, baseDir);
 	return hits;
 }
 
@@ -357,7 +352,7 @@ export async function getCacheInfo(options: { baseDir?: string } = {}): Promise<
 	let totalBytes = 0;
 	for (const entry of entries) {
 		totalBytes += await sizeOf(path.join(baseDir, entry));
-		await new Promise((resolve) => setImmediate(resolve));
+		await yieldToEventLoop();
 	}
 	return { path: baseDir, entryCount: entries.length, totalBytes };
 }
@@ -407,7 +402,7 @@ export async function clearCache(options: {
 		} catch {
 			result.failed++;
 		}
-		await new Promise((resolve) => setImmediate(resolve));
+		await yieldToEventLoop();
 	}
 	return result;
 }

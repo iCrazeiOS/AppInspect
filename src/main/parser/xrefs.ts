@@ -7,6 +7,7 @@
  * function(s) that reference them.
  */
 
+import type { Steps } from "../util/steps";
 import { fileOffsetToVmaddr, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_ARM64_32, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "./macho";
@@ -494,7 +495,7 @@ interface XrefContext {
 	lastReportedProgress: number;
 }
 
-function createXrefContext(
+function* createXrefContext(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	functionStarts: bigint[],
@@ -503,7 +504,7 @@ function createXrefContext(
 	rebaseMap: Map<number, bigint>,
 	is64Bit: boolean,
 	onProgress?: (percent: number) => void
-): XrefContext | null {
+): Steps<XrefContext | null> {
 	// Find __TEXT.__text section
 	let textSection: Section64 | null = null;
 	for (const seg of segments) {
@@ -532,7 +533,9 @@ function createXrefContext(
 
 	// Build indirect pointer map: for strings referenced through data tables
 	const indirectPtrMap = new Map<number, number>();
+	let count = 0;
 	for (const [ptrFileOff, targetVmaddr] of rebaseMap) {
+		if ((++count & 0xfff) === 0) yield;
 		for (const r of strRanges) {
 			if (targetVmaddr >= r.vmStart && targetVmaddr < r.vmEnd) {
 				const strFileOff = r.fileStart + Number(targetVmaddr - r.vmStart);
@@ -545,6 +548,7 @@ function createXrefContext(
 	// Convert indirect pointer file offsets → vmaddrs for matching against code targets
 	const indirectVmaddrMap = new Map<bigint, number>();
 	for (const [ptrFileOff, strFileOff] of indirectPtrMap) {
+		if ((++count & 0xfff) === 0) yield;
 		const vmaddr = fileOffsetToVmaddr(ptrFileOff, segments);
 		if (vmaddr !== null) indirectVmaddrMap.set(vmaddr, strFileOff);
 	}
@@ -652,7 +656,7 @@ function nearbyIndirectVmaddr(vmaddrs: bigint[], target: bigint, ptrSize: bigint
 
 // ── ARM64 scanner ────────────────────────────────────────────────────
 
-function scanARM64(ctx: XrefContext): void {
+function* scanARM64(ctx: XrefContext): Steps<void> {
 	const { view, littleEndian, textSection, buffer, textFileOffset } = ctx;
 	const sectionOffset = textFileOffset;
 	const sectionSize = Number(textSection.size);
@@ -668,7 +672,10 @@ function scanARM64(ctx: XrefContext): void {
 	const ldrOpcode = ctx.is64Bit ? 0xf9400000 : 0xb9400000;
 
 	for (let i = 0; i < instrCount; i++) {
-		if ((i & 0xfff) === 0) reportXrefProgress(ctx, i / instrCount);
+		if ((i & 0xfff) === 0) {
+			reportXrefProgress(ctx, i / instrCount);
+			yield;
+		}
 		const off = sectionOffset + (i << 2);
 		if (off + 4 > buffer.byteLength) break;
 
@@ -727,7 +734,7 @@ function scanARM64(ctx: XrefContext): void {
  * Most iOS 32-bit binaries run in Thumb state, and function start addresses
  * carry the interworking bit 0, which is what this scanner assumes.
  */
-function scanARM32(ctx: XrefContext): void {
+function* scanARM32(ctx: XrefContext): Steps<void> {
 	const { view, littleEndian, textSection, buffer, textFileOffset } = ctx;
 	const sectionOffset = textFileOffset;
 	const sectionSize = Number(textSection.size);
@@ -747,7 +754,10 @@ function scanARM32(ctx: XrefContext): void {
 	// We scan 2 bytes at a time, checking for 32-bit instruction prefixes
 	let pos = 0;
 	while (pos < scanSize) {
-		if ((pos & 0xfff) === 0) reportXrefProgress(ctx, pos / scanSize);
+		if ((pos & 0xfff) === 0) {
+			reportXrefProgress(ctx, pos / scanSize);
+			yield;
+		}
 		const off = sectionOffset + pos;
 		if (off + 2 > buffer.byteLength) break;
 
@@ -830,7 +840,7 @@ function scanARM32(ctx: XrefContext): void {
  * x86 uses variable-length instructions, so we scan byte-by-byte looking for
  * known patterns that load absolute addresses.
  */
-function scanX86(ctx: XrefContext): void {
+function* scanX86(ctx: XrefContext): Steps<void> {
 	const { textSection, buffer, textFileOffset } = ctx;
 	const sectionOffset = textFileOffset;
 	const sectionSize = Number(textSection.size);
@@ -843,7 +853,10 @@ function scanX86(ctx: XrefContext): void {
 
 	let pos = 0;
 	while (pos < scanSize) {
-		if ((pos & 0xfff) === 0) reportXrefProgress(ctx, pos / scanSize);
+		if ((pos & 0xfff) === 0) {
+			reportXrefProgress(ctx, pos / scanSize);
+			yield;
+		}
 		const off = sectionOffset + pos;
 		if (off >= buffer.byteLength) break;
 
@@ -881,7 +894,7 @@ function scanX86(ctx: XrefContext): void {
  * pattern. Instructions are not fully decoded; a candidate only counts when its
  * target lands in a string section or a pointer to one, which filters stray matches.
  */
-function scanX86_64(ctx: XrefContext): void {
+function* scanX86_64(ctx: XrefContext): Steps<void> {
 	const { textSection, buffer, textFileOffset } = ctx;
 	const bytes = new Uint8Array(buffer);
 	const scanSize = Math.min(Number(textSection.size), 80_000_000);
@@ -891,6 +904,7 @@ function scanX86_64(ctx: XrefContext): void {
 	for (let off = textFileOffset; off + 6 <= end; off++) {
 		if (((off - textFileOffset) & 0x3fff) === 0)
 			reportXrefProgress(ctx, (off - textFileOffset) / (end - textFileOffset));
+		yield;
 		const opcode = bytes[off]!;
 		if (opcode !== 0x8d && opcode !== 0x8b) continue;
 		// ModR/M with mod=00, rm=101: [rip + disp32]
@@ -942,7 +956,7 @@ function swiftLiteralTarget(ctx: XrefContext, bytes: Uint8Array, target: bigint,
  *   - x86_64: RIP-relative LEA/MOV operands
  *   - x86: Absolute addressing patterns
  */
-export function buildStringXrefMap(
+export function* buildStringXrefMap(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	functionStarts: bigint[],
@@ -952,26 +966,35 @@ export function buildStringXrefMap(
 	cputype: number = CPU_TYPE_ARM64,
 	is64Bit: boolean = true,
 	onProgress?: (percent: number) => void
-): Map<number, string[]> {
+): Steps<Map<number, string[]>> {
 	// The low bit of a 32-bit ARM function start marks Thumb code
 	const starts = cputype === CPU_TYPE_ARM ? functionStarts.map((start) => start & ~1n) : functionStarts;
-	const ctx = createXrefContext(buffer, segments, starts, symbols, littleEndian, rebaseMap, is64Bit, onProgress);
+	const ctx = yield* createXrefContext(
+		buffer,
+		segments,
+		starts,
+		symbols,
+		littleEndian,
+		rebaseMap,
+		is64Bit,
+		onProgress
+	);
 	if (!ctx) return new Map();
 
 	// Dispatch to architecture-specific scanner
 	switch (cputype) {
 		case CPU_TYPE_ARM64:
 		case CPU_TYPE_ARM64_32:
-			scanARM64(ctx);
+			yield* scanARM64(ctx);
 			break;
 		case CPU_TYPE_X86_64:
-			scanX86_64(ctx);
+			yield* scanX86_64(ctx);
 			break;
 		case CPU_TYPE_ARM:
-			scanARM32(ctx);
+			yield* scanARM32(ctx);
 			break;
 		case CPU_TYPE_X86:
-			scanX86(ctx);
+			yield* scanX86(ctx);
 			break;
 		default:
 			// Unknown architecture, return empty map

@@ -38,7 +38,7 @@ Analysis data is split into **sections** (`overview`, `strings`, `headers`, `lib
 
 Things only some callers need are worked out on demand and shared: which functions use each string (`string-references.ts`, built at most once per binary and also used by the security scan), endpoints (`endpoints.ts`, with URLs collected while bundle files are scanned for secrets), and the metadata for header export (`export/header-folders.ts`). Do not add another pass over the code or the bundle's files where an existing one can be shared.
 
-The slower steps yield to the event loop (`setImmediate`) and report progress via callback.
+The main process answers the window while it analyses, also when it prepares other images of a cache in the background, so nothing may keep it busy for more than a few milliseconds. Anything whose time grows with the size of a file is a generator that yields as it goes (`Steps` in `src/main/util/steps.ts`): the pipeline runs it with `runStepsInSlices`, and tests with `runSteps`. Analyses overlap this way, so keep no state for one in a module. Slower steps report progress via callback.
 
 ### dyld_shared_cache (`src/main/dyld-cache/`)
 

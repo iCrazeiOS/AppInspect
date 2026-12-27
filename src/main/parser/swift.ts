@@ -46,6 +46,7 @@ import type {
 	SwiftWitnessEntry,
 	SwiftWitnessTable
 } from "../../shared/types";
+import type { Steps } from "../util/steps";
 import { fileOffsetToVmaddr, vmaddrToFileBackedOffset, vmaddrToFileOffset } from "./address";
 import type { ChainedFixupsResult } from "./chained-fixups";
 import type { Section64, Segment64 } from "./load-commands";
@@ -242,8 +243,11 @@ class SwiftMetadataReader {
 		this.rebaseMap = rebaseMap;
 		this.symbols = symbols;
 		this.onProgress = onProgress;
+	}
 
-		for (const symbol of symbols) {
+	private *indexSymbols(): Steps<void> {
+		for (const [i, symbol] of this.symbols.entries()) {
+			if ((i & 0xfff) === 0) yield;
 			if (symbol.address === 0n) continue;
 			const existing = this.symbolByAddress.get(symbol.address);
 			if (!existing || (!existing.demangled && symbol.demangled)) {
@@ -256,7 +260,7 @@ class SwiftMetadataReader {
 		this.onProgress?.(Math.max(0, Math.min(100, percent)));
 	}
 
-	extract(): SwiftMetadata {
+	*extract(): Steps<SwiftMetadata> {
 		const present = this.hasSection(
 			"__swift5_types",
 			"__swift5_types2",
@@ -266,28 +270,32 @@ class SwiftMetadataReader {
 		);
 
 		this.reportProgress(0);
-		this.indexMethodDescriptors();
+		yield* this.indexSymbols();
+		yield* this.indexMethodDescriptors();
 		this.reportProgress(8);
-		this.indexClassMetadata();
+		yield* this.indexClassMetadata();
 		this.reportProgress(16);
 
-		const types = present ? this.extractTypes() : [];
+		const types = present ? yield* this.extractTypes() : [];
 		this.reportProgress(55);
-		const protocols = this.extractProtocols();
+		const protocols = yield* this.extractProtocols();
 		this.reportProgress(68);
-		const { conformances, unresolved } = this.extractConformances();
+		const { conformances, unresolved } = yield* this.extractConformances();
 		this.reportProgress(84);
-		this.attachSymbolMethods();
+		yield* this.attachSymbolMethods();
 		this.reportProgress(92);
-		this.enrichProtocolRequirements(conformances);
+		yield* this.enrichProtocolRequirements(conformances);
 		this.reportProgress(98);
 
+		yield;
 		types.sort((a, b) => a.fullName.localeCompare(b.fullName));
 		protocols.sort((a, b) => a.fullName.localeCompare(b.fullName));
+		yield;
 		conformances.sort(
 			(a, b) => a.typeName.localeCompare(b.typeName) || a.protocolName.localeCompare(b.protocolName)
 		);
 		for (const type of types) {
+			yield;
 			type.protocols.sort();
 			type.methods?.sort(
 				(a, b) =>
@@ -399,9 +407,10 @@ class SwiftMetadataReader {
 	// ── Symbol and metadata indexes ──────────────────────────────────
 
 	/** Map `Tq` method descriptors to their implementation addresses. */
-	private indexMethodDescriptors(): void {
+	private *indexMethodDescriptors(): Steps<void> {
 		const marker = "method descriptor for ";
-		for (const symbol of this.symbols) {
+		for (const [i, symbol] of this.symbols.entries()) {
+			if ((i & 0xfff) === 0) yield;
 			if (symbol.address === 0n) continue;
 			const demangled = symbol?.demangled;
 			if (!demangled?.startsWith(marker)) continue;
@@ -445,7 +454,7 @@ class SwiftMetadataReader {
 	 * full-name fallback from `type metadata for …` symbols (useful when local
 	 * symbols are stripped but the class list is unavailable).
 	 */
-	private indexClassMetadata(): void {
+	private *indexClassMetadata(): Steps<void> {
 		const offsets = this.classMetadataOffsets();
 		const pointerSize = this.pointerSize();
 
@@ -453,6 +462,7 @@ class SwiftMetadataReader {
 			const base = vmaddrToFileOffset(section.addr, this.segments) ?? section.offset;
 			const count = Math.floor(Number(section.size) / pointerSize);
 			for (let i = 0; i < count; i++) {
+				if ((i & 0xff) === 0) yield;
 				const slot = base + i * pointerSize;
 				const pointer = this.resolvePointer(slot);
 				if (pointer?.vmaddr === undefined) continue;
@@ -482,7 +492,8 @@ class SwiftMetadataReader {
 
 		const typeMarker = "type metadata for ";
 		const fullMarker = "full type metadata for ";
-		for (const symbol of this.symbols) {
+		for (const [i, symbol] of this.symbols.entries()) {
+			if ((i & 0xfff) === 0) yield;
 			if (symbol.address === 0n) continue;
 			const demangled = symbol?.demangled;
 			if (!demangled) continue;
@@ -929,7 +940,7 @@ class SwiftMetadataReader {
 		return qualified.startsWith(prefix) ? qualified.slice(prefix.length) : qualified;
 	}
 
-	private enrichProtocolRequirements(conformances: SwiftConformance[]): void {
+	private *enrichProtocolRequirements(conformances: SwiftConformance[]): Steps<void> {
 		// A base-protocol slot points at the witness table of the conformance to
 		// the base protocol. Stripped images carry no symbol for that table, so
 		// name it from the conformance that owns it.
@@ -940,7 +951,10 @@ class SwiftMetadataReader {
 		}
 
 		for (let ci = 0; ci < conformances.length; ci++) {
-			if ((ci & 0x3f) === 0) this.reportProgress(92 + (ci / conformances.length) * 6);
+			if ((ci & 0x3f) === 0) {
+				this.reportProgress(92 + (ci / conformances.length) * 6);
+				yield;
+			}
 			const conformance = conformances[ci]!;
 			const table = conformance.witnessTable;
 			if (!table?.entries.length) continue;
@@ -1019,7 +1033,7 @@ class SwiftMetadataReader {
 	}
 
 	/** Attach method symbols that are not part of a class vtable. */
-	private attachSymbolMethods(): void {
+	private *attachSymbolMethods(): Steps<void> {
 		const excludedPrefixes = [
 			"method descriptor for ",
 			"protocol witness for ",
@@ -1040,7 +1054,10 @@ class SwiftMetadataReader {
 		];
 
 		for (let si = 0; si < this.symbols.length; si++) {
-			if ((si & 0x3f) === 0) this.reportProgress(84 + (si / this.symbols.length) * 8);
+			if ((si & 0x3f) === 0) {
+				this.reportProgress(84 + (si / this.symbols.length) * 8);
+				yield;
+			}
 			const symbol = this.symbols[si]!;
 			if (symbol.address === 0n) continue;
 			let name = symbol?.demangled;
@@ -1500,7 +1517,7 @@ class SwiftMetadataReader {
 		return type;
 	}
 
-	private extractTypes(): SwiftType[] {
+	private *extractTypes(): Steps<SwiftType[]> {
 		const types: SwiftType[] = [];
 		const sections = this.findSections("__swift5_types", "__swift5_types2");
 
@@ -1508,7 +1525,10 @@ class SwiftMetadataReader {
 			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
-				if ((i & 0x3f) === 0) this.reportProgress(16 + ((s + i / count) / sections.length) * 39);
+				if ((i & 0x3f) === 0) {
+					this.reportProgress(16 + ((s + i / count) / sections.length) * 39);
+					yield;
+				}
 				if (types.length >= MAX_TYPES) return types;
 				const entry = base + i * 4;
 				if (entry + 4 > this.view.byteLength) break;
@@ -1541,7 +1561,7 @@ class SwiftMetadataReader {
 		return types;
 	}
 
-	private extractProtocols(): SwiftProtocol[] {
+	private *extractProtocols(): Steps<SwiftProtocol[]> {
 		const protocols: SwiftProtocol[] = [];
 		const sections = this.findSections("__swift5_protos");
 
@@ -1549,7 +1569,10 @@ class SwiftMetadataReader {
 			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
-				if ((i & 0x3f) === 0) this.reportProgress(55 + ((s + i / count) / sections.length) * 13);
+				if ((i & 0x3f) === 0) {
+					this.reportProgress(55 + ((s + i / count) / sections.length) * 13);
+					yield;
+				}
 				if (protocols.length >= MAX_PROTOCOLS) return protocols;
 				const entry = base + i * 4;
 				if (entry + 4 > this.view.byteLength) break;
@@ -1662,7 +1685,7 @@ class SwiftMetadataReader {
 		return null;
 	}
 
-	private extractConformances(): { conformances: SwiftConformance[]; unresolved: number } {
+	private *extractConformances(): Steps<{ conformances: SwiftConformance[]; unresolved: number }> {
 		const conformances: SwiftConformance[] = [];
 		const seen = new Set<string>();
 		let unresolved = 0;
@@ -1672,7 +1695,10 @@ class SwiftMetadataReader {
 			const section = sections[s]!;
 			const { base, count } = this.sectionEntries(section);
 			for (let i = 0; i < count; i++) {
-				if ((i & 0x3f) === 0) this.reportProgress(68 + ((s + i / count) / sections.length) * 16);
+				if ((i & 0x3f) === 0) {
+					this.reportProgress(68 + ((s + i / count) / sections.length) * 16);
+					yield;
+				}
 				if (conformances.length >= MAX_CONFORMANCES) {
 					return { conformances, unresolved };
 				}
@@ -1767,7 +1793,7 @@ function isDeletedMethodStub(symbolName: string): boolean {
  * @param symbols      Symbol table entries, used to name vtable/witness entries
  *                     and to recover methods for structs and enums
  */
-export function extractSwiftMetadata(
+export function* extractSwiftMetadata(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	littleEndian: boolean,
@@ -1776,8 +1802,8 @@ export function extractSwiftMetadata(
 	rebaseMap: Map<number, bigint> = new Map(),
 	symbols: readonly SwiftSymbol[] = [],
 	onProgress?: (percent: number) => void
-): SwiftMetadata {
-	return new SwiftMetadataReader(
+): Steps<SwiftMetadata> {
+	const reader = new SwiftMetadataReader(
 		buffer,
 		segments,
 		littleEndian,
@@ -1786,5 +1812,6 @@ export function extractSwiftMetadata(
 		rebaseMap,
 		symbols,
 		onProgress
-	).extract();
+	);
+	return yield* reader.extract();
 }

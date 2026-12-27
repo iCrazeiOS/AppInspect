@@ -8,11 +8,11 @@
  */
 
 import * as path from "node:path";
-
 import { formatCount } from "../../shared/format";
 import type { BinaryHardening, EncryptionInfo, SecurityFinding, StringEntry, SymbolEntry } from "../../shared/types";
 import { MH_EXECUTE, MH_OBJECT, MH_PIE } from "../parser/macho";
 import { loadSettings } from "../settings";
+import type { Steps } from "../util/steps";
 import { checkDebugArtifacts } from "./debug-artifacts";
 import { collectFileUrls, type FileUrl } from "./endpoints";
 import { checkJailbreakStrings, checkJailbreakText, isJailbreakSoftware } from "./jailbreak";
@@ -43,13 +43,15 @@ interface SecretPattern {
 
 const BASE64_RUN_RE = /[A-Za-z0-9+/=]/;
 
+const LONG_BASE64_RUN = 32;
+
 /** True when the match sits inside a contiguous base64-ish run of 32+ chars. */
 function inLongBase64Run(text: string, index: number, length: number): boolean {
 	let start = index;
-	while (start > 0 && BASE64_RUN_RE.test(text[start - 1]!)) start--;
 	let end = index + length;
-	while (end < text.length && BASE64_RUN_RE.test(text[end]!)) end++;
-	return end - start >= 32;
+	while (end - start < LONG_BASE64_RUN && start > 0 && BASE64_RUN_RE.test(text[start - 1]!)) start--;
+	while (end - start < LONG_BASE64_RUN && end < text.length && BASE64_RUN_RE.test(text[end]!)) end++;
+	return end - start >= LONG_BASE64_RUN;
 }
 
 /** AWS keys have mixed characters; leaked base64 substrings are usually one repeated char. */
@@ -408,16 +410,17 @@ function isAssetJSON(content: string): boolean {
  *
  * Adds the URLs of the files to `urls`, as this is the one time they are read.
  */
-export function scanBundleFileContents(
+export function* scanBundleFileContents(
 	files: Iterable<BundleFileEntry>,
 	urls: Map<string, FileUrl> = new Map()
-): SecurityFinding[] {
+): Steps<SecurityFinding[]> {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>(); // dedupe by category+message+evidence+source
 	const budget: SecretScanBudget = { base64Decodes: MAX_BUNDLE_BASE64_DECODES };
 	const maxFileSize = loadSettings().maxFileSizeMB * 1024 * 1024;
 
 	for (const file of files) {
+		yield;
 		// Skip very large files
 		if (file.content.length > maxFileSize) continue;
 
@@ -430,13 +433,15 @@ export function scanBundleFileContents(
 
 		collectFileUrls(urls, file.relativePath, file.content);
 
-		const scope = secretScanScope(file.content);
+		const scope = yield* secretScanScope(file.content);
+		yield;
 		findings.push(...checkJailbreakText(file.content, file.relativePath));
 		if (scope === null) continue;
 
 		const lines = file.content.split("\n");
 
 		for (let li = 0; li < lines.length; li++) {
+			if ((li & 0x3f) === 0) yield;
 			const line = lines[li]!;
 			const source = file.relativePath;
 
@@ -492,7 +497,7 @@ export interface SecurityScanParams {
 /**
  * Run all security checks and return an array of findings.
  */
-export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
+export function* runSecurityScan(params: SecurityScanParams): Steps<SecurityFinding[]> {
 	const findings: SecurityFinding[] = [];
 	const isIOS = params.platform != null && IOS_PLATFORMS.has(params.platform);
 	let lastReported = -1;
@@ -504,23 +509,26 @@ export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
 	};
 
 	report(0);
-	findings.push(...checkBinaryHardeningFindings(params));
+	const symbolNames = new Set(params.symbols.map((symbol) => symbol.name));
+	findings.push(...checkBinaryHardeningFindings(params, symbolNames));
 	report(3);
-	findings.push(...checkSecretPatterns(params.strings, (percent) => report(3 + percent * 0.42)));
+	yield;
+	findings.push(...(yield* checkSecretPatterns(params.strings, (percent) => report(3 + percent * 0.42))));
 	report(45);
-	findings.push(...checkInsecureAPIs(params.symbols, isIOS));
+	findings.push(...checkInsecureAPIs(symbolNames, isIOS));
 	report(47);
-	if (!isJailbreakSoftware(params.libraries)) findings.push(...checkJailbreakStrings(params.strings));
+	yield;
+	if (!isJailbreakSoftware(params.libraries)) findings.push(...(yield* checkJailbreakStrings(params.strings)));
 	report(58);
 	findings.push(
-		...checkDebugArtifacts({
+		...(yield* checkDebugArtifacts({
 			segmentNames: params.segmentNames,
 			sectionNames: params.sectionNames,
 			strings: params.strings,
 			debugSymbolCount: params.debugSymbolCount,
 			isObjectFile: params.fileType === MH_OBJECT,
 			onProgress: (percent) => report(58 + percent * 0.42)
-		})
+		}))
 	);
 	report(100);
 
@@ -547,7 +555,7 @@ export function getBinaryHardening(
 
 // ── Internal helpers ──
 
-function hasStackCanaries(symbolNames: Set<string>): boolean {
+function hasStackCanaries(symbolNames: ReadonlySet<string>): boolean {
 	return symbolNames.has("___stack_chk_guard") || symbolNames.has("___stack_chk_fail");
 }
 
@@ -578,13 +586,12 @@ function truncate(s: string, max = 500): string {
 	return s.length > max ? `${s.slice(0, max)}...` : s;
 }
 
-function checkBinaryHardeningFindings(params: SecurityScanParams): SecurityFinding[] {
+function checkBinaryHardeningFindings(params: SecurityScanParams, symbolNames: ReadonlySet<string>): SecurityFinding[] {
 	const findings: SecurityFinding[] = [];
 	// An object only references the canary symbols when its own functions need them,
 	// so their absence says nothing about an unlinked object (or static library member).
 	if (params.fileType === MH_OBJECT) return findings;
 
-	const symbolNames = new Set(params.symbols.map((s) => s.name));
 	const isIOS = params.platform != null && IOS_PLATFORMS.has(params.platform);
 
 	// PIE (skip on iOS — always required by App Store)
@@ -697,10 +704,12 @@ const FULL_SCOPE: SecretScanScope = { patterns: SECRET_PATTERNS, pem: true, base
  * line, and a check that fails on the whole text fails on each line, so one pass here saves
  * running every pattern on every line. That relies on the patterns having no `^` or `$`.
  */
-function secretScanScope(text: string): SecretScanScope | null {
-	const patterns = SECRET_PATTERNS.filter(
-		(def) => (!def.literal || text.includes(def.literal)) && text.search(def.pattern) !== -1
-	);
+function* secretScanScope(text: string): Steps<SecretScanScope | null> {
+	const patterns: SecretPattern[] = [];
+	for (const def of SECRET_PATTERNS) {
+		if ((!def.literal || text.includes(def.literal)) && text.search(def.pattern) !== -1) patterns.push(def);
+		yield;
+	}
 	const pem = text.includes("-----BEGIN ");
 	const base64 = !base64Candidates(text).next().done;
 	return patterns.length > 0 || pem || base64 ? { patterns, pem, base64 } : null;
@@ -965,7 +974,10 @@ export function dedupeAndCapFindings(findings: SecurityFinding[]): SecurityFindi
 	return result;
 }
 
-function checkSecretPatterns(strings: StringEntry[], onProgress?: (percent: number) => void): SecurityFinding[] {
+function* checkSecretPatterns(
+	strings: StringEntry[],
+	onProgress?: (percent: number) => void
+): Steps<SecurityFinding[]> {
 	const findings: SecurityFinding[] = [];
 	const budget: SecretScanBudget = { base64Decodes: MAX_BINARY_BASE64_DECODES };
 	let scope: SecretScanScope | null = null;
@@ -975,14 +987,18 @@ function checkSecretPatterns(strings: StringEntry[], onProgress?: (percent: numb
 		if (i >= batchEnd) {
 			const batch = strings.slice(i, i + STRING_BATCH);
 			batchEnd = i + batch.length;
-			scope = secretScanScope(batch.map((entry) => entry.value).join("\n"));
+			scope = yield* secretScanScope(batch.map((entry) => entry.value).join("\n"));
 			onProgress?.((i / strings.length) * 100);
+			yield;
 		}
 		if (scope === null) {
 			i = batchEnd - 1;
 			continue;
 		}
-		if ((i & 0x3f) === 0) onProgress?.((i / strings.length) * 100);
+		if ((i & 0x3f) === 0) {
+			onProgress?.((i / strings.length) * 100);
+			yield;
+		}
 		const entry = strings[i]!;
 
 		// ── PEM private key reassembly ──
@@ -1007,8 +1023,7 @@ function checkSecretPatterns(strings: StringEntry[], onProgress?: (percent: numb
 	return findings;
 }
 
-function checkInsecureAPIs(symbols: SymbolEntry[], isIOS: boolean): SecurityFinding[] {
-	const symbolNames = new Set(symbols.map((symbol) => symbol.name));
+function checkInsecureAPIs(symbolNames: ReadonlySet<string>, isIOS: boolean): SecurityFinding[] {
 	return API_GROUPS.flatMap(({ names, category, severity, iosSeverity, isIOSOnly, message }) => {
 		const used = names.filter((name) => symbolNames.has(name));
 		if (used.length === 0 || (isIOSOnly && !isIOS)) return [];

@@ -42,7 +42,7 @@ import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
 import { findHookedObjCClasses } from "../parser/hook-targets";
-import { findDenyAttach, findImportedCalls } from "../parser/imported-calls";
+import { findDenyAttach, findImportedCalls, type ImportedCall } from "../parser/imported-calls";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
@@ -59,12 +59,13 @@ import { parseMobileprovision } from "../parser/plist";
 import { extractStrings } from "../parser/strings";
 import { extractSwiftMetadata } from "../parser/swift";
 import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangle";
-import { type SmallStringHit, scanSwiftSmallStrings, scanSwiftSmallStringsAsync } from "../parser/swift-small-strings";
+import { type SmallStringHit, scanSwiftSmallStrings } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
 import { buildStringXrefMap, createFunctionLookup, parseFunctionStarts } from "../parser/xrefs";
 import { readFileRange } from "../util/read-range";
-import { cachedSwiftSmallStrings, cachedSwiftSmallStringsAsync } from "./cache";
+import { runStepsInSlices, type Steps, yieldToEventLoop } from "../util/steps";
+import { cachedSwiftSmallStrings } from "./cache";
 import {
 	convertEntitlements,
 	convertLibraries,
@@ -81,9 +82,6 @@ import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./sec
 import { describeSigning } from "./signing";
 import { buildSizeBreakdown, EMPTY_SIZE_BREAKDOWN } from "./size-breakdown";
 import { functionDisplayName } from "./string-references";
-
-/** Yield to the event loop so the UI stays responsive during heavy parsing. */
-export const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 export interface BinaryAnalysisResult {
 	header: MachOHeader;
@@ -188,6 +186,16 @@ export async function analyseBinaryFileWithDeferred(
 	options: ScanOptions = {}
 ): Promise<BinaryAnalysisOutcome> {
 	return runBinaryAnalysis(binaryPath, progressCallback, preferredCpuType, preferredCpuSubtype, options, true);
+}
+
+type SmallStringScan = (onProgress?: (percent: number, hits: SmallStringHit[]) => void) => Steps<SmallStringHit[]>;
+
+function* demangle(symbols: SymbolEntry[]): Steps<void> {
+	for (const [i, symbol] of symbols.entries()) {
+		if ((i & 0xff) === 0) yield;
+		const demangled = demangleSwiftSymbol(symbol.name);
+		if (demangled) symbol.demangled = demangled;
+	}
 }
 
 /** Everything that comes from the binary itself. */
@@ -467,12 +475,14 @@ async function runBinaryAnalysis(
 			rebaseMap = image.rebaseMap;
 			bindMap = image.bindMap;
 		} else if (needsFixups && lcResult.chainedFixupsInfo) {
-			const fixups = buildFixupMap(
-				buffer,
-				lcResult.chainedFixupsInfo.offset,
-				lcResult.chainedFixupsInfo.size,
-				lcResult.segments,
-				machoFile.littleEndian
+			const fixups = await runStepsInSlices(
+				buildFixupMap(
+					buffer,
+					lcResult.chainedFixupsInfo.offset,
+					lcResult.chainedFixupsInfo.size,
+					lcResult.segments,
+					machoFile.littleEndian
+				)
 			);
 			rebaseMap = fixups.rebaseMap;
 			bindMap = fixups.bindMap;
@@ -505,12 +515,7 @@ async function runBinaryAnalysis(
 	}
 
 	// Step 8: Extract strings (inline Swift small strings may be deferred)
-	let deferredScan:
-		| ((
-				shouldStop: () => boolean,
-				onProgress: (percent: number, hits: SmallStringHit[]) => void
-		  ) => Promise<SmallStringHit[] | null>)
-		| null = null;
+	let deferredScan: SmallStringScan | null = null;
 	if (!options.skipStrings && !isEncrypted) {
 		progress("Extracting strings...", 18);
 		await yieldToEventLoop();
@@ -521,34 +526,16 @@ async function runBinaryAnalysis(
 				cputype: header.cputype,
 				cpusubtype: header.cpusubtype
 			};
-			const extractOptions = {
-				cputype: header.cputype,
-				functionStarts: funcStarts,
-				skipSwiftSmallStrings: deferInlineStrings,
-				swiftSmallStringHits: deferInlineStrings
-					? undefined
-					: cachedSwiftSmallStrings(binaryPath, slice, buffer, () =>
-							scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts)
-						)
-			};
-			const rawStrings = extractStrings(
-				buffer,
-				segments,
-				rebaseMap,
-				machoFile.littleEndian,
-				machoFile.is64Bit,
-				extractOptions
+			const scanSmallStrings: SmallStringScan = (onProgress) =>
+				cachedSwiftSmallStrings(binaryPath, slice, buffer, () =>
+					scanSwiftSmallStrings(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts, onProgress)
+				);
+			const smallStrings = deferInlineStrings ? [] : await runStepsInSlices(scanSmallStrings());
+			const rawStrings = await runStepsInSlices(
+				extractStrings(buffer, segments, rebaseMap, machoFile.littleEndian, machoFile.is64Bit, smallStrings)
 			);
 			strings = convertStrings(rawStrings);
-			if (deferInlineStrings) {
-				deferredScan = (shouldStop, onProgress) =>
-					cachedSwiftSmallStringsAsync(binaryPath, slice, buffer, () =>
-						scanSwiftSmallStringsAsync(buffer, segments, header.cputype, machoFile.is64Bit, funcStarts, {
-							shouldStop,
-							onProgress
-						})
-					);
-			}
+			if (deferInlineStrings) deferredScan = scanSmallStrings;
 		} catch (err) {
 			fail("Strings could not be read", ["strings", "security"], err);
 		}
@@ -566,25 +553,24 @@ async function runBinaryAnalysis(
 		progress("Parsing symbols...", 26);
 		await yieldToEventLoop();
 		try {
-			rawSymbols = parseSymbolTable(
-				buffer,
-				lcResult.symtabInfo
-					? {
-							symoff: lcResult.symtabInfo.symoff,
-							nsyms: lcResult.symtabInfo.nsyms,
-							stroff: lcResult.symtabInfo.stroff,
-							strsize: lcResult.symtabInfo.strsize
-						}
-					: null,
-				machoFile.littleEndian,
-				machoFile.is64Bit
+			rawSymbols = await runStepsInSlices(
+				parseSymbolTable(
+					buffer,
+					lcResult.symtabInfo
+						? {
+								symoff: lcResult.symtabInfo.symoff,
+								nsyms: lcResult.symtabInfo.nsyms,
+								stroff: lcResult.symtabInfo.stroff,
+								strsize: lcResult.symtabInfo.strsize
+							}
+						: null,
+					machoFile.littleEndian,
+					machoFile.is64Bit
+				)
 			);
 			if (!options.skipSymbols) {
 				symbols = convertSymbols(rawSymbols);
-				for (const symbol of symbols) {
-					const demangled = demangleSwiftSymbol(symbol.name);
-					if (demangled) symbol.demangled = demangled;
-				}
+				await runStepsInSlices(demangle(symbols));
 			}
 		} catch (err) {
 			fail("The symbol table could not be read", ["symbols", "security"], err);
@@ -596,16 +582,18 @@ async function runBinaryAnalysis(
 		progress("Extracting ObjC metadata...", 30);
 		await yieldToEventLoop();
 		try {
-			const objcMeta = extractObjCMetadata(
-				buffer,
-				allSections,
-				segments,
-				rebaseMap,
-				machoFile.littleEndian,
-				machoFile.is64Bit,
-				bindMap,
-				lcResult.libraries.map((library) => library.name),
-				rawSymbols
+			const objcMeta = await runStepsInSlices(
+				extractObjCMetadata(
+					buffer,
+					allSections,
+					segments,
+					rebaseMap,
+					machoFile.littleEndian,
+					machoFile.is64Bit,
+					bindMap,
+					lcResult.libraries.map((library) => library.name),
+					rawSymbols
+				)
 			);
 			classes = objcMeta.classes;
 			categories = objcMeta.categories;
@@ -627,8 +615,10 @@ async function runBinaryAnalysis(
 			machoFile.littleEndian,
 			machoFile.is64Bit
 		);
-		enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors);
-		refineMethodTypes(classes, categories, protocolDetails);
+		await runStepsInSlices(
+			enrichMethodsFromSymbols(classes, rawSymbols, categories, protocolDetails, msgSendSelectors)
+		);
+		await runStepsInSlices(refineMethodTypes(classes, categories, protocolDetails));
 	}
 
 	// Step 10a: Extract Swift 5 metadata (nominal types, fields, protocols)
@@ -636,15 +626,17 @@ async function runBinaryAnalysis(
 		progress("Extracting Swift metadata...", 38);
 		await yieldToEventLoop();
 		try {
-			swift = extractSwiftMetadata(
-				buffer,
-				segments,
-				machoFile.littleEndian,
-				machoFile.is64Bit,
-				bindMap,
-				rebaseMap,
-				symbols,
-				(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
+			swift = await runStepsInSlices(
+				extractSwiftMetadata(
+					buffer,
+					segments,
+					machoFile.littleEndian,
+					machoFile.is64Bit,
+					bindMap,
+					rebaseMap,
+					symbols,
+					(percent) => progress("Extracting Swift metadata...", 38 + percent * 0.16)
+				)
 			);
 		} catch (err) {
 			fail("Swift metadata could not be read", ["swift"], err);
@@ -679,14 +671,16 @@ async function runBinaryAnalysis(
 						: []
 				)
 			);
-			size = buildSizeBreakdown(
-				sizeLayout,
-				[...rawSymbols, ...exports, ...methodSymbols],
-				funcStarts,
-				fileSize,
-				machoFile.is64Bit,
-				header.cputype,
-				(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
+			size = await runStepsInSlices(
+				buildSizeBreakdown(
+					sizeLayout,
+					[...rawSymbols, ...exports, ...methodSymbols],
+					funcStarts,
+					fileSize,
+					machoFile.is64Bit,
+					header.cputype,
+					(percent) => progress("Building size breakdown...", 54 + percent * 0.08)
+				)
 			);
 		} catch (err) {
 			fail("The size breakdown could not be worked out", ["size"], err);
@@ -759,24 +753,26 @@ async function runBinaryAnalysis(
 
 	// Inline strings change the findings but not the code or tables this map comes from,
 	// so it is only ever built once.
-	const findStringXrefs = (onProgress?: (percent: number) => void): Map<number, string[]> => {
-		stringXrefs ??= buildStringXrefMap(
-			buffer,
-			segments,
-			funcStarts,
-			rawSymbols,
-			machoFile!.littleEndian,
-			rebaseMap,
-			machoFile!.header.cputype,
-			machoFile!.is64Bit,
-			onProgress
+	const findStringXrefs = async (onProgress?: (percent: number) => void): Promise<Map<number, string[]>> => {
+		stringXrefs ??= await runStepsInSlices(
+			buildStringXrefMap(
+				buffer,
+				segments,
+				funcStarts,
+				rawSymbols,
+				machoFile!.littleEndian,
+				rebaseMap,
+				machoFile!.header.cputype,
+				machoFile!.is64Bit,
+				onProgress
+			)
 		);
 		return stringXrefs;
 	};
 
 	// The same goes for what is found in the code
 	const arm64Image = { buffer, segments, bindMap, cputype: machoFile.header.cputype };
-	let denyAttach: ReturnType<typeof findDenyAttach> | undefined;
+	let denyAttach: Omit<ImportedCall, "symbol"> | null | undefined;
 	let relatedCalls: { symbol: string; caller: string | null }[] | undefined;
 	let functionLookup: ReturnType<typeof createFunctionLookup> | undefined;
 	const findFunction = (address: bigint): string | null => {
@@ -803,22 +799,26 @@ async function runBinaryAnalysis(
 				fileType: header.filetype,
 				sectionNames: allSections.map((s) => s.sectname)
 			};
-			findings = runSecurityScan({
-				...hardeningInput,
-				strings,
-				libraries,
-				hijackableLibraries: isMacOSPlatform(buildVersion?.platform)
-					? findHijackableLibraries(binaryPath, header.filetype, lcResult!)
-					: [],
-				platform: buildVersion?.platform,
-				segmentNames: segments.map((s) => s.segname),
-				debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
-				onProgress: reportProgress
-					? (percent) => report("Running security scan...", 64 + percent * 0.16)
-					: undefined
-			});
+			findings = await runStepsInSlices(
+				runSecurityScan({
+					...hardeningInput,
+					strings,
+					libraries,
+					hijackableLibraries: isMacOSPlatform(buildVersion?.platform)
+						? findHijackableLibraries(binaryPath, header.filetype, lcResult!)
+						: [],
+					platform: buildVersion?.platform,
+					segmentNames: segments.map((s) => s.segname),
+					debugSymbolCount: countStabsSymbols(buffer, lcResult!.symtabInfo, machoFile!.is64Bit),
+					onProgress: reportProgress
+						? (percent) => report("Running security scan...", 64 + percent * 0.16)
+						: undefined
+				})
+			);
 
-			if (denyAttach === undefined) denyAttach = isEncrypted ? null : findDenyAttach(arm64Image);
+			if (denyAttach === undefined) {
+				denyAttach = isEncrypted ? null : await runStepsInSlices(findDenyAttach(arm64Image));
+			}
 			if (denyAttach) {
 				findings.push({
 					severity: "info",
@@ -851,7 +851,7 @@ async function runBinaryAnalysis(
 			await yieldToEventLoop();
 			try {
 				if (textSeg) {
-					const xrefs = findStringXrefs(
+					const xrefs = await findStringXrefs(
 						reportProgress
 							? (percent) => report("Resolving function references...", 82 + percent * 0.16)
 							: undefined
@@ -863,7 +863,7 @@ async function runBinaryAnalysis(
 							symbol,
 							caller: findFunction(address)
 						}));
-						const related = findRelatedCalls(strings, xrefs, relatedCalls);
+						const related = await runStepsInSlices(findRelatedCalls(strings, xrefs, relatedCalls));
 						if (related.length > 0) jailbreakFinding.evidence += `, ${related.join(", ")}`;
 					}
 
@@ -888,7 +888,7 @@ async function runBinaryAnalysis(
 	};
 
 	await runSecurityPass(true);
-	if (options.withStringXrefs && !isEncrypted) findStringXrefs();
+	if (options.withStringXrefs && !isEncrypted) await findStringXrefs();
 
 	// Step 13: Detect hooks. A library Apple put in its dyld_shared_cache is no tweak
 	const skipHooks = options.skipHooks || isFromSharedCache;
@@ -952,15 +952,12 @@ async function runBinaryAnalysis(
 				completion = (async () => {
 					let hits: SmallStringHit[] | null;
 					try {
-						hits = await scanSmallStrings(
-							() => cancelled,
-							(scanPercent, newHits) => {
-								if (cancelled) return;
-								mergeHits(newHits);
-								percent = Math.max(percent, Math.min(100, scanPercent));
-								flush(false);
-							}
-						);
+						const scan = scanSmallStrings((scanPercent, newHits) => {
+							mergeHits(newHits);
+							percent = Math.max(percent, scanPercent);
+							flush(false);
+						});
+						hits = await runStepsInSlices(scan, () => cancelled);
 					} catch (err) {
 						// Everything else is already complete, so keep it
 						fail("Short Swift strings in code could not be read", ["strings", "security"], err);

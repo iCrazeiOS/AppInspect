@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { declareVariable } from "../../../shared/objc";
+import { runSteps } from "../../util/steps";
 import type { Section64, Segment64 } from "../load-commands";
 import {
 	buildMethodSignature,
@@ -115,7 +116,7 @@ describe("objc", () => {
 			const sections: Section64[] = [];
 			const rebaseMap = new Map<number, bigint>();
 
-			const result = extractObjCMetadata(buf, sections, segments, rebaseMap, true);
+			const result = runSteps(extractObjCMetadata(buf, sections, segments, rebaseMap, true));
 			expect(result.classes).toEqual([]);
 			expect(result.protocols).toEqual([]);
 		});
@@ -132,7 +133,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", 0n, 0x1000n, 0n, 0x1000n)];
 			const rebaseMap = new Map<number, bigint>();
 
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, true);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, true));
 			expect(result.classes).toEqual([]);
 		});
 
@@ -185,7 +186,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x4000n, 0n, 0x4000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("MyClass");
@@ -240,7 +241,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x5000n, 0n, 0x5000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("AppDelegate");
@@ -282,7 +283,7 @@ describe("objc", () => {
 			const classVmaddr = baseVmaddr + 0x1000n;
 			const rebaseMap = new Map<number, bigint>([[0, classVmaddr]]);
 
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("RebasedClass");
@@ -319,7 +320,7 @@ describe("objc", () => {
 				const segments = [makeSegment(segname, baseVmaddr, 0x5000n, 0n, 0x5000n)];
 
 				const rebaseMap = new Map<number, bigint>();
-				const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+				const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 				expect(result.classes.length).toBe(1);
 				expect(result.classes[0]!.name).toBe("SegClass");
@@ -348,7 +349,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x5000n, 0n, 0x5000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [protolistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [protolistSection], segments, rebaseMap, le));
 
 			expect(result.classes).toEqual([]);
 			expect(result.protocols.length).toBe(1);
@@ -383,7 +384,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x5000n, 0n, 0x5000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("FlaggedClass");
@@ -399,7 +400,7 @@ describe("objc", () => {
 
 			const classlist = makeSection("__DATA", "__objc_classlist", 0n, 4n, 0);
 			const segments = [makeSegment("__DATA", 0n, 0x5000n, 0n, 0x5000n)];
-			const result = extractObjCMetadata(buf, [classlist], segments, new Map(), true, false);
+			const result = runSteps(extractObjCMetadata(buf, [classlist], segments, new Map(), true, false));
 			expect(result.classes.map((c) => c.name)).toEqual(["SwiftClass"]);
 		});
 
@@ -453,7 +454,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x6000n, 0n, 0x6000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("RelativeClass");
@@ -486,20 +487,43 @@ describe("objc", () => {
 
 			const section = makeSection("__DATA", "__objc_classlist", data, 8n, 0x1000);
 			const symbols = [{ name: "_OBJC_CLASS_$_Demo", address: classVmaddr }];
-			const { classes } = extractObjCMetadata(
-				view.buffer,
-				[section],
-				segments,
-				new Map(),
-				true,
-				true,
-				undefined,
-				[],
-				symbols
+			const { classes } = runSteps(
+				extractObjCMetadata(view.buffer, [section], segments, new Map(), true, true, undefined, [], symbols)
 			);
 			expect(classes.map((c) => c.name)).toEqual(["Demo"]);
 			expect(classes[0]!.methods.map((m) => m.signature)).toEqual(["-(void)start"]);
 			expect(classes[0]!.methods[0]!._imp).toBe(text + 0x400n);
+		});
+
+		it("keeps binaries of a shared cache apart when reading them at the same time", () => {
+			// Pointers are offsets from the start of the cache, which differs between the two
+			const read = (images: [base: bigint, className: string][]) => {
+				const view = new DataView(new ArrayBuffer(images.length * 0x1000));
+				const segments = images.map(([base, className], i) => {
+					const start = i * 0x1000;
+					view.setBigUint64(start, 0x100n, true);
+					view.setBigUint64(start + 0x100 + 32, 0x200n, true);
+					view.setBigUint64(start + 0x200 + 24, 0x300n, true);
+					writeCString(view, start + 0x300, className);
+					return makeSegment(`__SEG${i}`, base, 0x1000n, BigInt(start), 0x1000n);
+				});
+				const section = makeSection("__DATA", "__objc_classlist", images[0]![0], 8n, 0);
+				return extractObjCMetadata(view.buffer, [section], segments, new Map(), true);
+			};
+			const first = read([[0x200000000n, "First"]]);
+			const second = read([
+				[0x180000000n, "Second"],
+				[0x200000000n, "Wrong"]
+			]);
+			const names: string[][] = [];
+			for (let left = [first, second]; left.length > 0; ) {
+				left = left.filter((steps) => {
+					const step = steps.next();
+					if (step.done) names.push(step.value.classes.map((cls) => cls.name));
+					return !step.done;
+				});
+			}
+			expect(names).toEqual([["First"], ["Second"]]);
 		});
 
 		it("extracts class protocol conformances from baseProtocols", () => {
@@ -568,7 +592,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x7000n, 0n, 0x7000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, rebaseMap, le));
 
 			expect(result.classes.length).toBe(1);
 			expect(result.classes[0]!.name).toBe("MyViewController");
@@ -680,7 +704,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", baseVmaddr, 0x8000n, 0n, 0x8000n)];
 
 			const rebaseMap = new Map<number, bigint>();
-			const result = extractObjCMetadata(buf, [protolistSection], segments, rebaseMap, le);
+			const result = runSteps(extractObjCMetadata(buf, [protolistSection], segments, rebaseMap, le));
 
 			expect(result.protocols).toEqual(["MyProtocol"]);
 			expect(result.protocolDetails.length).toBe(1);
@@ -759,7 +783,7 @@ describe("objc", () => {
 
 			const classlistSection = makeSection("__DATA", "__objc_classlist", base, 8n, 0);
 			const segments = [makeSegment("__DATA", base, 0x6000n, 0n, 0x6000n)];
-			const result = extractObjCMetadata(buf, [classlistSection], segments, new Map(), le);
+			const result = runSteps(extractObjCMetadata(buf, [classlistSection], segments, new Map(), le));
 
 			expect(result.classes.length).toBe(1);
 			const cls = result.classes[0]!;
@@ -794,15 +818,8 @@ describe("objc", () => {
 			const bindMap = new Map([[0x1000 + 8, { symbolName: "_OBJC_CLASS_$_UIView", ordinal: 2 }]]);
 			const libraries = ["/usr/lib/libobjc.A.dylib", "/System/Library/Frameworks/UIKit.framework/UIKit"];
 
-			const result = extractObjCMetadata(
-				buf,
-				[classlistSection],
-				segments,
-				new Map(),
-				le,
-				true,
-				bindMap,
-				libraries
+			const result = runSteps(
+				extractObjCMetadata(buf, [classlistSection], segments, new Map(), le, true, bindMap, libraries)
 			);
 
 			expect(result.classes[0]!.name).toBe("MyView");
@@ -840,7 +857,7 @@ describe("objc", () => {
 
 			const catlistSection = makeSection("__DATA", "__objc_catlist", base, 8n, 0);
 			const segments = [makeSegment("__DATA", base, 0x6000n, 0n, 0x6000n)];
-			const result = extractObjCMetadata(buf, [catlistSection], segments, new Map(), le);
+			const result = runSteps(extractObjCMetadata(buf, [catlistSection], segments, new Map(), le));
 
 			expect(result.categories.length).toBe(1);
 			const cat = result.categories[0]!;
@@ -864,7 +881,7 @@ describe("objc", () => {
 			const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
 			const bindMap = new Map([[0x2000 + 8, { symbolName: "_OBJC_CLASS_$_NSString" }]]);
 
-			const result = extractObjCMetadata(buf, [catlistSection], segments, new Map(), le, true, bindMap);
+			const result = runSteps(extractObjCMetadata(buf, [catlistSection], segments, new Map(), le, true, bindMap));
 
 			expect(result.categories[0]!.name).toBe("MD5");
 			expect(result.categories[0]!.className).toBe("NSString");
@@ -881,7 +898,7 @@ describe("objc", () => {
 				const catlistSection = makeSection("__DATA", "__objc_catlist", base, 8n, 0);
 				const segments = [makeSegment("__DATA", base, 0x4000n, 0n, 0x4000n)];
 				const bindMap = new Map([[0x2000 + 8, { symbolName }]]);
-				return extractObjCMetadata(buf, [catlistSection], segments, new Map(), true, true, bindMap)
+				return runSteps(extractObjCMetadata(buf, [catlistSection], segments, new Map(), true, true, bindMap))
 					.categories[0]!.className;
 			};
 
@@ -958,7 +975,7 @@ describe("objc", () => {
 				protocols: []
 			};
 			const other: ObjCClass = { name: "Other", methods: [method("load:", "v@:@?")] };
-			refineMethodTypes([sub, base, other], [category], [loader, child]);
+			runSteps(refineMethodTypes([sub, base, other], [category], [loader, child]));
 			for (const owner of [base, sub, category]) {
 				expect(signatures(owner)).toEqual(["-(void)load:(void (^)(NSData *))arg0"]);
 			}
@@ -967,7 +984,7 @@ describe("objc", () => {
 
 		it("leaves a method alone when its own types differ from the declaration", () => {
 			const cls: ObjCClass = { name: "A", methods: [method("load:", "v@:i")], protocols: ["Loader"] };
-			refineMethodTypes([cls], [], [loader]);
+			runSteps(refineMethodTypes([cls], [], [loader]));
 			expect(signatures(cls)).toEqual(["-(void)load:(int)arg0"]);
 		});
 
@@ -987,7 +1004,7 @@ describe("objc", () => {
 					property("shared", 'T@"A",R', true)
 				]
 			};
-			refineMethodTypes([cls], [], []);
+			runSteps(refineMethodTypes([cls], [], []));
 			expect(signatures(cls)).toEqual([
 				"-(NSDate *)isOn",
 				"-(void)putOn:(NSDate *)arg0",
@@ -1006,7 +1023,7 @@ describe("objc", () => {
 				properties: [property("done", "T@?,R,V_done")],
 				ivars: [{ name: "_done", type: "id /* block */", offset: 8 }]
 			};
-			refineMethodTypes([cls], [], [loader]);
+			runSteps(refineMethodTypes([cls], [], [loader]));
 			expect([cls.properties![0]!.type, cls.ivars![0]!.type]).toEqual(["void (^)(void)", "void (^)(void)"]);
 		});
 
@@ -1015,7 +1032,7 @@ describe("objc", () => {
 				{ name: "A", superclass: "B", methods: [] },
 				{ name: "B", superclass: "A", methods: [] }
 			];
-			expect(() => refineMethodTypes(classes, [], [])).not.toThrow();
+			expect(() => runSteps(refineMethodTypes(classes, [], []))).not.toThrow();
 		});
 	});
 
@@ -1108,20 +1125,22 @@ describe("objc", () => {
 					optionalClassMethods: []
 				}
 			];
-			enrichMethodsFromSymbols(
-				classes,
-				[
-					{
-						name: "-[Foo observeValueForKeyPath:ofObject:change:context:]",
-						address: 0x3000n
-					},
-					{
-						name: "-[Foo itemCollection:item:representation:beganDataTransferWithProgress:]",
-						address: 0x2000n
-					}
-				],
-				[],
-				protocols
+			runSteps(
+				enrichMethodsFromSymbols(
+					classes,
+					[
+						{
+							name: "-[Foo observeValueForKeyPath:ofObject:change:context:]",
+							address: 0x3000n
+						},
+						{
+							name: "-[Foo itemCollection:item:representation:beganDataTransferWithProgress:]",
+							address: 0x2000n
+						}
+					],
+					[],
+					protocols
+				)
 			);
 
 			// Argument-count ordering would have swapped these, but the IMP addresses pin
@@ -1145,11 +1164,13 @@ describe("objc", () => {
 					protocols: []
 				}
 			];
-			enrichMethodsFromSymbols(
-				[],
-				[{ name: "-[NSURL(Pasteboard) _pb_isDirectory]", address: 0x7000n }],
-				categories,
-				[]
+			runSteps(
+				enrichMethodsFromSymbols(
+					[],
+					[{ name: "-[NSURL(Pasteboard) _pb_isDirectory]", address: 0x7000n }],
+					categories,
+					[]
+				)
 			);
 
 			expect(categories[0]!.methods[0]!.selector).toBe("_pb_isDirectory");
@@ -1167,7 +1188,7 @@ describe("objc", () => {
 					optionalClassMethods: []
 				}
 			];
-			enrichMethodsFromSymbols(classes, [{ name: "-[Foo doThing:]" }], [], protocols);
+			runSteps(enrichMethodsFromSymbols(classes, [{ name: "-[Foo doThing:]" }], [], protocols));
 
 			expect(classes[0]!.methods[0]!.selector).toBe("doThing:");
 			expect(protocols[0]!.instanceMethods[0]!.selector).toBe("doThing:");
@@ -1188,7 +1209,7 @@ describe("objc", () => {
 					optionalClassMethods: []
 				}
 			];
-			enrichMethodsFromSymbols(classes, [{ name: "-[A one:]" }, { name: "-[B two:]" }], [], protocols);
+			runSteps(enrichMethodsFromSymbols(classes, [{ name: "-[A one:]" }, { name: "-[B two:]" }], [], protocols));
 
 			// Offset 100 maps to two different selectors, so it is untrusted: the protocol
 			// method stays unnamed rather than guessing.
@@ -1217,7 +1238,9 @@ describe("objc", () => {
 				[10500n, "foo:"],
 				[12900n, "bar:"]
 			]);
-			enrichMethodsFromSymbols(classes, [{ name: "-[Foo foo:]", address: 0x1000n }], [], protocols, pool);
+			runSteps(
+				enrichMethodsFromSymbols(classes, [{ name: "-[Foo foo:]", address: 0x1000n }], [], protocols, pool)
+			);
 
 			expect(classes[0]!.methods[0]!.selector).toBe("foo:");
 			expect(protocols[0]!.instanceMethods[0]!.selector).toBe("bar:");

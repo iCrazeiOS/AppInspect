@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import type { ElectronInfo, SecurityFinding } from "../../../shared/types";
+import { runSteps } from "../../util/steps";
 import { type AsarArchive, readAsarHeader } from "../asar";
 import { parseElectronMajor } from "../detect";
 import {
@@ -108,11 +109,11 @@ function summary(finding: SecurityFinding): [string, string, string] {
 }
 
 function scanText(content: string, relativePath = "app.asar/main.js"): SecurityFinding[] {
-	return scanElectronText(makeInfo(), [{ relativePath, content }]);
+	return runSteps(scanElectronText(makeInfo(), [{ relativePath, content }]));
 }
 
 function scanCsp(content: string, relativePath = "app.asar/index.html"): SecurityFinding[] {
-	return scanElectronText(makeInfo(), [{ relativePath, content }]).filter(
+	return runSteps(scanElectronText(makeInfo(), [{ relativePath, content }])).filter(
 		(finding) => finding.category === "electron-csp"
 	);
 }
@@ -130,7 +131,7 @@ describe("readAsarTextFiles", () => {
 			"empty.txt": { data: "" }
 		});
 
-		const files = readAsarTextFiles(parse(filePath), LIMITS);
+		const files = runSteps(readAsarTextFiles(parse(filePath), LIMITS));
 		expect(files).toEqual([
 			{ relativePath: "app.asar/index.js", content: "console.log(1)" },
 			{ relativePath: "app.asar/config/settings.json", content: '{"a":1}' }
@@ -143,10 +144,12 @@ describe("readAsarTextFiles", () => {
 			"big.js": { data: "x".repeat(1000) }
 		});
 
-		const files = readAsarTextFiles(parse(filePath), {
-			maxFileSize: 500,
-			maxBundleSize: 1024 * 1024
-		});
+		const files = runSteps(
+			readAsarTextFiles(parse(filePath), {
+				maxFileSize: 500,
+				maxBundleSize: 1024 * 1024
+			})
+		);
 		expect(files.map((f) => f.relativePath)).toEqual(["app.asar/small.js"]);
 	});
 
@@ -157,10 +160,12 @@ describe("readAsarTextFiles", () => {
 			"c.js": { data: "c".repeat(300) }
 		});
 
-		const files = readAsarTextFiles(parse(filePath), {
-			maxFileSize: 1024 * 1024,
-			maxBundleSize: 500
-		});
+		const files = runSteps(
+			readAsarTextFiles(parse(filePath), {
+				maxFileSize: 1024 * 1024,
+				maxBundleSize: 500
+			})
+		);
 		expect(files.map((f) => f.relativePath)).toEqual(["app.asar/a.js", "app.asar/b.js"]);
 	});
 
@@ -172,7 +177,7 @@ describe("readAsarTextFiles", () => {
 		mkdirSync(unpackedDir, { recursive: true });
 		writeFileSync(path.join(unpackedDir, "unpacked.js"), "console.log(2)");
 
-		expect(readAsarTextFiles(parse(filePath), LIMITS)).toEqual([]);
+		expect(runSteps(readAsarTextFiles(parse(filePath), LIMITS))).toEqual([]);
 	});
 	it("reads .mjs and .cjs files", () => {
 		const filePath = writeFixture("esm.asar", {
@@ -180,7 +185,7 @@ describe("readAsarTextFiles", () => {
 			"preload.cjs": { data: "require('electron')" }
 		});
 
-		const files = readAsarTextFiles(parse(filePath), LIMITS);
+		const files = runSteps(readAsarTextFiles(parse(filePath), LIMITS));
 		expect(files.map((f) => f.relativePath)).toEqual(["app.asar/main.mjs", "app.asar/preload.cjs"]);
 	});
 	it("reads key material files but not certificates or PKCS#12 stores", () => {
@@ -201,7 +206,7 @@ describe("readAsarTextFiles", () => {
 			}
 		});
 
-		const files = readAsarTextFiles(parse(filePath), LIMITS);
+		const files = runSteps(readAsarTextFiles(parse(filePath), LIMITS));
 		expect(files.map((f) => f.relativePath)).toEqual([
 			"app.asar/certs/server.pem",
 			"app.asar/keys/server.key",
@@ -648,13 +653,15 @@ describe("scanElectronText runtime API checks", () => {
 	});
 
 	it("resolves referenced preload paths in an unpacked app directory", () => {
-		const findings = scanElectronText(makeInfo(), [
-			{
-				relativePath: "app/main.js",
-				content: 'new BrowserWindow({webPreferences:{preload:"build/bridge/index.js"}})'
-			},
-			{ relativePath: "app/build/bridge/index.js", content: "ipcRenderer.invoke(channel, payload)" }
-		]);
+		const findings = runSteps(
+			scanElectronText(makeInfo(), [
+				{
+					relativePath: "app/main.js",
+					content: 'new BrowserWindow({webPreferences:{preload:"build/bridge/index.js"}})'
+				},
+				{ relativePath: "app/build/bridge/index.js", content: "ipcRenderer.invoke(channel, payload)" }
+			])
+		);
 		expect(findings.map((finding) => finding.source)).toEqual(["app/build/bridge/index.js"]);
 	});
 
@@ -1103,13 +1110,15 @@ describe("scanElectronText runtime API checks", () => {
 	});
 
 	it("treats a referenced preload path as a preload", () => {
-		const findings = scanElectronText(makeInfo(), [
-			{
-				relativePath: "app.asar/main.js",
-				content: 'new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "bridge.js") } })'
-			},
-			{ relativePath: "app.asar/bridge.js", content: "ipcRenderer.send(channel, data)" }
-		]);
+		const findings = runSteps(
+			scanElectronText(makeInfo(), [
+				{
+					relativePath: "app.asar/main.js",
+					content: 'new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "bridge.js") } })'
+				},
+				{ relativePath: "app.asar/bridge.js", content: "ipcRenderer.send(channel, data)" }
+			])
+		);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.source).toBe("app.asar/bridge.js");
 	});
@@ -1119,7 +1128,7 @@ describe("scanElectronText runtime API checks", () => {
 			relativePath: `app.asar/preload-${index}.js`,
 			content: 'contextBridge.exposeInMainWorld("api", ipcRenderer)'
 		}));
-		const findings = scanElectronText(makeInfo(), files).filter(
+		const findings = runSteps(scanElectronText(makeInfo(), files)).filter(
 			(finding) => finding.category === "electron-runtime"
 		);
 		expect(findings).toHaveLength(3);
@@ -1135,7 +1144,7 @@ describe("scanElectronText runtime API checks", () => {
 			content: "session.setCertificateVerifyProc((request, callback) => callback(0))"
 		});
 
-		const findings = scanElectronText(makeInfo(), files);
+		const findings = runSteps(scanElectronText(makeInfo(), files));
 		const critical = findings.find(
 			(finding) => finding.severity === "critical" && finding.message.includes("setCertificateVerifyProc")
 		);
@@ -1246,7 +1255,7 @@ describe("scanElectronText command-line switches", () => {
 				content: 'appendSwitch("disable-web-security")'
 			}
 		];
-		expect(scanElectronText(makeInfo(), files)).toEqual([]);
+		expect(runSteps(scanElectronText(makeInfo(), files))).toEqual([]);
 	});
 
 	it("ignores bare switch constants", () => {
@@ -1264,10 +1273,12 @@ describe("scanElectronText command-line switches", () => {
 
 	it("ignores switches and cleartext loads in vendor code", () => {
 		const content = 'app.commandLine.appendSwitch("disable-web-security");' + 'win.loadURL("http://example.com")';
-		const findings = scanElectronText(makeInfo(), [
-			{ relativePath: "app.asar/node_modules/vendor/index.js", content },
-			{ relativePath: "app.asar/main.js", content }
-		]);
+		const findings = runSteps(
+			scanElectronText(makeInfo(), [
+				{ relativePath: "app.asar/node_modules/vendor/index.js", content },
+				{ relativePath: "app.asar/main.js", content }
+			])
+		);
 		expect(findings.map((finding) => [finding.category, finding.source])).toEqual([
 			["electron-switches", "app.asar/main.js"],
 			["electron-cleartext", "app.asar/main.js"]
@@ -1279,7 +1290,7 @@ describe("scanElectronText command-line switches", () => {
 			relativePath: `app.asar/chunk-${i}.js`,
 			content: 'app.commandLine.appendSwitch("disable-web-security")'
 		}));
-		expect(scanElectronText(makeInfo(), files)).toHaveLength(20);
+		expect(runSteps(scanElectronText(makeInfo(), files))).toHaveLength(20);
 	});
 });
 
@@ -1333,16 +1344,18 @@ describe("scanElectronText cleartext loadURL", () => {
 
 	it("skips documentation and test files", () => {
 		expect(
-			scanElectronText(makeInfo(), [
-				{
-					relativePath: "app.asar/docs/example.html",
-					content: 'win.loadURL("http://example.com")'
-				},
-				{
-					relativePath: "app.asar/main.test.js",
-					content: 'win.loadURL("http://example.com")'
-				}
-			])
+			runSteps(
+				scanElectronText(makeInfo(), [
+					{
+						relativePath: "app.asar/docs/example.html",
+						content: 'win.loadURL("http://example.com")'
+					},
+					{
+						relativePath: "app.asar/main.test.js",
+						content: 'win.loadURL("http://example.com")'
+					}
+				])
+			)
 		).toEqual([]);
 	});
 });
@@ -1357,9 +1370,9 @@ describe("scanElectronText webPreferences", () => {
 			"sandbox.js": { data: "sandbox: false" },
 			"webview.js": { data: "'webviewTag': true" }
 		});
-		const files = readAsarTextFiles(parse(filePath), LIMITS);
+		const files = runSteps(readAsarTextFiles(parse(filePath), LIMITS));
 
-		const findings = scanElectronText(makeInfo(), files);
+		const findings = runSteps(scanElectronText(makeInfo(), files));
 		const combos = findings.filter((finding) => finding.severity === "critical");
 		expect(combos).toHaveLength(1);
 		expect(combos[0]?.category).toBe("electron-renderer");
@@ -1395,8 +1408,8 @@ describe("scanElectronText webPreferences", () => {
 				data: `a(); b(); webPreferences: { nodeIntegration: true }`
 			};
 		}
-		const files = readAsarTextFiles(parse(writeFixture("cap.asar", tree)), LIMITS);
-		expect(scanElectronText(makeInfo(), files)).toHaveLength(20);
+		const files = runSteps(readAsarTextFiles(parse(writeFixture("cap.asar", tree)), LIMITS));
+		expect(runSteps(scanElectronText(makeInfo(), files))).toHaveLength(20);
 	});
 
 	it("reports a file once even when the same setting appears twice", () => {
@@ -1406,16 +1419,18 @@ describe("scanElectronText webPreferences", () => {
 				content: "nodeIntegration: true; nodeIntegration: true"
 			}
 		];
-		expect(scanElectronText(makeInfo(), files)).toHaveLength(1);
+		expect(runSteps(scanElectronText(makeInfo(), files))).toHaveLength(1);
 	});
 
 	it("skips a commented first match and reports a later real one", () => {
-		const [finding] = scanElectronText(makeInfo(), [
-			{
-				relativePath: "app.asar/main.js",
-				content: "// nodeIntegration: true\nconst prefs = { nodeIntegration: true }"
-			}
-		]);
+		const [finding] = runSteps(
+			scanElectronText(makeInfo(), [
+				{
+					relativePath: "app.asar/main.js",
+					content: "// nodeIntegration: true\nconst prefs = { nodeIntegration: true }"
+				}
+			])
+		);
 		expect(finding?.severity).toBe("warning");
 		expect(finding?.evidence).toBe("nodeIntegration: true");
 	});
@@ -1427,7 +1442,7 @@ describe("scanElectronText renderer detection", () => {
 		relativePath = "app.asar/main.js",
 		info: ElectronInfo = makeInfo()
 	): SecurityFinding[] {
-		return scanElectronText(info, [{ relativePath, content }]);
+		return runSteps(scanElectronText(info, [{ relativePath, content }]));
 	}
 
 	it("matches minified true and false values", () => {
@@ -1486,10 +1501,12 @@ describe("scanElectronText renderer detection", () => {
 	});
 
 	it("downgrades vendored matches", () => {
-		const findings = scanElectronText(makeInfo(), [
-			{ relativePath: "app.asar/node_modules/sdk/index.js", content: "webSecurity: false" },
-			{ relativePath: "app.asar/main.js", content: "webSecurity: false" }
-		]);
+		const findings = runSteps(
+			scanElectronText(makeInfo(), [
+				{ relativePath: "app.asar/node_modules/sdk/index.js", content: "webSecurity: false" },
+				{ relativePath: "app.asar/main.js", content: "webSecurity: false" }
+			])
+		);
 		const vendor = findings.find((finding) => finding.source?.includes("node_modules"));
 		expect(vendor?.severity).toBe("info");
 		expect(vendor?.vendor).toBe(true);
@@ -1502,12 +1519,14 @@ describe("scanElectronText renderer detection", () => {
 
 	it("treats the app's own package inside node_modules as first-party", () => {
 		const info = makeInfo({ packageJson: { name: "demo", main: "index.js" } });
-		const findings = scanElectronText(info, [
-			{
-				relativePath: "app.asar/node_modules/demo/dist/main.js",
-				content: "webSecurity: false"
-			}
-		]);
+		const findings = runSteps(
+			scanElectronText(info, [
+				{
+					relativePath: "app.asar/node_modules/demo/dist/main.js",
+					content: "webSecurity: false"
+				}
+			])
+		);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.severity).toBe("warning");
 		expect(findings[0]?.vendor).toBeUndefined();
@@ -1518,14 +1537,16 @@ describe("scanElectronText renderer detection", () => {
 			relativePath: `app.asar/node_modules/pkg/file-${index}.js`,
 			content: "webSecurity: false"
 		}));
-		expect(scanElectronText(makeInfo(), files)).toHaveLength(5);
+		expect(runSteps(scanElectronText(makeInfo(), files))).toHaveLength(5);
 	});
 
 	it("reports a cross-file nodeIntegration + contextIsolation combo", () => {
-		const findings = scanElectronText(makeInfo(), [
-			{ relativePath: "app.asar/main.js", content: "nodeIntegration: true" },
-			{ relativePath: "app.asar/window.js", content: "contextIsolation: false" }
-		]);
+		const findings = runSteps(
+			scanElectronText(makeInfo(), [
+				{ relativePath: "app.asar/main.js", content: "nodeIntegration: true" },
+				{ relativePath: "app.asar/window.js", content: "contextIsolation: false" }
+			])
+		);
 		const critical = findings.filter((finding) => finding.severity === "critical");
 		expect(critical).toHaveLength(1);
 		expect(critical[0]?.source).toBe("app.asar/main.js");
@@ -1717,7 +1738,7 @@ describe("scanElectronText content security policy", () => {
 
 	it("dedupes the same file reported twice", () => {
 		const entry = { relativePath: "app.asar/index.html", content: "<script></script>" };
-		expect(scanElectronText(makeInfo(), [entry, entry])).toHaveLength(1);
+		expect(runSteps(scanElectronText(makeInfo(), [entry, entry]))).toHaveLength(1);
 	});
 
 	it("caps findings per category", () => {
@@ -1725,7 +1746,9 @@ describe("scanElectronText content security policy", () => {
 			relativePath: `app.asar/page-${index}.html`,
 			content: "<script></script>"
 		}));
-		const findings = scanElectronText(makeInfo(), files).filter((finding) => finding.category === "electron-csp");
+		const findings = runSteps(scanElectronText(makeInfo(), files)).filter(
+			(finding) => finding.category === "electron-csp"
+		);
 		expect(findings).toHaveLength(20);
 	});
 
@@ -1745,11 +1768,13 @@ describe("scanElectronText content security policy", () => {
 		writeFileSync(path.join(unpackedDir, "unpacked.html"), "<script></script>");
 
 		const archive = parse(filePath);
-		const packed = readAsarTextFiles(archive, LIMITS);
+		const packed = runSteps(readAsarTextFiles(archive, LIMITS));
 		const unpacked = readAsarUnpackedHtmlFiles(archive, LIMITS);
 
 		expect(unpacked).toEqual([{ relativePath: "app.asar.unpacked/unpacked.html", content: "<script></script>" }]);
-		const sources = scanElectronText(makeInfo(), [...packed, ...unpacked]).map((finding) => finding.source);
+		const sources = runSteps(scanElectronText(makeInfo(), [...packed, ...unpacked])).map(
+			(finding) => finding.source
+		);
 		expect(new Set(sources)).toEqual(new Set(["app.asar/index.htm", "app.asar.unpacked/unpacked.html"]));
 	});
 });

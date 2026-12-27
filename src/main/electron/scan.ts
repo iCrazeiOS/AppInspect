@@ -15,6 +15,7 @@ import type { ElectronFuseState, ElectronInfo, SecurityFinding } from "../../sha
 import type { BundleFileEntry } from "../analysis/security";
 import { isScannableFile } from "../analysis/security";
 import { loadSettings } from "../settings";
+import type { Steps } from "../util/steps";
 import type { AsarArchive } from "./asar";
 import { openAsarReader, readAsarFile } from "./asar";
 import { parseElectronMajor } from "./detect";
@@ -751,7 +752,7 @@ export interface AsarScanLimits {
 }
 
 /** Read scannable text files from the archive, bounded by the bundle size settings. */
-export function readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits): BundleFileEntry[] {
+export function* readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits): Steps<BundleFileEntry[]> {
 	const settings = loadSettings();
 	const maxFileSize = limits?.maxFileSize ?? settings.maxFileSizeMB * 1024 * 1024;
 	const maxBundleSize = limits?.maxBundleSize ?? settings.maxBundleSizeMB * 1024 * 1024;
@@ -773,6 +774,7 @@ export function readAsarTextFiles(archive: AsarArchive, limits?: AsarScanLimits)
 			if (record.path.toLowerCase().endsWith(".map")) continue;
 			if (!isScannableFile(path.basename(record.path))) continue;
 
+			yield;
 			const result = reader.read(record.path, maxFileSize);
 			if (!result.ok) continue;
 			const data = result.data.data;
@@ -829,7 +831,7 @@ export function readAsarUnpackedHtmlFiles(archive: AsarArchive, limits?: AsarSca
  * the app's own runtime code lives under `out/` and dependencies would flood the
  * budget. Directory symlinks and symlinked files are not followed.
  */
-export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimits): BundleFileEntry[] {
+export function* readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimits): Steps<BundleFileEntry[]> {
 	const settings = loadSettings();
 	const maxFileSize = limits?.maxFileSize ?? settings.maxFileSizeMB * 1024 * 1024;
 	const maxBundleSize = limits?.maxBundleSize ?? settings.maxBundleSizeMB * 1024 * 1024;
@@ -837,7 +839,7 @@ export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimit
 	const files: BundleFileEntry[] = [];
 	let totalSize = 0;
 
-	const walk = (dir: string): void => {
+	function* walk(dir: string): Steps<void> {
 		if (totalSize >= maxBundleSize) return;
 
 		let entries: fs.Dirent[];
@@ -854,7 +856,7 @@ export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimit
 			const fullPath = path.join(dir, entry.name);
 
 			if (entry.isDirectory()) {
-				if (entry.name !== "node_modules") walk(fullPath);
+				if (entry.name !== "node_modules") yield* walk(fullPath);
 				continue;
 			}
 			// Symlinks are skipped: their targets may live outside the bundle
@@ -862,6 +864,7 @@ export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimit
 			if (entry.name.toLowerCase().endsWith(".map")) continue;
 			if (!isScannableFile(entry.name)) continue;
 
+			yield;
 			try {
 				const stat = fs.statSync(fullPath);
 				if (stat.size === 0 || stat.size > maxFileSize) continue;
@@ -875,9 +878,9 @@ export function readAppDirectoryTextFiles(appDir: string, limits?: AsarScanLimit
 				// Skip unreadable files
 			}
 		}
-	};
+	}
 
-	walk(appDir);
+	yield* walk(appDir);
 	return files;
 }
 
@@ -1019,11 +1022,11 @@ function collectInfoFindings(info: ElectronInfo, push: FindingPush): void {
 	collectVersionFindings(info, push);
 }
 
-function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push: FindingPush): void {
+function* collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push: FindingPush): Steps<void> {
 	// Runtime API findings share the electron-runtime category with
 	// enableRemoteModule, so claim that budget first: certificate trust and
 	// permission findings are higher impact than a retired preference.
-	for (const finding of findRuntimeApiFindings(files)) push(finding);
+	for (const finding of yield* findRuntimeApiFindings(files)) push(finding);
 
 	// ── Renderer configuration ──
 	const electronMajor = parseElectronMajor(info.electronVersion ?? "");
@@ -1035,6 +1038,7 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 	for (const file of files) {
 		const ext = path.extname(file.relativePath).toLowerCase();
 		if (!WEB_PREFERENCE_EXTENSIONS.has(ext)) continue;
+		yield;
 
 		const matches = new Map<string, MatchedCheck>();
 		// Looking for the name first is far quicker than running every pattern on large bundles
@@ -1120,6 +1124,7 @@ function collectTextFindings(info: ElectronInfo, files: BundleFileEntry[], push:
 		// Dependency code ships Chromium defaults for its own test harness; only
 		// the app's own code can decide how this process launches.
 		if (!isFirstParty(file.relativePath, info)) continue;
+		yield;
 
 		const emitSwitches = (severity: SecurityFinding["severity"], message: string, evidence: string): void => {
 			push({
@@ -1193,8 +1198,8 @@ export function scanElectronMetadata(info: ElectronInfo): SecurityFinding[] {
 }
 
 /** Archive text findings: require the extracted scannable files. */
-export function scanElectronText(info: ElectronInfo, files: BundleFileEntry[]): SecurityFinding[] {
+export function* scanElectronText(info: ElectronInfo, files: BundleFileEntry[]): Steps<SecurityFinding[]> {
 	const { findings, push } = createFindingCollector();
-	collectTextFindings(info, files, push);
+	yield* collectTextFindings(info, files, push);
 	return findings;
 }

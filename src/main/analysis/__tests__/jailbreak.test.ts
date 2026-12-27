@@ -1,15 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import type { StringEntry } from "../../../shared/types";
+import { runSteps } from "../../util/steps";
 import { checkJailbreakStrings, checkJailbreakText, findRelatedCalls, isJailbreakSoftware } from "../jailbreak";
 
 const strings = (...values: string[]): StringEntry[] =>
 	values.map((value, i) => ({ value, sectionSource: "__cstring", offset: 16 * (i + 1) }));
-const evidenceOf = (...values: string[]): string | undefined => checkJailbreakStrings(strings(...values))[0]?.evidence;
+const evidenceOf = (...values: string[]): string | undefined =>
+	runSteps(checkJailbreakStrings(strings(...values)))[0]?.evidence;
 
 describe("checkJailbreakStrings", () => {
 	it("puts everything a check looks for in one finding, at the first of them", () => {
 		expect(
-			checkJailbreakStrings(strings("hello", "cydia://package/a", "/Applications/Sileo.app", "/var/jb"))
+			runSteps(checkJailbreakStrings(strings("hello", "cydia://package/a", "/Applications/Sileo.app", "/var/jb")))
 		).toEqual([
 			{
 				severity: "info",
@@ -83,6 +85,6 @@ describe("findRelatedCalls", () => {
 			{ symbol: "_ptrace", caller: "_showHelp" },
 			{ symbol: "_getppid", caller: null }
 		];
-		expect(findRelatedCalls(strings("/var/jb", "Help"), xrefs, calls)).toEqual(["fork()", "sysctl()"]);
+		expect(runSteps(findRelatedCalls(strings("/var/jb", "Help"), xrefs, calls))).toEqual(["fork()", "sysctl()"]);
 	});
 });

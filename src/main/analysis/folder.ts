@@ -16,7 +16,7 @@ import { discoverAppBundle, discoverBinaries, extractIPA } from "../ipa/extracto
 import { isMachOFile } from "../parser/macho";
 import { isStaticLibraryFile, listStaticLibraryMembers } from "../static-library/extractor";
 import { withoutAsar } from "../util/no-asar";
-import { yieldToEventLoop } from "./binary-pipeline";
+import { yieldToEventLoop } from "../util/steps";
 import { extractToCache, getCacheDir } from "./cache";
 import { extractDebToCache, extractStaticLibraryToCache } from "./containers/shared";
 

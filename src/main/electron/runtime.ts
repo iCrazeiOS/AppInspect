@@ -12,6 +12,7 @@ import * as path from "node:path";
 
 import type { SecurityFinding } from "../../shared/types";
 import type { BundleFileEntry } from "../analysis/security";
+import type { Steps } from "../util/steps";
 
 const CATEGORY = "electron-runtime";
 const MAX_EVIDENCE = 160;
@@ -1381,7 +1382,7 @@ const RUNTIME_CHECKS: RuntimeCheck[] = [
 ];
 
 /** Runtime API findings for first-party archive text, ordered by impact. */
-export function findRuntimeApiFindings(files: BundleFileEntry[]): SecurityFinding[] {
+export function* findRuntimeApiFindings(files: BundleFileEntry[]): Steps<SecurityFinding[]> {
 	const preloadPaths = collectPreloadPaths(files);
 	const findings: SecurityFinding[] = [];
 
@@ -1393,6 +1394,7 @@ export function findRuntimeApiFindings(files: BundleFileEntry[]): SecurityFindin
 			if (check.scope === "preload" && !isPreloadFile(file.relativePath, preloadPaths)) {
 				continue;
 			}
+			yield;
 			for (const hit of check.run(file.content)) {
 				if (count >= MAX_FINDINGS_PER_CHECK) break;
 				findings.push({ ...hit, category: CATEGORY, source: file.relativePath });

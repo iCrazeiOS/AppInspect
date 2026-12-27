@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { CPU_TYPE_ARM } from "../../../shared/arch";
 import type { LoadCommandsResult, Section64, Segment64 } from "../../parser/load-commands";
 import type { SymbolEntry } from "../../parser/symbols";
+import { runSteps } from "../../util/steps";
 import { buildSizeBreakdown, classifySymbol } from "../size-breakdown";
 
 // ── Helpers ──
@@ -149,12 +150,14 @@ describe("buildSizeBreakdown", () => {
 	const lc = loadCommands([segment("__TEXT", 0x0, 0x2000, [text])]);
 
 	it("sizes each symbol up to the next range start and reports the remainder", () => {
-		const result = buildSizeBreakdown(
-			lc,
-			[sym("_$s5AlphaA1fyyF", 0x1010), sym("_EVP_new", 0x1040), sym("_imported", 0, "imported")],
-			[],
-			0x2000,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				lc,
+				[sym("_$s5AlphaA1fyyF", 0x1010), sym("_EVP_new", 0x1040), sym("_imported", 0, "imported")],
+				[],
+				0x2000,
+				true
+			)
 		);
 		const byName = Object.fromEntries(result.modules.map((m) => [m.name, m]));
 		expect(byName.Alpha!.size).toBe(0x30);
@@ -168,14 +171,16 @@ describe("buildSizeBreakdown", () => {
 	});
 
 	it("infers unnamed code sandwiched between ranges of the same module", () => {
-		const result = buildSizeBreakdown(
-			lc,
-			[sym("_$s5AlphaA1fyyF", 0x1000), sym("_$s5AlphaA1gyyF", 0x1080), sym("_EVP_new", 0x10c0)],
-			// Function starts with no symbols: two stripped functions between Alpha's,
-			// one between Alpha and OpenSSL (ambiguous, left unattributed)
-			[0x1000n, 0x1020n, 0x1050n, 0x1080n, 0x10a0n, 0x10c0n],
-			0x2000,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				lc,
+				[sym("_$s5AlphaA1fyyF", 0x1000), sym("_$s5AlphaA1gyyF", 0x1080), sym("_EVP_new", 0x10c0)],
+				// Function starts with no symbols: two stripped functions between Alpha's,
+				// one between Alpha and OpenSSL (ambiguous, left unattributed)
+				[0x1000n, 0x1020n, 0x1050n, 0x1080n, 0x10a0n, 0x10c0n],
+				0x2000,
+				true
+			)
 		);
 		const alpha = result.modules.find((m) => m.name === "Alpha")!;
 		expect(alpha.size).toBe(0x20 + 0x60 + 0x20);
@@ -187,12 +192,14 @@ describe("buildSizeBreakdown", () => {
 	it("places symbols by address, ignoring zero-fill sections", () => {
 		const data = section("__data", 0x3000, 0x40);
 		const bss = section("__bss", 0x3040, 0x1000, S_ZEROFILL);
-		const result = buildSizeBreakdown(
-			loadCommands([segment("__DATA", 0x3000, 0x40, [data, bss])]),
-			[sym("_sqlite3_config", 0x3000), sym("_sqlite3_state", 0x3040)],
-			[],
-			0x40,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				loadCommands([segment("__DATA", 0x3000, 0x40, [data, bss])]),
+				[sym("_sqlite3_config", 0x3000), sym("_sqlite3_state", 0x3040)],
+				[],
+				0x40,
+				true
+			)
 		);
 		expect(result.sectionSize).toBe(0x40);
 		expect(result.modules).toEqual([
@@ -203,14 +210,16 @@ describe("buildSizeBreakdown", () => {
 	});
 
 	it("ignores the Thumb bit of 32-bit ARM code addresses", () => {
-		const result = buildSizeBreakdown(
-			lc,
-			// The export trie repeats a symbol-table entry with the Thumb bit set
-			[sym("_EVP_new", 0x1000), sym("_EVP_new", 0x1001), sym("_sqlite3_open", 0x1040)],
-			[0x1001n, 0x1041n],
-			0x2000,
-			false,
-			CPU_TYPE_ARM
+		const result = runSteps(
+			buildSizeBreakdown(
+				lc,
+				// The export trie repeats a symbol-table entry with the Thumb bit set
+				[sym("_EVP_new", 0x1000), sym("_EVP_new", 0x1001), sym("_sqlite3_open", 0x1040)],
+				[0x1001n, 0x1041n],
+				0x2000,
+				false,
+				CPU_TYPE_ARM
+			)
 		);
 		expect(result.modules).toEqual([
 			expect.objectContaining({ name: "SQLite", size: 0xc0, symbolCount: 1 }),
@@ -219,22 +228,24 @@ describe("buildSizeBreakdown", () => {
 	});
 
 	it("splits __LINKEDIT into the blobs its load commands describe", () => {
-		const result = buildSizeBreakdown(
-			loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__LINKEDIT", 0x4000, 0x1000, [])], {
-				symtabInfo: {
-					cmd: 2,
-					cmdsize: 24,
-					symoff: 0,
-					nsyms: 10,
-					stroff: 0,
-					strsize: 0x100
-				},
-				codeSignatureInfo: { offset: 0, size: 0x400 }
-			}),
-			[],
-			[],
-			0x1200,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__LINKEDIT", 0x4000, 0x1000, [])], {
+					symtabInfo: {
+						cmd: 2,
+						cmdsize: 24,
+						symoff: 0,
+						nsyms: 10,
+						stroff: 0,
+						strsize: 0x100
+					},
+					codeSignatureInfo: { offset: 0, size: 0x400 }
+				}),
+				[],
+				[],
+				0x1200,
+				true
+			)
 		);
 		const linkedit = result.segments.find((s) => s.name === "__LINKEDIT")!;
 		expect(linkedit.sections).toEqual([
@@ -252,12 +263,14 @@ describe("buildSizeBreakdown", () => {
 
 	it("accounts for an object file's relocation entries in __LINKEDIT", () => {
 		const relocated = { ...section("__text", 0, 0x100, S_ATTR_PURE_INSTRUCTIONS), nreloc: 12 };
-		const result = buildSizeBreakdown(
-			loadCommands([segment("__TEXT", 0, 0x100, [relocated]), segment("__LINKEDIT", 0, 0x80, [])]),
-			[],
-			[],
-			0x180,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				loadCommands([segment("__TEXT", 0, 0x100, [relocated]), segment("__LINKEDIT", 0, 0x80, [])]),
+				[],
+				[],
+				0x180,
+				true
+			)
 		);
 		const linkedit = result.segments.find((s) => s.name === "__LINKEDIT")!;
 		expect(linkedit.sections).toContainEqual({ name: "Relocations", size: 12 * 8 });
@@ -265,12 +278,14 @@ describe("buildSizeBreakdown", () => {
 
 	it("leaves debug sections out of module attribution", () => {
 		const debugInfo = section("__debug_info", 0x2000, 0x400, S_ATTR_DEBUG);
-		const result = buildSizeBreakdown(
-			loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__DWARF", 0x2000, 0x400, [debugInfo])]),
-			[sym("_$s5Alpha3fooyyF", 0x1000)],
-			[],
-			0x600,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(
+				loadCommands([segment("__TEXT", 0, 0x200, [text]), segment("__DWARF", 0x2000, 0x400, [debugInfo])]),
+				[sym("_$s5Alpha3fooyyF", 0x1000)],
+				[],
+				0x600,
+				true
+			)
 		);
 		expect(result.sectionSize).toBe(0x100);
 		expect(result.segments.find((s) => s.name === "__DWARF")!.sections).toEqual([
@@ -279,12 +294,8 @@ describe("buildSizeBreakdown", () => {
 	});
 
 	it("keeps the largest functions per module, demangled", () => {
-		const result = buildSizeBreakdown(
-			lc,
-			[sym("-[FIRApp small]", 0x1000), sym("-[FIRApp big]", 0x1010)],
-			[],
-			0x2000,
-			true
+		const result = runSteps(
+			buildSizeBreakdown(lc, [sym("-[FIRApp small]", 0x1000), sym("-[FIRApp big]", 0x1010)], [], 0x2000, true)
 		);
 		expect(result.modules[0]!.topFunctions).toEqual([
 			{ name: "-[FIRApp big]", size: 0xf0 },

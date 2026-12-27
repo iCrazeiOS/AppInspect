@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { runSteps } from "../../util/steps";
 import type { Section64, Segment64 } from "../load-commands";
 import { CPU_TYPE_ARM64, CPU_TYPE_ARM64_32, CPU_TYPE_X86_64 } from "../macho";
 import { extractStrings } from "../strings";
@@ -11,8 +12,7 @@ import {
 	decodeSmallString64,
 	SMALL_STRING_CODE_SOURCE,
 	SMALL_STRING_SOURCE,
-	scanSwiftSmallStrings,
-	scanSwiftSmallStringsAsync
+	scanSwiftSmallStrings
 } from "../swift-small-strings";
 
 // ── Fixture Helpers ──────────────────────────────────────────────────
@@ -218,7 +218,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 		const sect = makeSection("__TEXT", "__const", 64, 64);
 		const segments = [textSegment(bufSize, [sect])];
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("synthValue");
 		expect(hits[0]!.offset).toBe(64);
@@ -244,7 +244,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 			makeSegment("__DATA", BASE + 128n, 64n, 128n, 64n, [data])
 		];
 
-		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true).map((h) => h.value);
+		const values = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).map((h) => h.value);
 		expect(values).toContain("dataValue");
 		expect(values).toContain("anotherItem");
 		expect(values).not.toContain("skipThis");
@@ -261,7 +261,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 		};
 		const segments = [textSegment(bufSize, [sect])];
 
-		const values = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true).map((h) => h.value);
+		const values = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).map((h) => h.value);
 		expect(values).toContain("constVal");
 	});
 
@@ -272,7 +272,7 @@ describe("scanSwiftSmallStrings constant sections", () => {
 		const sect = makeSection("__TEXT", "__const", 64, 64);
 		const segments = [textSegment(bufSize, [sect])];
 
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, false)).toHaveLength(0);
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, false))).toHaveLength(0);
 	});
 });
 
@@ -285,7 +285,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const insns = [movz(0, 0x6261, 0, 0), movk(0, 0x6463, 16, 0), movz(1, 0xe400, 48, 1), RET];
 		const { buf, segments, textOffset } = buildArm64Fixture(insns);
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("abcd");
 		expect(hits[0]!.offset).toBe(textOffset);
@@ -297,7 +297,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const insns = [...materialize(0, low), ...materialize(1, high), RET];
 		const { buf, segments } = buildArm64Fixture(insns);
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("syntheticName");
 	});
@@ -307,7 +307,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const insns = [...materialize(0, low), 0x94000000, ...materialize(1, high), RET];
 		const { buf, segments } = buildArm64Fixture(insns);
 
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true))).toHaveLength(0);
 	});
 
 	it("rejects pairs with nonzero padding or bad UTF-8", () => {
@@ -317,7 +317,9 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const badHigh = wordFromBytes(padded.subarray(8, 16));
 
 		const paddedFixture = buildArm64Fixture([...materialize(0, badLow), ...materialize(1, badHigh), RET]);
-		expect(scanSwiftSmallStrings(paddedFixture.buf, paddedFixture.segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
+		expect(
+			runSteps(scanSwiftSmallStrings(paddedFixture.buf, paddedFixture.segments, CPU_TYPE_ARM64, true))
+		).toHaveLength(0);
 
 		const invalid = new Uint8Array(16);
 		invalid[0] = 0xff;
@@ -327,23 +329,23 @@ describe("scanSwiftSmallStrings ARM64", () => {
 			...materialize(1, wordFromBytes(invalid.subarray(8, 16))),
 			RET
 		]);
-		expect(scanSwiftSmallStrings(badUtf8Fixture.buf, badUtf8Fixture.segments, CPU_TYPE_ARM64, true)).toHaveLength(
-			0
-		);
+		expect(
+			runSteps(scanSwiftSmallStrings(badUtf8Fixture.buf, badUtf8Fixture.segments, CPU_TYPE_ARM64, true))
+		).toHaveLength(0);
 	});
 
 	it("does not emit a lone tag half", () => {
 		const [, high] = wordsFor("abcd");
 		const { buf, segments } = buildArm64Fixture([...materialize(1, high), RET]);
 
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true))).toHaveLength(0);
 	});
 
 	it("decodes a non-ASCII sequence", () => {
 		const [low, high] = wordsFor("éàü");
 		const { buf, segments } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high), RET]);
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("éàü");
 	});
@@ -352,7 +354,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 		const [low, high] = wordsFor("abcd");
 		const { buf, segments } = buildArm64Fixture([...materialize(1, high), ...materialize(0, low), RET]);
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("abcd");
 	});
@@ -360,7 +362,7 @@ describe("scanSwiftSmallStrings ARM64", () => {
 	it("understand MOVN (sanity check for opcode decoding)", () => {
 		// A MOVN with all-zero immediate yields all ones; it must not decode as text.
 		const { buf, segments } = buildArm64Fixture([movn(0, 0), movn(1, 0), RET]);
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).toHaveLength(0);
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true))).toHaveLength(0);
 	});
 });
 
@@ -373,7 +375,7 @@ describe("scanSwiftSmallStrings pairing", () => {
 
 	function values(insns: number[]): string[] {
 		const { buf, segments } = buildArm64Fixture(insns);
-		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true).map((h) => h.value);
+		return runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)).map((h) => h.value);
 	}
 
 	const [firstLow, firstHigh] = wordsFor("firstvalue");
@@ -499,7 +501,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			return offset + 1;
 		});
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("abcd");
 		expect(hits[0]!.offset).toBe(textOffset);
@@ -515,7 +517,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			return offset + 1;
 		});
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("abcd");
 	});
@@ -530,7 +532,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			return offset + 1;
 		});
 
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true)).toHaveLength(0);
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true))).toHaveLength(0);
 	});
 
 	/** Strings found in the instructions `bytes`, which may contain 8-byte values. */
@@ -543,7 +545,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			}
 			return offset;
 		});
-		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true).map((h) => h.value);
+		return runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true)).map((h) => h.value);
 	}
 
 	it("follows a condition moved into the tag", () => {
@@ -586,7 +588,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			bytes[offset] = RETQ;
 			return offset + 1;
 		});
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true));
 		expect(hits.map((h) => h.value)).toEqual(["firstvalue"]);
 	});
 
@@ -603,7 +605,7 @@ describe("scanSwiftSmallStrings x86_64", () => {
 			bytes[offset] = RETQ;
 			return offset + 1;
 		});
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_X86_64, true));
 		expect(hits.map((h) => h.value).sort()).toEqual(["firstvalue", "othertext12"]);
 	});
 });
@@ -635,7 +637,7 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 	function values(insns: number[], literal?: Uint8Array): string[] {
 		const { buf, segments, textOffset } = buildArm64Fixture(insns, 64);
 		if (literal) new Uint8Array(buf).set(literal, textOffset + insns.length * 4);
-		return scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false).map((h) => h.value);
+		return runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false)).map((h) => h.value);
 	}
 
 	it("decodes 1 to 10 code units and rejects invalid values", () => {
@@ -660,7 +662,7 @@ describe("scanSwiftSmallStrings arm64_32", () => {
 		new Uint8Array(buf).set(encode32("first"), 68);
 		new Uint8Array(buf).set(encode32("tencharstr"), 80);
 		const segments = [textSegment(256, [makeSection("__DATA", "__const", 64, 64)])];
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64_32, false));
 		expect(hits.map((h) => [h.value, h.offset])).toEqual([
 			["first", 68],
 			["tencharstr", 80]
@@ -738,7 +740,9 @@ describe("scanSwiftSmallStrings with function starts", () => {
 		const insns = [...materialize(0, low), ...materialize(1, high), RET];
 		const { buf, segments, textOffset } = buildArm64Fixture(insns);
 
-		expect(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, [BASE + BigInt(textOffset)])).toHaveLength(0);
+		expect(
+			runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, [BASE + BigInt(textOffset)]))
+		).toHaveLength(0);
 	});
 
 	it("keeps an inline caller whose callee builds a tag", () => {
@@ -749,7 +753,7 @@ describe("scanSwiftSmallStrings with function starts", () => {
 		withSwiftSection(segments, textOffset + insns.length * 4, 4);
 		const starts = [BASE + BigInt(textOffset), BASE + BigInt(textOffset + 8)];
 
-		const hits = scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, starts);
+		const hits = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, starts));
 		expect(hits).toHaveLength(1);
 		expect(hits[0]!.value).toBe("abcd");
 		expect(hits[0]!.offset).toBe(textOffset + 8);
@@ -759,60 +763,26 @@ describe("scanSwiftSmallStrings with function starts", () => {
 
 // ── Async scan ───────────────────────────────────────────────────────
 
-describe("scanSwiftSmallStringsAsync", () => {
-	it("matches the sync scan for constant sections and code", async () => {
-		const constBuf = new ArrayBuffer(512);
-		new Uint8Array(constBuf).set(encodeSmallString("synthValue"), 64);
-		const constSegs = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
-		expect(await scanSwiftSmallStringsAsync(constBuf, constSegs, CPU_TYPE_ARM64, true)).toEqual(
-			scanSwiftSmallStrings(constBuf, constSegs, CPU_TYPE_ARM64, true)
-		);
-
-		const [low, high] = wordsFor("syntheticName");
-		const { buf, segments, textOffset } = buildArm64Fixture([...materialize(0, low), ...materialize(1, high), RET]);
-		expect(await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true)).toEqual(
-			scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)
-		);
-
-		segments[0]!.sections.push(makeSection("__TEXT", "__swift5_typeref", textOffset + 16, 4));
-		const starts = [BASE + BigInt(textOffset)];
-		expect(await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, starts)).toEqual(
-			scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true, starts)
-		);
-	});
-
-	it("yields while scanning long code and stops when asked", async () => {
+describe("scanSwiftSmallStrings in steps", () => {
+	it("can be interrupted while scanning long code", () => {
 		const { buf, segments } = buildArm64Fixture(Array(5000).fill(RET));
-		let stopCalls = 0;
-		const hits = await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, [], {
-			budgetMs: 0,
-			shouldStop: () => ++stopCalls > 2
-		});
-		expect(hits).toBeNull();
-		expect(stopCalls).toBe(3);
+		const steps = [...scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true)];
+		expect(steps.length).toBeGreaterThan(3);
 	});
 
-	it("stops before scanning when already cancelled", async () => {
-		const buf = new ArrayBuffer(512);
-		const segments = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
-		expect(
-			await scanSwiftSmallStringsAsync(buf, segments, CPU_TYPE_ARM64, true, [], { shouldStop: () => true })
-		).toBeNull();
-	});
-
-	it("reports progress and deltas that add up to the hits found", async () => {
+	it("reports progress and deltas that add up to the hits found", () => {
 		const constBuf = new ArrayBuffer(512);
 		new Uint8Array(constBuf).set(encodeSmallString("progressValue"), 64);
 		const constSegs = [textSegment(512, [makeSection("__TEXT", "__const", 64, 64)])];
 		const updates: { percent: number; hits: string[] }[] = [];
-		const hits = await scanSwiftSmallStringsAsync(constBuf, constSegs, CPU_TYPE_ARM64, true, [], {
-			budgetMs: 0,
-			onProgress: (percent, found) => updates.push({ percent, hits: found.map((hit) => hit.value) })
-		});
-		expect(hits).not.toBeNull();
-		expect(updates.length).toBeGreaterThan(0);
+		const hits = runSteps(
+			scanSwiftSmallStrings(constBuf, constSegs, CPU_TYPE_ARM64, true, [], (percent, found) =>
+				updates.push({ percent, hits: found.map((hit) => hit.value) })
+			)
+		);
 		expect(updates.at(-1)!.percent).toBe(100);
-		expect(updates.flatMap((update) => update.hits)).toEqual(hits!.map((hit) => hit.value));
+		expect(updates.flatMap((update) => update.hits)).toEqual(["progressValue"]);
+		expect(hits.map((hit) => hit.value)).toEqual(["progressValue"]);
 	});
 });
 
@@ -832,7 +802,8 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 128, 32);
 		const segments = [textSegment(bufSize, [cstring, constSection])];
 
-		const entries = extractStrings(buf, segments, new Map(), true);
+		const small = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
+		const entries = runSteps(extractStrings(buf, segments, new Map(), true, true, small));
 		const byValue = new Map(entries.map((e) => [e.value, e]));
 
 		expect(byValue.get("cstringValue")?.sources).toEqual(["__cstring"]);
@@ -852,7 +823,8 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 128, 32);
 		const segments = [textSegment(bufSize, [cstring, constSection])];
 
-		const entries = extractStrings(buf, segments, new Map(), true);
+		const small = runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, true));
+		const entries = runSteps(extractStrings(buf, segments, new Map(), true, true, small));
 		const matches = entries.filter((e) => e.value === "sharedValue");
 
 		expect(matches).toHaveLength(1);
@@ -868,9 +840,6 @@ describe("extractStrings with Swift small strings", () => {
 		const constSection = makeSection("__TEXT", "__const", 64, 32);
 		const segments = [textSegment(bufSize, [constSection])];
 
-		const result = extractStrings(buf, segments, new Map(), true, false, {
-			cputype: CPU_TYPE_ARM64
-		});
-		expect(result.map((e) => e.value)).not.toContain("hidden");
+		expect(runSteps(scanSwiftSmallStrings(buf, segments, CPU_TYPE_ARM64, false))).toEqual([]);
 	});
 });

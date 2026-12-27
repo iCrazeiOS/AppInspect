@@ -18,6 +18,7 @@ import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { demangleSwiftSymbol } from "../parser/swift-demangle";
 import type { SymbolEntry } from "../parser/symbols";
 import { formatFunctionName } from "../parser/xrefs";
+import type { Steps } from "../util/steps";
 
 const SECTION_TYPE_MASK = 0xff;
 /** S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL — occupy no file bytes */
@@ -392,7 +393,7 @@ interface ModuleAccumulator {
 	functions: { raw: string; size: number }[];
 }
 
-export function buildSizeBreakdown(
+export function* buildSizeBreakdown(
 	lc: LoadCommandsResult,
 	symbols: SymbolEntry[],
 	functionStarts: bigint[],
@@ -400,7 +401,7 @@ export function buildSizeBreakdown(
 	is64Bit: boolean,
 	cputype?: number,
 	onProgress?: (percent: number) => void
-): SizeBreakdown {
+): Steps<SizeBreakdown> {
 	// On 32-bit ARM the low bit of a function start, export or method address marks Thumb code
 	const codeAddress = (addr: bigint): bigint => (cputype === CPU_TYPE_ARM ? addr & ~1n : addr);
 	const sections = lc.segments
@@ -426,12 +427,10 @@ export function buildSizeBreakdown(
 	// Range starts per section, preferring informative names when several
 	// symbols share an address
 	const startsBySection = new Map<number, Map<bigint, string>>();
-	for (let si = 0; si < symbols.length; si++) {
-		if ((si & 0xff) === 0) onProgress?.((si / symbols.length) * 25);
-		const sym = symbols[si]!;
-		if (sym.type === "imported") continue;
+	const addStart = (sym: SymbolEntry): void => {
+		if (sym.type === "imported") return;
 		const index = sectionAt(sym.address);
-		if (index < 0) continue;
+		if (index < 0) return;
 		let starts = startsBySection.get(index);
 		if (!starts) {
 			starts = new Map();
@@ -442,6 +441,13 @@ export function buildSizeBreakdown(
 		if (existing === undefined || (!classifySymbol(existing) && classifySymbol(sym.name))) {
 			starts.set(address, sym.name);
 		}
+	};
+	for (let si = 0; si < symbols.length; si++) {
+		if ((si & 0xff) === 0) {
+			onProgress?.((si / symbols.length) * 25);
+			yield;
+		}
+		addStart(symbols[si]!);
 	}
 
 	const modules = new Map<string, ModuleAccumulator>();
@@ -489,15 +495,13 @@ export function buildSizeBreakdown(
 
 		let previous: ModuleAccumulator | null = null;
 		let pendingUnnamed = 0;
-		for (let j = 0; j < addrs.length; j++) {
-			if ((j & 0xff) === 0) onProgress?.(25 + ((i + j / addrs.length) / sections.length) * 75);
-			const addr = addrs[j]!;
-			const bytes = Number((addrs[j + 1] ?? end) - addr);
+		const attributeRange = (addr: bigint, next: bigint): void => {
+			const bytes = Number(next - addr);
 			const raw = starts.get(addr)!;
 			const key = classifySymbol(raw);
 			if (!key) {
 				pendingUnnamed += bytes;
-				continue;
+				return;
 			}
 			const acc = moduleFor(key);
 			if (previous === acc && pendingUnnamed > 0) {
@@ -511,24 +515,35 @@ export function buildSizeBreakdown(
 			// Only code ranges are bounded by function starts; a data symbol's
 			// range runs over whatever unnamed data follows it, so it isn't listed
 			if (isCode) acc.functions.push({ raw, size: bytes });
+		};
+		for (let j = 0; j < addrs.length; j++) {
+			if ((j & 0xff) === 0) {
+				onProgress?.(25 + ((i + j / addrs.length) / sections.length) * 75);
+				yield;
+			}
+			attributeRange(addrs[j]!, addrs[j + 1] ?? end);
 		}
 	}
 
-	const result: SizeModule[] = [...modules.values()].map((acc) => ({
-		name: acc.key.name,
-		kind: acc.key.kind,
-		size: acc.size,
-		codeSize: acc.codeSize,
-		inferredSize: acc.inferredSize,
-		symbolCount: acc.symbolCount,
-		topFunctions: acc.functions
-			.sort((a, b) => b.size - a.size)
-			.slice(0, TOP_SYMBOL_COUNT)
-			.map((s) => ({
-				name: demangleSwiftSymbol(s.raw) ?? formatFunctionName(s.raw),
-				size: s.size
-			}))
-	}));
+	const result: SizeModule[] = [];
+	for (const acc of modules.values()) {
+		result.push({
+			name: acc.key.name,
+			kind: acc.key.kind,
+			size: acc.size,
+			codeSize: acc.codeSize,
+			inferredSize: acc.inferredSize,
+			symbolCount: acc.symbolCount,
+			topFunctions: acc.functions
+				.sort((a, b) => b.size - a.size)
+				.slice(0, TOP_SYMBOL_COUNT)
+				.map((s) => ({
+					name: demangleSwiftSymbol(s.raw) ?? formatFunctionName(s.raw),
+					size: s.size
+				}))
+		});
+		yield;
+	}
 
 	const unattributed = sectionSize - attributedSize;
 	if (unattributed > 0) {

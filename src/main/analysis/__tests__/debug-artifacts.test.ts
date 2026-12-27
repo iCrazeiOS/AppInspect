@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { StringEntry } from "../../../shared/types";
+import { runSteps } from "../../util/steps";
 import { checkDebugArtifacts, findBundleDebugArtifacts } from "../debug-artifacts";
 
 // ── Helpers ──
@@ -26,7 +27,7 @@ function params(overrides: Partial<Parameters<typeof checkDebugArtifacts>[0]> = 
 
 describe("checkDebugArtifacts", () => {
 	it("warns on a DWARF segment", () => {
-		const findings = checkDebugArtifacts(params({ segmentNames: ["__DWARF"] }));
+		const findings = runSteps(checkDebugArtifacts(params({ segmentNames: ["__DWARF"] })));
 		expect(findings).toHaveLength(1);
 		expect(findings[0]!.severity).toBe("warning");
 		expect(findings[0]!.category).toBe("debug-artifacts");
@@ -35,19 +36,19 @@ describe("checkDebugArtifacts", () => {
 	});
 
 	it("expects DWARF in an object file", () => {
-		const [finding] = checkDebugArtifacts(params({ segmentNames: ["__DWARF"], isObjectFile: true }));
+		const [finding] = runSteps(checkDebugArtifacts(params({ segmentNames: ["__DWARF"], isObjectFile: true })));
 		expect(finding!.severity).toBe("info");
 	});
 
 	it("warns on DWARF debug sections", () => {
-		const findings = checkDebugArtifacts(params({ sectionNames: ["__debug_info"] }));
+		const findings = runSteps(checkDebugArtifacts(params({ sectionNames: ["__debug_info"] })));
 		expect(findings).toHaveLength(1);
 		expect(findings[0]!.severity).toBe("warning");
 		expect(findings[0]!.evidence).toContain("__debug_info");
 	});
 
 	it("reports retained STABS symbols as info", () => {
-		const findings = checkDebugArtifacts(params({ debugSymbolCount: 3 }));
+		const findings = runSteps(checkDebugArtifacts(params({ debugSymbolCount: 3 })));
 		expect(findings).toHaveLength(1);
 		expect(findings[0]!.severity).toBe("info");
 		expect(findings[0]!.category).toBe("debug-artifacts");
@@ -59,31 +60,35 @@ describe("checkDebugArtifacts", () => {
 		// Must supply realistic-but-benign input: an all-empty fixture would pass
 		// against any implementation that returned [] unconditionally.
 		expect(
-			checkDebugArtifacts(
-				params({
-					segmentNames: ["__TEXT", "__DATA", "__LINKEDIT"],
-					sectionNames: ["__text", "__cstring", "__const", "__objc_methname"],
-					strings: [
-						makeStr("LoginViewController"),
-						makeStr("https://api.example.com/v1/users"),
-						makeStr("/System/Library/Frameworks/UIKit.framework/UIKit"),
-						makeStr("Failed to load view")
-					]
-				})
+			runSteps(
+				checkDebugArtifacts(
+					params({
+						segmentNames: ["__TEXT", "__DATA", "__LINKEDIT"],
+						sectionNames: ["__text", "__cstring", "__const", "__objc_methname"],
+						strings: [
+							makeStr("LoginViewController"),
+							makeStr("https://api.example.com/v1/users"),
+							makeStr("/System/Library/Frameworks/UIKit.framework/UIKit"),
+							makeStr("Failed to load view")
+						]
+					})
+				)
 			)
 		).toEqual([]);
 	});
 
 	it("flags developer source paths but not system paths or URLs", () => {
-		const findings = checkDebugArtifacts(
-			params({
-				strings: [
-					makeStr("/Users/alice/dev/app/Sources/Login.swift", 0x40),
-					makeStr("/usr/lib/libSystem.dylib"),
-					makeStr("https://example.com/a/b"),
-					makeStr("a/b/c")
-				]
-			})
+		const findings = runSteps(
+			checkDebugArtifacts(
+				params({
+					strings: [
+						makeStr("/Users/alice/dev/app/Sources/Login.swift", 0x40),
+						makeStr("/usr/lib/libSystem.dylib"),
+						makeStr("https://example.com/a/b"),
+						makeStr("a/b/c")
+					]
+				})
+			)
 		);
 		const paths = findings.filter((f) => f.category === "leaked-source-path");
 		expect(paths).toHaveLength(1);
@@ -93,11 +98,11 @@ describe("checkDebugArtifacts", () => {
 	});
 
 	it("ignores paths within a module, which Swift embeds in every assertion", () => {
-		expect(checkDebugArtifacts(params({ strings: [makeStr("Login/LoginView.swift")] }))).toEqual([]);
+		expect(runSteps(checkDebugArtifacts(params({ strings: [makeStr("Login/LoginView.swift")] })))).toEqual([]);
 	});
 
 	it("does not flag system headers matched by the source-extension heuristic", () => {
-		const findings = checkDebugArtifacts(params({ strings: [makeStr("/usr/include/stdio.h")] }));
+		const findings = runSteps(checkDebugArtifacts(params({ strings: [makeStr("/usr/include/stdio.h")] })));
 		expect(findings.filter((f) => f.category === "leaked-source-path")).toHaveLength(0);
 	});
 
@@ -108,7 +113,7 @@ describe("checkDebugArtifacts", () => {
 			makeStr("/Users/alice/app/A.swift", 0x30),
 			makeStr("error at /opt/build/kit/C.m:12", 0x40)
 		];
-		const paths = checkDebugArtifacts(params({ strings }));
+		const paths = runSteps(checkDebugArtifacts(params({ strings })));
 		expect(paths.map(({ evidence, location }) => [evidence, location])).toEqual([
 			["2 paths in /Users/alice, such as /Users/alice/app/A.swift", "offset=0x10"],
 			["/opt/build/kit/C.m", "offset=0x40"]
@@ -146,7 +151,7 @@ describe("findBundleDebugArtifacts", () => {
 				"data.map": "{}"
 			},
 			(root) => {
-				const findings = findBundleDebugArtifacts(root);
+				const findings = runSteps(findBundleDebugArtifacts(root));
 				const bySource = new Map(findings.map((finding) => [finding.source, finding]));
 				expect([...bySource.keys()].sort()).toEqual([
 					"UPPER.JS.MAP",
@@ -180,7 +185,9 @@ describe("findBundleDebugArtifacts", () => {
 		}
 
 		makeBundle(files, (root) => {
-			const maps = findBundleDebugArtifacts(root).filter((finding) => finding.category === "source-map");
+			const maps = runSteps(findBundleDebugArtifacts(root)).filter(
+				(finding) => finding.category === "source-map"
+			);
 			const vendor = maps.filter((finding) => finding.vendor);
 			expect(vendor).toHaveLength(5);
 			expect(vendor[0]?.severity).toBe("warning");
@@ -200,7 +207,7 @@ describe("findBundleDebugArtifacts", () => {
 		makeBundle(files, (root) => {
 			// A filesystem that returns `vendor` first would let the dSYM findings
 			// fill the 25-finding cap before the app's own map is reached.
-			const findings = findBundleDebugArtifacts(root);
+			const findings = runSteps(findBundleDebugArtifacts(root));
 			expect(findings).toHaveLength(25);
 			const maps = findings.filter((finding) => finding.category === "source-map");
 			expect(maps.map((finding) => finding.source)).toEqual(["zz-app/app.js.map"]);
@@ -209,7 +216,7 @@ describe("findBundleDebugArtifacts", () => {
 
 	it("expects module interfaces in an XCFramework", () => {
 		makeBundle({ "Kit.xcframework/Kit.swiftinterface": "", "Kit.xcframework/main.js.map": "{}" }, (root) => {
-			const findings = findBundleDebugArtifacts(path.join(root, "Kit.xcframework"));
+			const findings = runSteps(findBundleDebugArtifacts(path.join(root, "Kit.xcframework")));
 			expect(findings.map((f) => f.source)).toEqual(["main.js.map"]);
 		});
 	});
@@ -225,7 +232,7 @@ describe("findBundleDebugArtifacts", () => {
 			fs.writeFileSync(path.join(root, "main.js.map"), "{}");
 			fs.writeFileSync(path.join(root, "Foo.swiftinterface"), "// swift");
 
-			const findings = findBundleDebugArtifacts(root);
+			const findings = runSteps(findBundleDebugArtifacts(root));
 			expect(findings).toHaveLength(3);
 
 			const sourceMap = findings.find((f) => f.category === "source-map");

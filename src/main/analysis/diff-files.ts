@@ -11,7 +11,7 @@ import type { DiffItem } from "../../shared/diff";
 import type { FileEntry } from "../../shared/types";
 import type { AsarArchive } from "../electron/asar";
 import { withoutAsar } from "../util/no-asar";
-import { yieldToEventLoop } from "./binary-pipeline";
+import { yieldToEventLoop } from "../util/steps";
 import { bundleRelativePath } from "./containers/shared";
 
 const CHUNK_SIZE = 1024 * 1024;

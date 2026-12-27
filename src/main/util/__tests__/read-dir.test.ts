@@ -6,6 +6,7 @@ import { extractLocalisationStrings, scanBundleFiles } from "../../analysis/bund
 import { findBundleDebugArtifacts } from "../../analysis/debug-artifacts";
 import { buildFileTree } from "../../analysis/file-tree";
 import { cachedListDir } from "../read-dir";
+import { runSteps } from "../steps";
 
 describe("cachedListDir", () => {
 	it("reads each directory once without changing what the walks of a bundle find", () => {
@@ -25,9 +26,10 @@ describe("cachedListDir", () => {
 		const readdir = spyOn(fs, "readdirSync");
 		try {
 			const walks = [
-				(list?: ReturnType<typeof cachedListDir>) => scanBundleFiles(root, undefined, list),
-				(list?: ReturnType<typeof cachedListDir>) => findBundleDebugArtifacts(root, list),
-				(list?: ReturnType<typeof cachedListDir>) => extractLocalisationStrings(root, undefined, list),
+				(list?: ReturnType<typeof cachedListDir>) => runSteps(scanBundleFiles(root, undefined, list)),
+				(list?: ReturnType<typeof cachedListDir>) => runSteps(findBundleDebugArtifacts(root, list)),
+				(list?: ReturnType<typeof cachedListDir>) =>
+					runSteps(extractLocalisationStrings(root, undefined, list)),
 				(list?: ReturnType<typeof cachedListDir>) => buildFileTree(root, list)
 			];
 			const separate = walks.map((walk) => walk());

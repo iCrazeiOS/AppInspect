@@ -15,7 +15,8 @@ import { type DEBExtractionResult, extractDEB } from "../../deb/extractor";
 import type { BinaryInfo } from "../../ipa/extractor";
 import { loadSettings } from "../../settings";
 import { extractStaticLibrary } from "../../static-library/extractor";
-import { analyseBinaryFileWithDeferred, type ScanOptions, yieldToEventLoop } from "../binary-pipeline";
+import { yieldToEventLoop } from "../../util/steps";
+import { analyseBinaryFileWithDeferred, type ScanOptions } from "../binary-pipeline";
 import { extractToCache, getCacheDir } from "../cache";
 import { type ProgressCallback, scaleProgress } from "../progress";
 

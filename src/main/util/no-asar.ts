@@ -8,6 +8,8 @@
  * flag only matters when it is made.
  */
 
+import type { Steps } from "./steps";
+
 interface ProcessWithNoAsar {
 	noAsar: boolean;
 }
@@ -20,5 +22,14 @@ export function withoutAsar<T>(fn: () => T): T {
 		return fn();
 	} finally {
 		proc.noAsar = previous;
+	}
+}
+
+/** `withoutAsar` for a computation in steps, leaving ASAR support as it is between them. */
+export function* withoutAsarInSteps<T>(steps: Steps<T>): Steps<T> {
+	for (;;) {
+		const step = withoutAsar(() => steps.next());
+		if (step.done) return step.value;
+		yield;
 	}
 }

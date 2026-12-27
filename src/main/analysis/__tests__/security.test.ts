@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { MH_DYLIB, MH_EXECUTE, MH_OBJECT, MH_PIE } from "../../../shared/macho";
 import type { SecurityFinding, StringEntry, SymbolEntry } from "../../../shared/types";
+import { runSteps } from "../../util/steps";
 import {
 	dedupeAndCapFindings,
 	getBinaryHardening,
@@ -43,10 +44,12 @@ describe("Security Scan Engine", () => {
 	// ── Credential patterns ──
 
 	it("detects AWS access keys", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("key=AKIA1234567890ABCDEF")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("key=AKIA1234567890ABCDEF")]
+				})
+			)
 		);
 		const critical = findings.filter((f) => f.severity === "critical" && f.category === "credential-leak");
 		expect(critical.length).toBeGreaterThanOrEqual(1);
@@ -54,10 +57,12 @@ describe("Security Scan Engine", () => {
 	});
 
 	it("detects MongoDB connection URIs", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("mongodb://user:pass@host/db")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("mongodb://user:pass@host/db")]
+				})
+			)
 		);
 		const critical = findings.filter((f) => f.severity === "critical" && f.category === "credential-leak");
 		// Should match both MongoDB URI and URL-with-credentials patterns
@@ -66,29 +71,35 @@ describe("Security Scan Engine", () => {
 	});
 
 	it("detects PostgreSQL URIs", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("postgresql://admin:secret@db.host:5432/mydb")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("postgresql://admin:secret@db.host:5432/mydb")]
+				})
+			)
 		);
 		const dbFindings = findings.filter((f) => f.severity === "critical" && f.evidence.includes("postgresql"));
 		expect(dbFindings.length).toBeGreaterThanOrEqual(1);
 	});
 
 	it("does not report a lone private key header", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("-----BEGIN RSA PRIVATE KEY-----")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("-----BEGIN RSA PRIVATE KEY-----")]
+				})
+			)
 		);
 		expect(findings.filter((f) => f.evidence.includes("PRIVATE KEY"))).toEqual([]);
 	});
 
 	it("detects Slack tokens", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("xoxb-1234-5678-abcdef")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("xoxb-1234-5678-abcdef")]
+				})
+			)
 		);
 		expect(findings.some((f) => f.severity === "critical" && f.evidence.includes("xoxb-"))).toBe(true);
 	});
@@ -98,17 +109,17 @@ describe("Security Scan Engine", () => {
 	// baseParams() already defaults to headerFlags: MH_PIE, so every other test in
 	// this file exercises the PIE-set branch. Only the negative case needs stating.
 	it("skips link-time hardening checks for object files", () => {
-		const findings = runSecurityScan(baseParams({ headerFlags: 0, fileType: MH_OBJECT }));
+		const findings = runSteps(runSecurityScan(baseParams({ headerFlags: 0, fileType: MH_OBJECT })));
 		expect(findings.filter((f) => f.category === "binary-hardening")).toEqual([]);
 	});
 
 	it("does not report PIE when MH_PIE flag is set", () => {
-		const findings = runSecurityScan(baseParams({ headerFlags: MH_PIE }));
+		const findings = runSteps(runSecurityScan(baseParams({ headerFlags: MH_PIE })));
 		expect(findings.find((f) => f.message.includes("PIE"))).toBeUndefined();
 	});
 
 	it("reports missing PIE as warning", () => {
-		const findings = runSecurityScan(baseParams({ headerFlags: 0 }));
+		const findings = runSteps(runSecurityScan(baseParams({ headerFlags: 0 })));
 		const pie = findings.find((f) => f.message.includes("PIE"));
 		expect(pie).toBeDefined();
 		expect(pie!.severity).toBe("warning");
@@ -119,7 +130,7 @@ describe("Security Scan Engine", () => {
 		const MH_BUNDLE = 8;
 		for (const fileType of [MH_DYLIB, MH_BUNDLE]) {
 			const params = baseParams({ headerFlags: 0, fileType });
-			expect(runSecurityScan(params).filter((f) => f.message.includes("PIE"))).toEqual([]);
+			expect(runSteps(runSecurityScan(params)).filter((f) => f.message.includes("PIE"))).toEqual([]);
 			expect(getBinaryHardening(params).pie).toBeNull();
 		}
 	});
@@ -144,7 +155,7 @@ describe("Security Scan Engine", () => {
 			const params = baseParams({ symbols: names.map((name) => makeSym(name)) });
 			return {
 				status: getBinaryHardening(params).stackCanaries,
-				evidence: runSecurityScan(params).find((f) => f.message.includes("Stack canaries"))?.evidence
+				evidence: runSteps(runSecurityScan(params)).find((f) => f.message.includes("Stack canaries"))?.evidence
 			};
 		};
 		expect(canary("_strcpy", "_sprintf")).toEqual({ status: false, evidence: "_strcpy, _sprintf" });
@@ -155,7 +166,7 @@ describe("Security Scan Engine", () => {
 	// ── Insecure APIs ──
 
 	const functionFindings = (platform: number, ...names: string[]) =>
-		runSecurityScan(baseParams({ platform, symbols: names.map((name) => makeSym(name)) }))
+		runSteps(runSecurityScan(baseParams({ platform, symbols: names.map((name) => makeSym(name)) })))
 			.filter((f) => f.category !== "binary-hardening")
 			.map(({ severity, category, evidence }) => ({ severity, category, evidence }));
 	const MACOS = 1;
@@ -187,15 +198,17 @@ describe("Security Scan Engine", () => {
 	// ── No false positives ──
 
 	it("does not flag common English words", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [
-					makeStr("application"),
-					makeStr("password-reset-flow"),
-					makeStr("the system is running"),
-					makeStr("substring copy complete")
-				]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [
+						makeStr("application"),
+						makeStr("password-reset-flow"),
+						makeStr("the system is running"),
+						makeStr("substring copy complete")
+					]
+				})
+			)
 		);
 		const critical = findings.filter((f) => f.severity === "critical");
 		expect(critical.length).toBe(0);
@@ -229,33 +242,37 @@ describe("Security Scan Engine", () => {
 	});
 
 	it("emits no binary-hardening findings for a fully hardened binary", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				symbols: [makeSym("_objc_release"), makeSym("___stack_chk_guard")],
-				sectionNames: ["__objc_classlist"],
-				encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					symbols: [makeSym("_objc_release"), makeSym("___stack_chk_guard")],
+					sectionNames: ["__objc_classlist"],
+					encryption: { cryptoff: 0, cryptsize: 0, cryptid: 0 }
+				})
+			)
 		);
 		expect(findings.filter((f) => f.category === "binary-hardening")).toHaveLength(0);
 	});
 
 	it("names the folder and the libraries that could be hijacked", () => {
 		const hijackableLibraries = [{ directory: "/opt/kit", libraries: ["@rpath/A.dylib", "@rpath/B.dylib"] }];
-		const [finding] = runSecurityScan(baseParams({ hijackableLibraries }));
+		const [finding] = runSteps(runSecurityScan(baseParams({ hijackableLibraries })));
 		expect(finding).toMatchObject({ severity: "warning", evidence: "/opt/kit: @rpath/A.dylib, @rpath/B.dylib" });
 	});
 
 	it("does not report missing PIE on iOS, which requires it", () => {
-		expect(runSecurityScan(baseParams({ headerFlags: 0, platform: IOS }))).toEqual([]);
+		expect(runSteps(runSecurityScan(baseParams({ headerFlags: 0, platform: IOS })))).toEqual([]);
 	});
 
 	// ── Google/Firebase key severity ──
 
 	it("reports Google/Firebase API key as warning not critical", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("AIzaSyA1234567890abcdefghijklmnopqrstuv")]
-			})
+		const findings = runSteps(
+			runSecurityScan(
+				baseParams({
+					strings: [makeStr("AIzaSyA1234567890abcdefghijklmnopqrstuv")]
+				})
+			)
 		);
 		const google = findings.filter((f) => f.category === "credential-leak" && f.evidence.includes("AIza"));
 		expect(google.length).toBeGreaterThanOrEqual(1);
@@ -307,7 +324,7 @@ function jwt(payload: object): string {
 }
 
 function credentialFindings(strings: string[]): SecurityFinding[] {
-	return runSecurityScan(baseParams({ strings: strings.map((s) => makeStr(s)) })).filter(
+	return runSteps(runSecurityScan(baseParams({ strings: strings.map((s) => makeStr(s)) }))).filter(
 		(f) => f.category === "credential-leak"
 	);
 }
@@ -414,9 +431,11 @@ describe("assignments whose value a specific pattern recognises", () => {
 		expect(summary(`secretKey = '${key}'`)).toEqual([warning]);
 		expect(summary(`password = "${key}"`)).toEqual([warning]);
 		expect(
-			scanBundleFileContents([
-				{ relativePath: "GoogleService-Info.plist", content: `{\n"API_KEY": "${key}"\n}` }
-			]).map((f) => f.severity)
+			runSteps(
+				scanBundleFileContents([
+					{ relativePath: "GoogleService-Info.plist", content: `{\n"API_KEY": "${key}"\n}` }
+				])
+			).map((f) => f.severity)
 		).toEqual(["warning"]);
 		// AWS is matched before the assignment patterns, Google after them
 		expect(summary('apiKey: "AKIAQ3EGR7TB5XWZ2LMN"').map(([, message]) => message)).toEqual([
@@ -564,7 +583,7 @@ describe("PEM variants", () => {
 			fill(64),
 			"-----END RSA PRIVATE KEY-----"
 		].join("\n");
-		const findings = scanBundleFileContents([{ relativePath: "app/key.js", content }]).filter((f) =>
+		const findings = runSteps(scanBundleFileContents([{ relativePath: "app/key.js", content }])).filter((f) =>
 			f.message.includes("full PEM block")
 		);
 		expect(findings).toHaveLength(1);
@@ -584,7 +603,7 @@ describe("PEM variants", () => {
 			JSON.stringify(JSON.stringify({ private_key: lines.join("\r\n") })),
 			`KEY=${lines.join("")}`
 		]) {
-			const findings = scanBundleFileContents([{ relativePath: "key.json", content }]).filter(isPem);
+			const findings = runSteps(scanBundleFileContents([{ relativePath: "key.json", content }])).filter(isPem);
 			expect(findings, content).toHaveLength(1);
 			expect(findings[0]!.evidence).toContain("2 base64 lines");
 		}
@@ -598,7 +617,7 @@ describe("PEM variants", () => {
 			[...rsa, fill(64), fill(64), "-----END RSA PRIVATE KEY-----"]
 		]) {
 			for (const content of [lines.join("\n"), JSON.stringify({ key: lines.join("\n") })]) {
-				const findings = scanBundleFileContents([{ relativePath: "key.json", content }]);
+				const findings = runSteps(scanBundleFileContents([{ relativePath: "key.json", content }]));
 				expect(
 					findings.filter((f) => f.message.includes("full PEM block")),
 					content
@@ -613,7 +632,7 @@ describe("PEM variants", () => {
 			'return "-----BEGIN RSA PRIVATE KEY-----\\n"+e+"\\n-----END RSA PRIVATE KEY-----";',
 			'"-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"'
 		].join("\n");
-		expect(scanBundleFileContents([{ relativePath: "forge.js", content }])).toEqual([]);
+		expect(runSteps(scanBundleFileContents([{ relativePath: "forge.js", content }]))).toEqual([]);
 		expect(credentialFindings(["-----BEGIN EC PRIVATE KEY-----", "error", "init"])).toEqual([]);
 	});
 
@@ -624,7 +643,7 @@ describe("PEM variants", () => {
 			`var k="${key}",h=\`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n-----END PRIVATE KEY-----\`;`,
 			`var h=\`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n-----END PRIVATE KEY-----\`,k="${key}";`
 		]) {
-			const findings = scanBundleFileContents([{ relativePath: "main.jsbundle", content }]);
+			const findings = runSteps(scanBundleFileContents([{ relativePath: "main.jsbundle", content }]));
 			expect(
 				findings.filter((f) => f.evidence === key),
 				content
@@ -678,9 +697,9 @@ describe("base64-encoded secrets", () => {
 	});
 
 	it("applies the same decoding to bundle files", () => {
-		const findings = scanBundleFileContents([
-			{ relativePath: "app/index.js", content: `const blob = "${b64(SECRET_JSON)}";` }
-		]).filter((f) => f.message.includes("base64 encoded"));
+		const findings = runSteps(
+			scanBundleFileContents([{ relativePath: "app/index.js", content: `const blob = "${b64(SECRET_JSON)}";` }])
+		).filter((f) => f.message.includes("base64 encoded"));
 		expect(findings.some((f) => f.evidence.includes("AKIA"))).toBe(true);
 		expect(findings[0]?.message).toContain("(in bundle file)");
 	});
@@ -714,7 +733,9 @@ describe("narrowing checks to texts that can match", () => {
 			["a", "b", token],
 			["a", `SK${"0123456789abcdef".repeat(2)}`, "b"]
 		]) {
-			const findings = scanBundleFileContents([{ relativePath: "config.js", content: lines.join("\n") }]);
+			const findings = runSteps(
+				scanBundleFileContents([{ relativePath: "config.js", content: lines.join("\n") }])
+			);
 			expect(findings, lines.join()).toHaveLength(1);
 		}
 	});

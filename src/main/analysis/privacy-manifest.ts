@@ -15,7 +15,7 @@ import type { BinaryInfo } from "../ipa/extractor";
 import { parsePlistBuffer } from "../parser/plist";
 import { parseSymbolTable } from "../parser/symbols";
 import { type ListDir, listDir, readDirSorted } from "../util/read-dir";
-import { yieldToEventLoop } from "./binary-pipeline";
+import { runSteps, yieldToEventLoop } from "../util/steps";
 import { bundleRelativePath, tagWithBinary } from "./containers/shared";
 import { readLoadCommands } from "./library-graph";
 import { IOS_PLATFORMS } from "./security";
@@ -185,7 +185,9 @@ function readApiUse(
 	if (!macho) return { imports, selectors };
 
 	const { buffer, machO, loadCommands } = macho;
-	for (const symbol of parseSymbolTable(buffer, loadCommands.symtabInfo, machO.littleEndian, machO.is64Bit)) {
+	for (const symbol of runSteps(
+		parseSymbolTable(buffer, loadCommands.symtabInfo, machO.littleEndian, machO.is64Bit)
+	)) {
 		// x86_64 variants carry a suffix: _stat$INODE64
 		if (symbol.type === "imported") imports.add(symbol.name.replace(/\$INODE64$/, ""));
 	}

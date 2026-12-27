@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { CPU_TYPE_ARM, CPU_TYPE_ARM64_32 } from "../../../shared/arch";
+import { runSteps } from "../../util/steps";
 import type { Section64, Segment64 } from "../load-commands";
 import { buildStringXrefMap, parseFunctionStarts } from "../xrefs";
 
@@ -65,7 +66,7 @@ describe("buildStringXrefMap", () => {
 			[0x400, BigInt(BASE + 0x80)] // 256 bytes past the second table
 		]);
 		const symbols = [{ name: "_f", address: BigInt(BASE), type: "local" as const, sectionIndex: 1 }];
-		const xrefs = buildStringXrefMap(buffer, [text], [BigInt(BASE)], symbols, true, pointers);
+		const xrefs = runSteps(buildStringXrefMap(buffer, [text], [BigInt(BASE)], symbols, true, pointers));
 		expect([...xrefs]).toEqual([[0x70, ["_f"]]]);
 	});
 
@@ -93,7 +94,9 @@ describe("buildStringXrefMap", () => {
 
 		// The low bit of each start marks Thumb code
 		const starts = [0x1001n, 0x100bn, 0x1013n];
-		const xrefs = buildStringXrefMap(buffer, [text], starts, symbols, true, new Map(), CPU_TYPE_ARM, false);
+		const xrefs = runSteps(
+			buildStringXrefMap(buffer, [text], starts, symbols, true, new Map(), CPU_TYPE_ARM, false)
+		);
 		// 0x1050 lies in __cstring, but is an offset from the ADD at 0x1008
 		expect([...xrefs]).toEqual([
 			[0x105c, ["_relative"]],
@@ -111,7 +114,9 @@ describe("buildStringXrefMap", () => {
 		const text = textSegment(0x1000, 0x40, 0x40);
 		const symbols = [{ name: "_loads", address: 0x1000n, type: "local" as const, sectionIndex: 1 }];
 		const rebases = new Map([[0x20, 0x1050n]]);
-		const xrefs = buildStringXrefMap(buffer, [text], [0x1000n], symbols, true, rebases, CPU_TYPE_ARM64_32, false);
+		const xrefs = runSteps(
+			buildStringXrefMap(buffer, [text], [0x1000n], symbols, true, rebases, CPU_TYPE_ARM64_32, false)
+		);
 		expect([...xrefs]).toEqual([[0x50, ["_loads"]]]);
 	});
 });

@@ -16,10 +16,11 @@
  * the hits into their own value map.
  */
 
+import type { Steps } from "../util/steps";
 import { vmaddrToFileOffset } from "./address";
 import { ARM64_ARGUMENTS, ARM64_FRAME, arm64Step, isArm64CalleeSaved } from "./arm64-constants";
 import { candidateRanges } from "./arm64-tag-ranges";
-import { type AsyncRunControl, ConstantTracker, type Known, type TrackerOptions } from "./constant-tracker";
+import { ConstantTracker, type Known, type TrackerOptions } from "./constant-tracker";
 import type { Section64, Segment64 } from "./load-commands";
 import { CPU_TYPE_ARM64_32, CPU_TYPE_X86_64 } from "./macho";
 import { isX86CalleeSaved, X86_64_ARGUMENTS, X86_64_FRAME, X86_64_RESULTS, x86_64Step } from "./x86-64-constants";
@@ -42,32 +43,8 @@ export interface SmallStringHit {
 	source: string;
 }
 
-export interface AsyncScanOptions {
-	/** Target milliseconds of work between yields to the event loop. Defaults to 8. */
-	budgetMs?: number;
-	/** Return true to stop early; the async scan then resolves to null. */
-	shouldStop?: () => boolean;
-	/** Called periodically with progress from 0 to 100 and hits found since the previous call. */
-	onProgress?: (percent: number, hits: SmallStringHit[]) => void;
-}
-
-/** How many instructions or values to process between pause checks. */
-const PAUSE_CHECK_MASK = 0x3ff;
-
-function makeRunControl(options: AsyncScanOptions, onProgress?: (fraction: number) => void): AsyncRunControl {
-	const budget = options.budgetMs ?? 8;
-	let last = performance.now();
-	const control: AsyncRunControl = {
-		shouldStop: options.shouldStop,
-		shouldPause: () => performance.now() - last >= budget,
-		pause: async () => {
-			await new Promise<void>((resolve) => setImmediate(resolve));
-			last = performance.now();
-		}
-	};
-	if (onProgress) control.onProgress = onProgress;
-	return control;
-}
+/** How many values to look at between steps. */
+const STEP_MASK = 0x3ff;
 
 /** Decode a 64-bit small string at `offset`. Returns null when the bytes are
  *  not a valid small-string value. */
@@ -109,71 +86,34 @@ function decodeCodeUnits(codeUnits: Uint8Array): string | null {
 	return value;
 }
 
-/** Scan constant sections and code immediates. */
-export function scanSwiftSmallStrings(
-	buffer: ArrayBuffer,
-	segments: Segment64[],
-	cputype: number,
-	is64Bit: boolean,
-	functionStarts: readonly bigint[] = []
-): SmallStringHit[] {
-	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
-	if (!is64Bit && !isArm64_32) return [];
-	const bytes = new Uint8Array(buffer);
-	const hits: SmallStringHit[] = [];
-
-	scanConstantSections(bytes, segments, isArm64_32, hits);
-
-	const text = findTextSection(segments);
-	if (text && (functionStarts.length === 0 || hasSwiftSections(segments))) {
-		const start = vmaddrToFileOffset(text.addr, segments) ?? text.offset;
-		const end = Math.min(start + Number(text.size), bytes.length);
-		if (start >= 0 && start < end) {
-			const view = new DataView(buffer);
-			scanCode(view, bytes, start, end, text.addr, segments, cputype, functionStarts, hits);
-		}
-	}
-
-	return hits;
-}
-
 /**
- * Like `scanSwiftSmallStrings`, yielding to the event loop between slices of work.
- * Resolves to null when `shouldStop` returned true before the scan finished.
+ * Scan constant sections and code immediates. `onProgress` gets how far it is, from 0 to 100, and the
+ * hits since the last time.
  */
-export async function scanSwiftSmallStringsAsync(
+export function* scanSwiftSmallStrings(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	cputype: number,
 	is64Bit: boolean,
 	functionStarts: readonly bigint[] = [],
-	options: AsyncScanOptions = {}
-): Promise<SmallStringHit[] | null> {
+	onProgress?: (percent: number, hits: SmallStringHit[]) => void
+): Steps<SmallStringHit[]> {
 	const isArm64_32 = cputype === CPU_TYPE_ARM64_32;
 	if (!is64Bit && !isArm64_32) return [];
 	const bytes = new Uint8Array(buffer);
 	const hits: SmallStringHit[] = [];
 	let reported = 0;
 	let lastPercent = -1;
-	const report = (percent: number, force = false): void => {
-		if (!options.onProgress) return;
-		const clamped = Math.max(0, Math.min(100, percent));
-		const delta = hits.slice(reported);
-		if (!force && delta.length === 0 && Math.abs(clamped - lastPercent) < 1) return;
+	const report = (percent: number, isLast = false): void => {
+		if (!onProgress) return;
+		if (!isLast && hits.length === reported && Math.abs(percent - lastPercent) < 1) return;
+		const found = hits.slice(reported);
 		reported = hits.length;
-		lastPercent = clamped;
-		options.onProgress(clamped, delta);
+		lastPercent = percent;
+		onProgress(percent, found);
 	};
-	const control = makeRunControl(options, (fraction) => report(5 + fraction * 95));
-	if (control.shouldStop?.()) return null;
 
-	if (
-		!(await scanConstantSectionsAsync(bytes, segments, isArm64_32, hits, control, (fraction) =>
-			report(fraction * 5)
-		))
-	) {
-		return null;
-	}
+	yield* scanConstantSections(bytes, segments, isArm64_32, hits, (fraction) => report(fraction * 5));
 
 	const text = findTextSection(segments);
 	if (text && (functionStarts.length === 0 || hasSwiftSections(segments))) {
@@ -181,26 +121,13 @@ export async function scanSwiftSmallStringsAsync(
 		const end = Math.min(start + Number(text.size), bytes.length);
 		if (start >= 0 && start < end) {
 			const view = new DataView(buffer);
-			if (
-				!(await scanCodeAsync(
-					view,
-					bytes,
-					start,
-					end,
-					text.addr,
-					segments,
-					cputype,
-					functionStarts,
-					hits,
-					control
-				))
-			) {
-				return null;
-			}
+			const scan = buildCodeScan(view, bytes, start, end, text.addr, segments, cputype, functionStarts, hits);
+			const reportCode = (fraction: number) => report(5 + fraction * 95);
+			if (scan?.ranges) yield* scan.tracker.runRanges(scan.ranges, reportCode);
+			else if (scan) yield* scan.tracker.run(reportCode);
 		}
 	}
 
-	if (control.shouldStop?.()) return null;
 	report(100, true);
 	return hits;
 }
@@ -225,41 +152,13 @@ function findTextSection(segments: Segment64[]): Section64 | null {
 	return null;
 }
 
-function scanConstantSections(
-	bytes: Uint8Array,
-	segments: Segment64[],
-	isArm64_32: boolean,
-	hits: SmallStringHit[]
-): void {
-	const valueSize = isArm64_32 ? SIZE_32 : SIZE;
-	const alignment = isArm64_32 ? 4 : 8;
-	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
-	for (const seg of segments) {
-		for (const sect of seg.sections) {
-			const sectname = sect.sectname.trim();
-			if (sectname !== "__const" && sectname !== "__data") continue;
-			const size = Number(sect.size);
-			if (size < valueSize) continue;
-			const start = vmaddrToFileOffset(sect.addr, segments) ?? sect.offset;
-			const end = Math.min(start + size, bytes.length);
-			for (let off = start; off + valueSize <= end; off += alignment) {
-				const value = decode(bytes, off);
-				if (value !== null) {
-					hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
-				}
-			}
-		}
-	}
-}
-
-async function scanConstantSectionsAsync(
+function* scanConstantSections(
 	bytes: Uint8Array,
 	segments: Segment64[],
 	isArm64_32: boolean,
 	hits: SmallStringHit[],
-	control: AsyncRunControl,
 	onProgress: (fraction: number) => void
-): Promise<boolean> {
+): Steps<void> {
 	const valueSize = isArm64_32 ? SIZE_32 : SIZE;
 	const alignment = isArm64_32 ? 4 : 8;
 	const decode = isArm64_32 ? decodeSmallString32 : decodeSmallString64;
@@ -273,67 +172,29 @@ async function scanConstantSectionsAsync(
 			if (size < valueSize) continue;
 			const start = vmaddrToFileOffset(sect.addr, segments) ?? sect.offset;
 			const end = Math.min(start + size, bytes.length);
+			if (start >= end) continue;
 			ranges.push({ start, end });
-			total += Math.max(0, end - start);
+			total += end - start;
 		}
 	}
 	let done = 0;
 	let ticks = 0;
 	for (const { start, end } of ranges) {
 		for (let off = start; off + valueSize <= end; off += alignment) {
+			if ((++ticks & STEP_MASK) === 0) {
+				onProgress((done + off - start) / total);
+				yield;
+			}
 			const value = decode(bytes, off);
-			if (value !== null) {
-				hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
-			}
-			if ((++ticks & PAUSE_CHECK_MASK) === 0) {
-				if (control.shouldStop?.()) return false;
-				onProgress(total > 0 ? Math.min(1, (done + Math.max(0, off - start)) / total) : 1);
-				if (control.shouldPause()) await control.pause();
-			}
+			if (value !== null) hits.push({ value, offset: off, source: SMALL_STRING_SOURCE });
 		}
-		done += Math.max(0, end - start);
-		onProgress(total > 0 ? Math.min(1, done / total) : 1);
+		done += end - start;
 	}
-	return !control.shouldStop?.();
 }
 
 // ── Code scanner ─────────────────────────────────────────────────────
 
-/** Follow the constants in the code and report the small strings it uses. */
-function scanCode(
-	view: DataView,
-	bytes: Uint8Array,
-	start: number,
-	end: number,
-	textAddr: bigint,
-	segments: Segment64[],
-	cputype: number,
-	functionStarts: readonly bigint[],
-	hits: SmallStringHit[]
-): void {
-	const scan = buildCodeScan(view, bytes, start, end, textAddr, segments, cputype, functionStarts, hits);
-	if (!scan) return;
-	if (scan.ranges) scan.tracker.runRanges(scan.ranges);
-	else scan.tracker.run();
-}
-
-async function scanCodeAsync(
-	view: DataView,
-	bytes: Uint8Array,
-	start: number,
-	end: number,
-	textAddr: bigint,
-	segments: Segment64[],
-	cputype: number,
-	functionStarts: readonly bigint[],
-	hits: SmallStringHit[],
-	control: AsyncRunControl
-): Promise<boolean> {
-	const scan = buildCodeScan(view, bytes, start, end, textAddr, segments, cputype, functionStarts, hits);
-	if (!scan) return true;
-	return scan.ranges ? scan.tracker.runRangesAsync(scan.ranges, control) : scan.tracker.runAsync(control);
-}
-
+/** What follows the constants in the code and reports the small strings it uses. */
 function buildCodeScan(
 	view: DataView,
 	bytes: Uint8Array,

@@ -13,10 +13,10 @@
  * downstream consumers (e.g. security scan).
  */
 
+import type { Steps } from "../util/steps";
 import { vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
-import { CPU_TYPE_ARM64 } from "./macho";
-import { type SmallStringHit, scanSwiftSmallStrings } from "./swift-small-strings";
+import type { SmallStringHit } from "./swift-small-strings";
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -84,12 +84,12 @@ function sectionFileOffset(section: Section64, segments: Segment64[]): number {
  * Parse null-terminated C strings from a region of the buffer.
  * Returns strings of length >= minLen.
  */
-function parseNullTerminatedStrings(
+function* parseNullTerminatedStrings(
 	bytes: Uint8Array,
 	sectionOffset: number,
 	sectionSize: number,
 	minLen: number
-): Array<{ value: string; offset: number }> {
+): Steps<Array<{ value: string; offset: number }>> {
 	const results: Array<{ value: string; offset: number }> = [];
 	const decoder = new TextDecoder("utf-8", { fatal: false });
 	const end = sectionOffset + sectionSize;
@@ -102,6 +102,7 @@ function parseNullTerminatedStrings(
 				const slice = bytes.subarray(start, i);
 				const value = decoder.decode(slice);
 				results.push({ value, offset: start });
+				if ((results.length & 0x3ff) === 0) yield;
 			}
 			start = i + 1;
 		}
@@ -123,13 +124,13 @@ function parseNullTerminatedStrings(
  * Parse UTF-16 strings from __TEXT.__ustring.
  * Reads 2-byte code units (LE) until a 0x0000 terminator.
  */
-function parseUTF16Strings(
+function* parseUTF16Strings(
 	view: DataView,
 	sectionOffset: number,
 	sectionSize: number,
 	littleEndian: boolean,
 	minLen: number
-): Array<{ value: string; offset: number }> {
+): Steps<Array<{ value: string; offset: number }>> {
 	const results: Array<{ value: string; offset: number }> = [];
 	const decoder = new TextDecoder(littleEndian ? "utf-16le" : "utf-16be");
 	const end = sectionOffset + sectionSize - (sectionSize % 2);
@@ -139,6 +140,7 @@ function parseUTF16Strings(
 		if (i < end && view.getUint16(i, littleEndian) !== 0) continue;
 		if ((i - start) / 2 >= minLen) {
 			results.push({ value: decoder.decode(new Uint8Array(view.buffer, start, i - start)), offset: start });
+			if ((results.length & 0x3ff) === 0) yield;
 		}
 		start = i + 2;
 	}
@@ -157,7 +159,7 @@ function parseUTF16Strings(
  * If the resolved vmaddr is found, convert to file offset and read `length` bytes,
  * or `length` UTF-16 code units when the flags mark the string as Unicode.
  */
-function parseCFStrings(
+function* parseCFStrings(
 	buffer: ArrayBuffer,
 	section: Section64,
 	baseOffset: number,
@@ -166,7 +168,7 @@ function parseCFStrings(
 	littleEndian: boolean,
 	minLen: number,
 	is64Bit: boolean = true
-): Array<{ value: string; offset: number }> {
+): Steps<Array<{ value: string; offset: number }>> {
 	const results: Array<{ value: string; offset: number }> = [];
 	const view = new DataView(buffer);
 	const bytes = new Uint8Array(buffer);
@@ -225,6 +227,7 @@ function parseCFStrings(
 
 		if (value.length >= minLen) {
 			results.push({ value, offset: structOff });
+			if ((results.length & 0x3ff) === 0) yield;
 		}
 	}
 
@@ -232,17 +235,6 @@ function parseCFStrings(
 }
 
 // ── Main Entry Point ─────────────────────────────────────────────────
-
-export interface ExtractStringsOptions {
-	/** CPU type used to pick the code scanner; defaults to ARM64. */
-	cputype?: number;
-	/** Addresses of functions, which bound the code that inline strings are followed through. */
-	functionStarts?: readonly bigint[];
-	/** Skip the inline Swift small-string scan; the caller runs and merges it separately. */
-	skipSwiftSmallStrings?: boolean;
-	/** Precomputed inline Swift small-string hits, normally from the scan cache. */
-	swiftSmallStringHits?: readonly SmallStringHit[];
-}
 
 /**
  * Extract strings from well-known Mach-O sections.
@@ -252,17 +244,17 @@ export interface ExtractStringsOptions {
  * @param rebaseMap    Chained fixups rebase map (file offset -> resolved vmaddr)
  * @param littleEndian Byte order
  * @param is64Bit      Whether this is a 64-bit binary (affects CFString struct size)
- * @param options      Optional CPU type and encrypted-image skip
+ * @param smallStrings Inline Swift small strings, unless they are merged later
  * @returns Deduplicated array of StringEntry
  */
-export function extractStrings(
+export function* extractStrings(
 	buffer: ArrayBuffer,
 	segments: Segment64[],
 	rebaseMap: Map<number, bigint>,
 	littleEndian: boolean,
 	is64Bit: boolean = true,
-	options: ExtractStringsOptions = {}
-): StringEntry[] {
+	smallStrings: readonly SmallStringHit[] = []
+): Steps<StringEntry[]> {
 	const bytes = new Uint8Array(buffer);
 	const view = new DataView(buffer);
 	const MIN_LEN = 4;
@@ -270,20 +262,16 @@ export function extractStrings(
 	// Map from string value -> StringEntry (for deduplication)
 	const dedup = new Map<string, StringEntry>();
 
-	function addEntries(entries: Array<{ value: string; offset: number }>, source: string): void {
-		for (const entry of entries) {
-			const existing = dedup.get(entry.value);
-			if (existing) {
-				if (!existing.sources.includes(source)) {
-					existing.sources.push(source);
-				}
-			} else {
-				dedup.set(entry.value, {
-					value: entry.value,
-					sources: [source],
-					offset: entry.offset
-				});
-			}
+	function addEntry(value: string, offset: number, source: string): void {
+		const existing = dedup.get(value);
+		if (!existing) dedup.set(value, { value, sources: [source], offset });
+		else if (!existing.sources.includes(source)) existing.sources.push(source);
+	}
+
+	function* addEntries(entries: Array<{ value: string; offset: number }>, source: string): Steps<void> {
+		for (let i = 0; i < entries.length; i++) {
+			if ((i & 0xfff) === 0) yield;
+			addEntry(entries[i]!.value, entries[i]!.offset, source);
 		}
 	}
 
@@ -296,8 +284,8 @@ export function extractStrings(
 			const offset = sectionFileOffset(sect, segments);
 			if (offset + size > buffer.byteLength) continue;
 
-			const entries = parseNullTerminatedStrings(bytes, offset, size, MIN_LEN);
-			addEntries(entries, sectname);
+			const entries = yield* parseNullTerminatedStrings(bytes, offset, size, MIN_LEN);
+			yield* addEntries(entries, sectname);
 		}
 	}
 
@@ -309,8 +297,8 @@ export function extractStrings(
 		const offset = sectionFileOffset(sect, segments);
 		if (offset + size > buffer.byteLength) continue;
 
-		const entries = parseUTF16Strings(view, offset, size, littleEndian, MIN_LEN);
-		addEntries(entries, "__ustring");
+		const entries = yield* parseUTF16Strings(view, offset, size, littleEndian, MIN_LEN);
+		yield* addEntries(entries, "__ustring");
 	}
 
 	// 3. CFString sections (__DATA/__DATA_CONST)
@@ -322,19 +310,22 @@ export function extractStrings(
 			const offset = sectionFileOffset(sect, segments);
 			if (offset + size > buffer.byteLength) continue;
 
-			const entries = parseCFStrings(buffer, sect, offset, segments, rebaseMap, littleEndian, MIN_LEN, is64Bit);
-			addEntries(entries, "__cfstring");
+			const entries = yield* parseCFStrings(
+				buffer,
+				sect,
+				offset,
+				segments,
+				rebaseMap,
+				littleEndian,
+				MIN_LEN,
+				is64Bit
+			);
+			yield* addEntries(entries, "__cfstring");
 		}
 	}
 
 	// 4. Inline Swift small strings (__const/__data values, code immediates)
-	const { cputype = CPU_TYPE_ARM64, functionStarts, skipSwiftSmallStrings = false, swiftSmallStringHits } = options;
-	if (!skipSwiftSmallStrings) {
-		const hits = swiftSmallStringHits ?? scanSwiftSmallStrings(buffer, segments, cputype, is64Bit, functionStarts);
-		for (const hit of hits) {
-			addEntries([{ value: hit.value, offset: hit.offset }], hit.source);
-		}
-	}
+	for (const { value, offset, source } of smallStrings) addEntry(value, offset, source);
 
 	return Array.from(dedup.values());
 }

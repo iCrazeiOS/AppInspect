@@ -9,6 +9,7 @@
  * Reference: <mach-o/fixup-chains.h> in the macOS SDK.
  */
 
+import type { Steps } from "../util/steps";
 import type { BindEntry } from "./classic-fixups";
 import type { Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
@@ -384,13 +385,13 @@ function pageChainStarts(
  * @param littleEndian         Byte order
  * @returns Maps of rebase and bind fixups keyed by file offset
  */
-export function buildFixupMap(
+export function* buildFixupMap(
 	buffer: ArrayBuffer,
 	chainedFixupsOffset: number,
 	chainedFixupsSize: number,
 	segments: Segment64[],
 	littleEndian: boolean
-): ChainedFixupsResult {
+): Steps<ChainedFixupsResult> {
 	const emptyResult: ChainedFixupsResult = {
 		rebaseMap: new Map(),
 		bindMap: new Map()
@@ -479,6 +480,7 @@ export function buildFixupMap(
 		if (!arm64e && !is32 && fmt !== DYLD_CHAINED_PTR_64 && fmt !== DYLD_CHAINED_PTR_64_OFFSET) continue;
 
 		for (let pageIdx = 0; pageIdx < startsInSeg.page_count; pageIdx++) {
+			if ((pageIdx & 0xf) === 0) yield;
 			const pageStart = startsInSeg.page_starts[pageIdx]!;
 
 			// segment_offset is a VM offset from the image base; seg_info_offset[] is indexed in

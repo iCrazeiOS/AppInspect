@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-
+import { runSteps } from "../../util/steps";
 import { extractLocalisationStrings, readBundleFiles } from "../bundle-files";
 
 const TMP_DIR = path.join(import.meta.dir, ".tmp-bundle-files");
@@ -42,7 +42,7 @@ describe("extractLocalisationStrings", () => {
 		writeFile(enStringsPath, '"HELLO" = "Hello";\n');
 		writeFile(frStringsPath, '"HELLO" = "Bonjour";\n');
 
-		const results = extractLocalisationStrings(contentsPath);
+		const results = runSteps(extractLocalisationStrings(contentsPath));
 
 		expect(
 			results.some(
@@ -74,7 +74,7 @@ describe("extractLocalisationStrings", () => {
 		const withBom = Buffer.concat([Buffer.from([0xff, 0xfe]), body]);
 		writeFile(stringsPath, withBom);
 
-		const results = extractLocalisationStrings(contentsPath);
+		const results = runSteps(extractLocalisationStrings(contentsPath));
 		expect(results.some((r) => r.language === "en" && r.key === "HELLO" && r.value === "Hello")).toBe(true);
 	});
 
@@ -92,7 +92,7 @@ describe("extractLocalisationStrings", () => {
 			{ KEY: "ä & b" },
 			{ KEY: "ä & b" }
 		]);
-		expect(extractLocalisationStrings(root, plists).map((r) => [r.language, r.key, r.value])).toEqual([
+		expect(runSteps(extractLocalisationStrings(root, plists)).map((r) => [r.language, r.key, r.value])).toEqual([
 			["pt-BR", "KEY", "ä & b"],
 			["pt", "KEY", "ä & b"]
 		]);

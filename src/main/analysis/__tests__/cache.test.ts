@@ -3,14 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { SMALL_STRING_CODE_SOURCE, SMALL_STRING_SOURCE, type SmallStringHit } from "../../parser/swift-small-strings";
-import {
-	cachedSwiftSmallStrings,
-	cachedSwiftSmallStringsAsync,
-	clearCache,
-	extractToCache,
-	getCacheInfo,
-	pruneCache
-} from "../cache";
+import { runSteps, runStepsInSlices, type Steps } from "../../util/steps";
+import { cachedSwiftSmallStrings, clearCache, extractToCache, getCacheInfo, pruneCache } from "../cache";
 
 const tempDirs: string[] = [];
 
@@ -190,8 +184,9 @@ describe("cachedSwiftSmallStrings", () => {
 	}
 
 	/** A scan over the cacheable duration threshold. */
-	function cacheable<T>(scan: () => T): () => T {
-		return () => {
+	function cacheable(scan: () => SmallStringHit[]): () => Steps<SmallStringHit[]> {
+		return function* () {
+			yield;
 			const end = performance.now() + 30;
 			while (performance.now() < end) {
 				// Burn enough time to be cached.
@@ -209,8 +204,8 @@ describe("cachedSwiftSmallStrings", () => {
 			return hits;
 		});
 
-		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
-		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir))).toEqual(hits);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir))).toEqual(hits);
 		expect(scans).toBe(1);
 		expect(fs.readdirSync(cacheDir)).toHaveLength(1);
 	});
@@ -226,9 +221,9 @@ describe("cachedSwiftSmallStrings", () => {
 			return scans === 1 ? hits : replacement;
 		});
 
-		expect(cachedSwiftSmallStrings(binary, slice, firstBuffer, scan, cacheDir)).toEqual(hits);
-		expect(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir)).toEqual(replacement);
-		expect(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir)).toEqual(replacement);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, firstBuffer, scan, cacheDir))).toEqual(hits);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir))).toEqual(replacement);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, secondBuffer, scan, cacheDir))).toEqual(replacement);
 		expect(scans).toBe(2);
 	});
 
@@ -241,9 +236,9 @@ describe("cachedSwiftSmallStrings", () => {
 			return hits;
 		});
 
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		fs.utimesSync(binary, new Date(), new Date(Date.now() + 5000));
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		expect(scans).toBe(2);
 	});
 
@@ -256,11 +251,11 @@ describe("cachedSwiftSmallStrings", () => {
 			return hits;
 		});
 
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		const entry = path.join(cacheDir, fs.readdirSync(cacheDir)[0]!);
 		fs.writeFileSync(entry, "{not json");
-		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
-		expect(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir))).toEqual(hits);
+		expect(runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir))).toEqual(hits);
 		expect(scans).toBe(2);
 	});
 
@@ -268,13 +263,14 @@ describe("cachedSwiftSmallStrings", () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
 		let scans = 0;
-		const scan = () => {
+		const scan = function* () {
 			scans++;
+			yield;
 			return hits;
 		};
 
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		expect(scans).toBe(2);
 		expect(fs.existsSync(cacheDir)).toBe(false);
 	});
@@ -287,43 +283,36 @@ describe("cachedSwiftSmallStrings", () => {
 			scans++;
 			return hits;
 		});
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		const entry = path.join(cacheDir, fs.readdirSync(cacheDir)[0]!);
 
 		const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
 		fs.utimesSync(entry, hourAgo, hourAgo);
 		const before = fs.statSync(entry).mtimeMs;
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		expect(fs.statSync(entry).mtimeMs).toBe(before);
 
 		const dayAndHourAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
 		fs.utimesSync(entry, dayAndHourAgo, dayAndHourAgo);
 		const old = fs.statSync(entry).mtimeMs;
-		cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir);
+		runSteps(cachedSwiftSmallStrings(binary, slice, buffer, scan, cacheDir));
 		expect(fs.statSync(entry).mtimeMs).toBeGreaterThan(old);
 		expect(scans).toBe(1);
 	});
 
-	it("caches async scans and does not cache cancelled ones", async () => {
+	it("does not cache a scan that is given up", async () => {
 		const { cacheDir, binary } = setup();
 		const buffer = new Uint8Array(16).fill(1).buffer;
-		let scans = 0;
-		const scan = async () => {
-			scans++;
-			const end = performance.now() + 30;
-			while (performance.now() < end) {
-				// Burn enough time to be cached.
-			}
-			return hits;
-		};
-
-		expect(
-			await cachedSwiftSmallStringsAsync(binary, slice, buffer, () => Promise.resolve(null), cacheDir)
-		).toBeNull();
+		let turns = 0;
+		const steps = cachedSwiftSmallStrings(
+			binary,
+			slice,
+			buffer,
+			cacheable(() => hits),
+			cacheDir
+		);
+		expect(await runStepsInSlices(steps, () => ++turns > 1)).toBeNull();
 		expect(fs.existsSync(cacheDir)).toBe(false);
-		expect(await cachedSwiftSmallStringsAsync(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
-		expect(await cachedSwiftSmallStringsAsync(binary, slice, buffer, scan, cacheDir)).toEqual(hits);
-		expect(scans).toBe(1);
 	});
 });
 

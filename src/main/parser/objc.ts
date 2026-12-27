@@ -17,6 +17,7 @@
  */
 
 import { declareVariable } from "../../shared/objc";
+import type { Steps } from "../util/steps";
 import { vmaddrToFileBackedOffset, vmaddrToFileOffset } from "./address";
 import type { Section64, Segment64 } from "./load-commands";
 import { readCString } from "./load-commands";
@@ -207,9 +208,9 @@ const POINTER_SIZE_32 = 4;
 /**
  * For dyld_shared_cache extracted binaries, pointers may have auth/tag bits
  * in the upper bytes and a rebased target that doesn't directly match
- * segment vmaddrs. This function detects and caches the slide base.
+ * segment vmaddrs. This function detects the slide base and remembers it for the binary's segments.
  */
-let cachedSlideBase: bigint | null = null;
+const slideBases = new WeakMap<Segment64[], bigint>();
 
 function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 	// For arm64e shared cache extracted binaries, pointers have PAC/auth bits
@@ -225,8 +226,9 @@ function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 		if (target === 0n) continue;
 
 		// Use cached base if already found
-		if (cachedSlideBase !== null) {
-			const candidate = target + cachedSlideBase;
+		const slideBase = slideBases.get(segments);
+		if (slideBase !== undefined) {
+			const candidate = target + slideBase;
 			if (vmaddrToFileOffset(candidate, segments) !== null) {
 				return candidate;
 			}
@@ -236,7 +238,7 @@ function resolveSharedCachePointer(raw: bigint, segments: Segment64[]): bigint {
 		for (const base of [0x180000000n, 0x200000000n, 0x100000000n, 0x0n]) {
 			const c = target + base;
 			if (vmaddrToFileOffset(c, segments) !== null) {
-				cachedSlideBase = base;
+				slideBases.set(segments, base);
 				return c;
 			}
 		}
@@ -767,13 +769,13 @@ export function buildMsgSendSelectorMap(
  *
  * Mutates `classes`, `categories` and `protocols` in place.
  */
-export function enrichMethodsFromSymbols(
+export function* enrichMethodsFromSymbols(
 	classes: ObjCClass[],
 	symbols: { name: string; address?: bigint }[],
 	categories: ObjCCategory[] = [],
 	protocols: ObjCProtocol[] = [],
 	selectorPool: Map<bigint, string> = new Map()
-): void {
+): Steps<void> {
 	const classesNeedingEnrichment = classes.filter(
 		(c) => c.methods.length > 0 && c.methods.some((m) => m.selector === "")
 	);
@@ -818,9 +820,9 @@ export function enrichMethodsFromSymbols(
 		else byAddress.set(address, [entry]);
 	};
 
-	for (const sym of symbols) {
+	const addSymbol = (sym: { name: string; address?: bigint }): void => {
 		const m = sym.name.match(/^([+-])\[(\S+)\s+(.+)\]$/);
-		if (!m) continue;
+		if (!m) return;
 		const head = m[2]!;
 		const categoryMatch = head.match(/^([^()]+)\(([^()]+)\)$/);
 		const className = categoryMatch ? categoryMatch[1]! : head;
@@ -836,6 +838,10 @@ export function enrichMethodsFromSymbols(
 			pushAddress(symAddressMap, className, sym.address, entry);
 			if (categoryName) pushAddress(symCategoryAddressMap, categoryName, sym.address, entry);
 		}
+	};
+	for (let i = 0; i < symbols.length; i++) {
+		if ((i & 0x3ff) === 0) yield;
+		addSymbol(symbols[i]!);
 	}
 
 	const offsetToSelector = new Map<number, string>();
@@ -856,6 +862,7 @@ export function enrichMethodsFromSymbols(
 	// A method entry's implementation address equals the symbol's address, so this is an
 	// unambiguous pairing even when several methods in the class share an argument count.
 	for (const cls of classesNeedingEnrichment) {
+		yield;
 		const byAddress = symAddressMap.get(cls.name);
 		if (!byAddress) continue;
 		for (const m of cls.methods) {
@@ -895,6 +902,7 @@ export function enrichMethodsFromSymbols(
 
 	// ── Pass 2: high-precision offset→selector map from forced (singleton) matches ──
 	for (const cls of classesNeedingEnrichment) {
+		yield;
 		const symMethods = symMethodMap.get(cls.name);
 		if (!symMethods) continue;
 		for (const isClassMethod of [false, true]) {
@@ -998,6 +1006,7 @@ export function enrichMethodsFromSymbols(
 
 	// ── Pass 4: per-class argument-count fallback for whatever the earlier passes left unnamed ──
 	for (const cls of classesNeedingEnrichment) {
+		yield;
 		const symMethods = symMethodMap.get(cls.name);
 		if (!symMethods) {
 			cls.methods = cls.methods.filter((m) => m.selector !== "");
@@ -1119,7 +1128,11 @@ function accessorDeclarations(property: ObjCProperty): TypedDeclaration[] {
  *
  * Mutates `classes`, `categories` and `protocols` in place. Run after selectors have been recovered.
  */
-export function refineMethodTypes(classes: ObjCClass[], categories: ObjCCategory[], protocols: ObjCProtocol[]): void {
+export function* refineMethodTypes(
+	classes: ObjCClass[],
+	categories: ObjCCategory[],
+	protocols: ObjCProtocol[]
+): Steps<void> {
 	const classByName = new Map(classes.map((cls) => [cls.name, cls]));
 	const protocolByName = new Map(protocols.map((protocol) => [protocol.name, protocol]));
 	const categoriesByClass = new Map<string, ObjCCategory[]>();
@@ -1184,6 +1197,7 @@ export function refineMethodTypes(classes: ObjCClass[], categories: ObjCCategory
 		nameBlockProperties(owner.properties, owner.methods);
 	};
 	for (const cls of classes) {
+		yield;
 		refine(cls, declarationsOf(cls.name, ownersOf(cls.name)));
 		for (const ivar of cls.ivars ?? []) {
 			if (ivar.type !== OPAQUE_BLOCK) continue;
@@ -1191,6 +1205,7 @@ export function refineMethodTypes(classes: ObjCClass[], categories: ObjCCategory
 		}
 	}
 	for (const category of categories) {
+		yield;
 		// "?" stands for any class that could not be named, so such categories share nothing
 		const owners = category.className === "?" ? [category] : ownersOf(category.className);
 		refine(category, declarationsOf(category.className, owners));
@@ -1801,7 +1816,7 @@ function parseClass(
  * category_t: name(ptr) + cls(ptr) + instanceMethods(ptr) + classMethods(ptr) +
  * protocols(ptr) + instanceProperties(ptr).
  */
-function parseCategories(
+function* parseCategories(
 	view: DataView,
 	sections: Section64[],
 	segments: Segment64[],
@@ -1809,7 +1824,7 @@ function parseCategories(
 	le: boolean,
 	is64Bit: boolean,
 	classNames: ClassNames
-): ObjCCategory[] {
+): Steps<ObjCCategory[]> {
 	const catlistSection = findObjCSection(sections, "__objc_catlist");
 	if (!catlistSection) return [];
 
@@ -1838,6 +1853,7 @@ function parseCategories(
 	const categories: ObjCCategory[] = [];
 
 	for (let i = 0; i < pointerCount; i++) {
+		if ((i & 7) === 0) yield;
 		const ptrFileOffset = sectionOffset + i * ptrSize;
 		if (ptrFileOffset + ptrSize > view.byteLength) break;
 
@@ -2054,14 +2070,14 @@ function parseProtocolDetail(
 /**
  * Parse __objc_protolist to extract protocol names and details.
  */
-function parseProtocolsWithDetails(
+function* parseProtocolsWithDetails(
 	view: DataView,
 	sections: Section64[],
 	segments: Segment64[],
 	rebaseMap: Map<number, bigint>,
 	le: boolean,
 	is64Bit: boolean
-): { names: string[]; details: ObjCProtocol[] } {
+): Steps<{ names: string[]; details: ObjCProtocol[] }> {
 	const protolistSection = findObjCSection(sections, "__objc_protolist");
 	if (!protolistSection) return { names: [], details: [] };
 
@@ -2074,6 +2090,7 @@ function parseProtocolsWithDetails(
 	const details: ObjCProtocol[] = [];
 
 	for (let i = 0; i < pointerCount; i++) {
+		if ((i & 7) === 0) yield;
 		const ptrFileOffset = sectionOffset + i * ptrSize;
 		if (ptrFileOffset + ptrSize > view.byteLength) break;
 
@@ -2111,7 +2128,7 @@ function parseProtocolsWithDetails(
  * @param bindMap      Chained fixup bind map (file offset → import), used to name
  *                     external superclasses and category target classes
  */
-export function extractObjCMetadata(
+export function* extractObjCMetadata(
 	buffer: ArrayBuffer,
 	sections: Section64[],
 	segments: Segment64[],
@@ -2121,14 +2138,11 @@ export function extractObjCMetadata(
 	bindMap?: ClassNames["bindMap"],
 	libraries: string[] = [],
 	symbols: readonly { name: string; address: bigint }[] = []
-): ObjCMetadata {
+): Steps<ObjCMetadata> {
 	const classNames: ClassNames = { bindMap, libraries, findSymbol: createClassSymbolLookup(symbols) };
 	const view = new DataView(buffer);
 	const le = littleEndian;
 	const ptrSize = is64Bit ? POINTER_SIZE_64 : POINTER_SIZE_32;
-
-	// Reset shared cache slide base detection for each new binary
-	cachedSlideBase = null;
 
 	const result: ObjCMetadata = {
 		classes: [],
@@ -2149,6 +2163,7 @@ export function extractObjCMetadata(
 
 		// Step 2: For each pointer in __objc_classlist
 		for (let i = 0; i < pointerCount; i++) {
+			if ((i & 7) === 0) yield;
 			const ptrFileOffset = sectionOffset + i * ptrSize;
 			if (ptrFileOffset + ptrSize > view.byteLength) break;
 
@@ -2174,10 +2189,10 @@ export function extractObjCMetadata(
 	}
 
 	// Step 6: Parse categories from __objc_catlist
-	result.categories = parseCategories(view, sections, segments, rebaseMap, le, is64Bit, classNames);
+	result.categories = yield* parseCategories(view, sections, segments, rebaseMap, le, is64Bit, classNames);
 
 	// Step 7: Parse protocols with details
-	const protoResult = parseProtocolsWithDetails(view, sections, segments, rebaseMap, le, is64Bit);
+	const protoResult = yield* parseProtocolsWithDetails(view, sections, segments, rebaseMap, le, is64Bit);
 	result.protocols = protoResult.names;
 	result.protocolDetails = protoResult.details;
 

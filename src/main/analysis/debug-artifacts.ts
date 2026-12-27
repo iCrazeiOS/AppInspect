@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { formatCount } from "../../shared/format";
 import type { SecurityFinding, StringEntry } from "../../shared/types";
 import { type ListDir, listDir } from "../util/read-dir";
+import type { Steps } from "../util/steps";
 
 export interface DebugArtifactParams {
 	segmentNames: string[];
@@ -36,7 +37,7 @@ const SHARED_PATH_RE = /^\/(?:usr|System|Library|Applications)\//;
 const BUILD_ROOT_RE = /^(?:C:\\Users\\[^\\]+|\/[^/]+\/[^/]+)/;
 const MAX_BUILD_ROOTS = 10;
 
-export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFinding[] {
+export function* checkDebugArtifacts(params: DebugArtifactParams): Steps<SecurityFinding[]> {
 	const findings: SecurityFinding[] = [];
 
 	// DWARF debug info left in the binary
@@ -66,7 +67,10 @@ export function checkDebugArtifacts(params: DebugArtifactParams): SecurityFindin
 	// Developer source paths embedded in strings, one finding per machine or build folder
 	const roots = new Map<string, { offset: number; paths: Set<string> }>();
 	for (let i = 0; i < params.strings.length; i++) {
-		if ((i & 0xff) === 0) params.onProgress?.((i / params.strings.length) * 100);
+		if ((i & 0xff) === 0) {
+			params.onProgress?.((i / params.strings.length) * 100);
+			yield;
+		}
 		const entry = params.strings[i]!;
 		// Every source path ends in a file extension; this skips large dotless blobs (base64, etc.)
 		if (!entry.value.includes(".")) continue;
@@ -129,7 +133,7 @@ function isVendorPath(relativePath: string): boolean {
 	return VENDOR_SEGMENT.test(relativePath);
 }
 
-export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listDir): SecurityFinding[] {
+export function* findBundleDebugArtifacts(rootPath: string, list: ListDir = listDir): Steps<SecurityFinding[]> {
 	const findings: SecurityFinding[] = [];
 	const seen = new Set<string>();
 	// Apps are built against a library's module interfaces, so it has to ship them
@@ -160,7 +164,8 @@ export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listD
 		findings.push(finding);
 	}
 
-	function walk(dir: string): void {
+	function* walk(dir: string): Steps<void> {
+		yield;
 		if (visited >= MAX_BUNDLE_ENTRIES || findings.length >= MAX_BUNDLE_FINDINGS) return;
 
 		let entries: fs.Dirent[];
@@ -202,7 +207,7 @@ export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listD
 					add("debug-artifacts", "info", "Bitcode symbol map shipped in bundle", relativePath, entry.name);
 					continue;
 				}
-				walk(fullPath);
+				yield* walk(fullPath);
 				continue;
 			}
 
@@ -227,6 +232,6 @@ export function findBundleDebugArtifacts(rootPath: string, list: ListDir = listD
 		}
 	}
 
-	walk(rootPath);
+	yield* walk(rootPath);
 	return findings;
 }

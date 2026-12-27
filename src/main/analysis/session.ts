@@ -64,14 +64,14 @@ import { parseOpenStepPlist } from "../parser/plist-openstep";
 import { listStaticLibraryMembers, memberArchitectures, type StaticLibraryMember } from "../static-library/extractor";
 import { OpenedFiles } from "../util/opened-files";
 import { cachedListDir, type ListDir } from "../util/read-dir";
+import { runStepsInSlices, type Steps, yieldToEventLoop } from "../util/steps";
 import { discoverXCFramework, findXCFramework, sliceBinaryName, type XCFrameworkSlice } from "../xcframework/discovery";
 import type { BinaryAnalysisOutcome, BinaryAnalysisResult, DeferredBinaryWork, ScanOptions } from "./binary-pipeline";
 import {
 	analyseBinaryFile,
 	analyseBinaryFileWithDeferred,
 	binaryOverviewFields,
-	buildAnalysisResult,
-	yieldToEventLoop
+	buildAnalysisResult
 } from "./binary-pipeline";
 import { extractLocalisationStrings, type PlistCache, scanBundleFiles } from "./bundle-files";
 import { extractToCache, getCacheBase, getCacheDir } from "./cache";
@@ -1023,18 +1023,21 @@ export class AnalysisSession {
 			// Step 14: Scan bundle files for secrets (JS bundles, configs, etc.)
 			progressCallback("Scanning bundle files...", 72);
 			await yieldToEventLoop();
-			bundleFindings = this.attempt("Files in the bundle could not be scanned", ["security"], [], () =>
+			bundleFindings = await this.attempt(
+				"Files in the bundle could not be scanned",
+				["security"],
+				[],
 				this.scanFiles(appBundlePath, appBundlePath, plists, list)
 			);
 
 			// Step 14c: Flag leaked development artifacts shipped in the bundle
 			progressCallback("Checking debug artifacts...", 76);
 			await yieldToEventLoop();
-			bundleArtifactFindings = this.attempt(
+			bundleArtifactFindings = await this.attempt(
 				"Debug artifacts in the bundle could not be looked for",
 				["security"],
 				[],
-				() => findBundleDebugArtifacts(appBundlePath, list)
+				findBundleDebugArtifacts(appBundlePath, list)
 			);
 
 			progressCallback("Checking privacy manifests...", 79);
@@ -1053,7 +1056,10 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			progressCallback("Extracting localisation strings...", 82);
-			localisationStrings = this.attempt("Localisation strings could not be read", ["strings"], [], () =>
+			localisationStrings = await this.attempt(
+				"Localisation strings could not be read",
+				["strings"],
+				[],
 				extractLocalisationStrings(appBundlePath, plists, list)
 			);
 		}
@@ -1273,9 +1279,9 @@ export class AnalysisSession {
 	}
 
 	/** Run a step that the rest of the analysis can do without. */
-	private attempt<T>(message: string, sections: SectionName[], fallback: T, step: () => T): T {
+	private async attempt<T>(message: string, sections: SectionName[], fallback: T, steps: Steps<T>): Promise<T> {
 		try {
-			return step();
+			return await runStepsInSlices(steps);
 		} catch (err) {
 			this.fail(message, sections, err);
 			return fallback;
@@ -1284,21 +1290,23 @@ export class AnalysisSession {
 
 	/** The Info.plist of the first of these folders that has one. */
 	private readInfoPlist(...folders: string[]): Record<string, PlistValue> {
-		return this.attempt("Info.plist could not be read", ["infoPlist", "overview"], {}, () => {
+		try {
 			for (const folder of folders) {
 				const plist = parseInfoPlist(folder);
 				if (!plist) continue;
 				if (!plist.ok) throw new Error(plist.error);
 				return plist.data.raw as Record<string, PlistValue>;
 			}
-			return {};
-		});
+		} catch (err) {
+			this.fail("Info.plist could not be read", ["infoPlist", "overview"], err);
+		}
+		return {};
 	}
 
 	/** Look for secrets and URLs in the files under `root`, which is the bundle or a folder in it. */
-	private scanFiles(root: string, bundlePath: string, plists: PlistCache, list: ListDir): SecurityFinding[] {
+	private *scanFiles(root: string, bundlePath: string, plists: PlistCache, list: ListDir): Steps<SecurityFinding[]> {
 		const urls = new Map<string, FileUrl>();
-		const findings = scanBundleFiles(root, plists, list, urls);
+		const findings = yield* scanBundleFiles(root, plists, list, urls);
 		const files = locateInBundle([...urls.values()], root, bundlePath);
 		[...urls.keys()].forEach((url, i) => {
 			this.fileUrls.set(url, files[i]!);
@@ -1444,10 +1452,12 @@ export class AnalysisSession {
 		if (this.needsSection("security")) {
 			progressCallback("Scanning package files...", 72);
 			await yieldToEventLoop();
-			packageFindings = this.scanFiles(extraction.dataDir, extraction.dataDir, plists, list);
+			packageFindings = await runStepsInSlices(
+				this.scanFiles(extraction.dataDir, extraction.dataDir, plists, list)
+			);
 			progressCallback("Checking debug artifacts...", 78);
 			await yieldToEventLoop();
-			packageFindings.push(...findBundleDebugArtifacts(extraction.dataDir, list));
+			packageFindings.push(...(await runStepsInSlices(findBundleDebugArtifacts(extraction.dataDir, list))));
 		}
 		const debMergedSecurity = await this.mergeSecurity(binaryResult, packageFindings, progressCallback, 84, 94);
 
@@ -1455,7 +1465,10 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			progressCallback("Extracting localisation strings...", 95);
-			localisationStrings = this.attempt("Localisation strings could not be read", ["strings"], [], () =>
+			localisationStrings = await this.attempt(
+				"Localisation strings could not be read",
+				["strings"],
+				[],
 				extractLocalisationStrings(extraction.dataDir, plists, list)
 			);
 		}
@@ -1591,11 +1604,11 @@ export class AnalysisSession {
 				// Unpacked `Resources/app` build. Any generic bundle scan covers its secrets too.
 				progressCallback("Scanning Electron app directory...", percent);
 				await yieldToEventLoop();
-				const appFiles = readAppDirectoryTextFiles(info.appPath);
+				const appFiles = await runStepsInSlices(readAppDirectoryTextFiles(info.appPath));
 				this.electronFindings = [
 					...this.electronFindings,
-					...(hasBundleScan ? [] : scanBundleFileContents(appFiles, this.fileUrls)),
-					...scanElectronText(info, appFiles)
+					...(hasBundleScan ? [] : await runStepsInSlices(scanBundleFileContents(appFiles, this.fileUrls))),
+					...(await runStepsInSlices(scanElectronText(info, appFiles)))
 				];
 				return info;
 			}
@@ -1608,13 +1621,13 @@ export class AnalysisSession {
 				return info;
 			}
 			this.asarArchive = parsed.data;
-			const files = readAsarTextFiles(parsed.data);
+			const files = await runStepsInSlices(readAsarTextFiles(parsed.data));
 			const unpackedHtml = readAsarUnpackedHtmlFiles(parsed.data);
 			const textFiles = [...files, ...unpackedHtml];
 			this.electronFindings = [
 				...this.electronFindings,
-				...scanBundleFileContents(files, this.fileUrls),
-				...scanElectronText(info, textFiles)
+				...(await runStepsInSlices(scanBundleFileContents(files, this.fileUrls))),
+				...(await runStepsInSlices(scanElectronText(info, textFiles)))
 			];
 		} catch (err) {
 			this.fail("The Electron app could not be scanned", ["electron", "security"], err);
@@ -1684,19 +1697,23 @@ export class AnalysisSession {
 			// Scan bundle files for secrets
 			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
-			bundleFindings = this.attempt("Files in the bundle could not be scanned", ["security"], [], () =>
+			bundleFindings = await this.attempt(
+				"Files in the bundle could not be scanned",
+				["security"],
+				[],
 				this.scanFiles(bundleRoot, bundlePath, plists, list)
 			);
 
 			// Flag leaked development artifacts shipped in the bundle
 			progressCallback("Checking debug artifacts...", 74);
 			await yieldToEventLoop();
-			bundleArtifactFindings = this.attempt(
+			const artifacts = await this.attempt(
 				"Debug artifacts in the bundle could not be looked for",
 				["security"],
 				[],
-				() => locateInBundle(findBundleDebugArtifacts(bundleRoot, list), bundleRoot, bundlePath)
+				findBundleDebugArtifacts(bundleRoot, list)
 			);
+			bundleArtifactFindings = locateInBundle(artifacts, bundleRoot, bundlePath);
 
 			progressCallback("Checking privacy manifests...", 77);
 			bundleArtifactFindings.push(
@@ -1719,7 +1736,10 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			progressCallback("Extracting localisation strings...", 84);
-			localisationStrings = this.attempt("Localisation strings could not be read", ["strings"], [], () =>
+			localisationStrings = await this.attempt(
+				"Localisation strings could not be read",
+				["strings"],
+				[],
 				extractLocalisationStrings(bundleRoot, plists, list)
 			);
 		}
@@ -1869,7 +1889,10 @@ export class AnalysisSession {
 			// Scan the main slice's bundle files for secrets (other slices ship the same resources)
 			progressCallback("Scanning bundle files...", 70);
 			await yieldToEventLoop();
-			bundleFindings = this.attempt("Files in the bundle could not be scanned", ["security"], [], () =>
+			bundleFindings = await this.attempt(
+				"Files in the bundle could not be scanned",
+				["security"],
+				[],
 				this.scanFiles(libraryDir, xcframeworkPath, plists, list)
 			);
 
@@ -1877,18 +1900,21 @@ export class AnalysisSession {
 			// dSYMs sit beside the library in each slice directory
 			progressCallback("Checking debug artifacts...", 76);
 			await yieldToEventLoop();
-			bundleArtifactFindings = this.attempt(
+			bundleArtifactFindings = await this.attempt(
 				"Debug artifacts in the bundle could not be looked for",
 				["security"],
 				[],
-				() => findBundleDebugArtifacts(xcframeworkPath, list)
+				findBundleDebugArtifacts(xcframeworkPath, list)
 			);
 		}
 
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			progressCallback("Extracting localisation strings...", 82);
-			localisationStrings = this.attempt("Localisation strings could not be read", ["strings"], [], () =>
+			localisationStrings = await this.attempt(
+				"Localisation strings could not be read",
+				["strings"],
+				[],
 				extractLocalisationStrings(libraryDir, plists, list)
 			);
 		}
@@ -1971,7 +1997,10 @@ export class AnalysisSession {
 		let localisationStrings: LocalisationString[] = [];
 		if (this.needsSection("strings")) {
 			progressCallback("Extracting localisation strings...", 95);
-			localisationStrings = this.attempt("Localisation strings could not be read", ["strings"], [], () =>
+			localisationStrings = await this.attempt(
+				"Localisation strings could not be read",
+				["strings"],
+				[],
 				extractLocalisationStrings(folderPath, undefined, list)
 			);
 		}

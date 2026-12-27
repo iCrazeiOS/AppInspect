@@ -7,6 +7,7 @@
  * Does NOT demangle Swift/C++ names or parse dyld bind opcodes.
  */
 
+import type { Steps } from "../util/steps";
 import { readCString } from "./load-commands";
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -87,12 +88,12 @@ function readStringFromTable(dataView: DataView, strTableOffset: number, n_strx:
  * @param is64Bit      Whether this is a 64-bit Mach-O (nlist_64 vs nlist)
  * @returns            Array of parsed Symbol entries (no STABS)
  */
-export function parseSymbolTable(
+export function* parseSymbolTable(
 	buffer: ArrayBuffer,
 	symtabInfo: SymtabInfo | null,
 	littleEndian: boolean,
 	is64Bit: boolean = true
-): SymbolEntry[] {
+): Steps<SymbolEntry[]> {
 	if (!symtabInfo) return [];
 
 	const { symoff, nsyms, stroff } = symtabInfo;
@@ -104,6 +105,7 @@ export function parseSymbolTable(
 	const entrySize = is64Bit ? NLIST_64_SIZE : NLIST_32_SIZE;
 
 	for (let i = 0; i < nsyms; i++) {
+		if ((i & 0x3ff) === 0) yield;
 		const entryOffset = symoff + i * entrySize;
 
 		// Bounds check

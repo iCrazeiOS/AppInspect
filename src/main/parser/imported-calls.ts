@@ -1,5 +1,6 @@
 /** Finds calls to imported functions in arm64 code, and what a constant argument of them is. */
 
+import type { Steps } from "../util/steps";
 import { vmaddrToFileOffset } from "./address";
 import { mapStubs, signExtend } from "./arm64-stubs";
 import type { BindEntry } from "./classic-fixups";
@@ -11,6 +12,9 @@ const SYS_PTRACE = 26;
 const SYSCALL_REGISTER = 16;
 /** `svc #0x80`, as it is in the file */
 const SVC = Buffer.from([0x01, 0x10, 0x00, 0xd4]);
+
+/** Bytes of code to search at a time. */
+const SEARCH_SIZE = 0x400000;
 
 /** Instructions before a call that may set its arguments. */
 const ARGUMENT_WINDOW = 12;
@@ -85,7 +89,7 @@ function constantBefore(view: DataView, offset: number, register: number): numbe
 }
 
 /** Where the code tells the system to stop debuggers from attaching, with `ptrace` or its system call. */
-export function findDenyAttach(image: Arm64Image): Omit<ImportedCall, "symbol"> | null {
+export function* findDenyAttach(image: Arm64Image): Steps<Omit<ImportedCall, "symbol"> | null> {
 	const text = image.cputype === CPU_TYPE_ARM64 ? findText(image.segments) : null;
 	if (!text) return null;
 	const view = new DataView(image.buffer);
@@ -93,15 +97,19 @@ export function findDenyAttach(image: Arm64Image): Omit<ImportedCall, "symbol"> 
 		if (constantBefore(view, offset, 0) === PT_DENY_ATTACH) return { address, offset };
 	}
 	const length = Math.max(0, Math.min(text.size, view.byteLength - text.offset));
-	const code = Buffer.from(image.buffer, text.offset, length);
-	for (let at = code.indexOf(SVC); at !== -1; at = code.indexOf(SVC, at + 1)) {
-		const offset = text.offset + at;
-		if (
-			at % 4 === 0 &&
-			constantBefore(view, offset, SYSCALL_REGISTER) === SYS_PTRACE &&
-			constantBefore(view, offset, 0) === PT_DENY_ATTACH
-		) {
-			return { address: text.address + BigInt(at), offset };
+	for (let start = 0; start < length; start += SEARCH_SIZE) {
+		yield;
+		// Instructions are aligned, so none crosses from one part to the next
+		const code = Buffer.from(image.buffer, text.offset + start, Math.min(SEARCH_SIZE, length - start));
+		for (let at = code.indexOf(SVC); at !== -1; at = code.indexOf(SVC, at + 1)) {
+			const offset = text.offset + start + at;
+			if (
+				at % 4 === 0 &&
+				constantBefore(view, offset, SYSCALL_REGISTER) === SYS_PTRACE &&
+				constantBefore(view, offset, 0) === PT_DENY_ATTACH
+			) {
+				return { address: text.address + BigInt(start + at), offset };
+			}
 		}
 	}
 	return null;

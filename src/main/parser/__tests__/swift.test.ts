@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { runSteps } from "../../util/steps";
 import type { Section64, Segment64 } from "../load-commands";
 import { extractSwiftMetadata } from "../swift";
 import { initSwiftDemangler } from "../swift-demangle";
@@ -457,7 +458,7 @@ function buildGenericVTableFixture(): {
 
 describe("extractSwiftMetadata", () => {
 	it("returns an empty result when Swift sections are missing", () => {
-		const result = extractSwiftMetadata(new ArrayBuffer(0x100), [makeSegment([])], true, true);
+		const result = runSteps(extractSwiftMetadata(new ArrayBuffer(0x100), [makeSegment([])], true, true));
 		expect(result.present).toBe(false);
 		expect(result.types).toEqual([]);
 		expect(result.protocols).toEqual([]);
@@ -467,7 +468,7 @@ describe("extractSwiftMetadata", () => {
 	it("extracts nominal types, stored properties, and superclasses", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments } = buildFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 
 		expect(result.present).toBe(true);
 		expect(result.types).toHaveLength(3);
@@ -491,7 +492,7 @@ describe("extractSwiftMetadata", () => {
 	it("keeps nesting for a type declared inside an extension", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments } = buildFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 
 		const nested = result.types.find((t) => t.fullName === "Test.Person.Inner");
 		expect(nested).toBeDefined();
@@ -511,7 +512,7 @@ describe("extractSwiftMetadata", () => {
 		]);
 		const rebaseMap = new Map([[SLOT_REBASE, BASE + BigInt(ADDRESS_DESC)]]);
 
-		const result = extractSwiftMetadata(buffer, segments, true, true, bindMap, rebaseMap);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, bindMap, rebaseMap));
 		const symbolic = result.types.find((t) => t.fullName === "Test.Symbolic");
 
 		expect(symbolic).toBeDefined();
@@ -543,7 +544,7 @@ describe("extractSwiftMetadata", () => {
 		const symbols = [
 			{ name: "_$s4Test7AddressV4sendyyF", demangled: "Test.Address.send() -> ()", address: BASE + 0x900n }
 		];
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 		const summary = result.types
 			.filter((type) => type.fullName === "Test.Address")
 			.map((type) => [type.fields.map((field) => field.name), type.protocols, type.methods?.length ?? 0]);
@@ -561,7 +562,7 @@ describe("extractSwiftMetadata", () => {
 		writeRelative(buffer, ANONYMOUS + 4, ADDRESS_DESC);
 		writeRelative(buffer, PERSON_DESC + 4, ANONYMOUS);
 
-		const { types } = extractSwiftMetadata(buffer, segments, true, true);
+		const { types } = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(types.find((type) => type.name === "Person")?.parentAddress).toBe("0x100000180");
 		expect(types.find((type) => type.name === "Address")?.parentAddress).toBeUndefined();
 	});
@@ -571,7 +572,7 @@ describe("extractSwiftMetadata", () => {
 		writeCString(buffer, 0x500, "__C");
 		writeRelative(buffer, PERSON_DESC + 8, 0x520);
 
-		const { types, conformances } = extractSwiftMetadata(buffer, segments, true, true);
+		const { types, conformances } = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(types.filter((type) => type.fullName === "__C.Address")).toHaveLength(1);
 		expect(conformances).toHaveLength(1);
 	});
@@ -581,7 +582,7 @@ describe("extractSwiftMetadata", () => {
 		const { buffer, segments } = buildFixture(true);
 		new Uint8Array(buffer).set(new TextEncoder().encode("Café\0"), 0x510);
 
-		const symbolic = extractSwiftMetadata(buffer, segments, true, true).types.find(
+		const symbolic = runSteps(extractSwiftMetadata(buffer, segments, true, true)).types.find(
 			(t) => t.fullName === "Test.Symbolic"
 		);
 		expect(symbolic?.fields.find((f) => f.name === "direct")?.type).toBe("Test.Café");
@@ -598,7 +599,7 @@ describe("extractSwiftMetadata", () => {
 		view.setBigUint64(0x700, 0xdeadbeefn, true);
 
 		const rebaseMap = new Map([[0x700, BASE + BigInt(MODULE_DESC)]]);
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), rebaseMap);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), rebaseMap));
 
 		const address = result.types.find((t) => t.fullName === "Test.Address");
 		expect(address).toBeDefined();
@@ -608,7 +609,7 @@ describe("extractSwiftMetadata", () => {
 	it("extracts protocols and attaches resolved conformances", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments } = buildFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 
 		const protocol = result.protocols.find((p) => p.fullName === "Test.Named");
 		expect(protocol).toBeDefined();
@@ -639,7 +640,7 @@ describe("extractSwiftMetadata", () => {
 		view.setBigUint64(0x700, 0xdeadbeefn, true);
 
 		const rebaseMap = new Map([[0x700, BASE + BigInt(NAMED_PROTO)]]);
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), rebaseMap);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), rebaseMap));
 
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
@@ -667,7 +668,7 @@ describe("extractSwiftMetadata", () => {
 
 		const bindMap = new Map([[0x600, { ordinal: 0, symbolName: "_$sSYMp", addend: 0n }]]);
 
-		const result = extractSwiftMetadata(buffer, segments, true, true, bindMap);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, bindMap));
 		expect(result.conformances).toContainEqual({
 			typeName: "Test.Person",
 			typeDescriptorAddress: "0x100000120",
@@ -685,7 +686,7 @@ describe("extractSwiftMetadata", () => {
 		writeRelative(buffer, PERSON_CONFORMANCE + 4, 0x580);
 		view.setUint32(PERSON_CONFORMANCE + 12, 2 << 3, true); // DirectObjCClassName
 
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(result.conformances).toContainEqual({
 			typeName: "MyObjCClass",
 			protocolName: "Test.Named",
@@ -707,7 +708,7 @@ describe("extractSwiftMetadata", () => {
 		view.setBigUint64(0x600, BASE + 0x580n, true);
 		view.setUint32(PERSON_CONFORMANCE + 12, 3 << 3, true); // IndirectObjCClass
 
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(result.conformances).toEqual([]);
 		expect(result.unresolvedConformances).toBe(1);
 	});
@@ -717,7 +718,7 @@ describe("extractSwiftMetadata", () => {
 		const typesSection = segments[0]!.sections.find((s) => s.sectname === "__swift5_types")!;
 		typesSection.size = 0n;
 
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(result.present).toBe(true);
 		expect(result.types).toEqual([]);
 		expect(result.protocols).toHaveLength(1);
@@ -733,7 +734,7 @@ describe("extractSwiftMetadata", () => {
 		writeRelative(buffer, descriptorOffset + 8, 0x530);
 		writeRelative(buffer, 0x1010, descriptorOffset);
 
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(result.protocols).toEqual([]);
 	});
 
@@ -741,7 +742,7 @@ describe("extractSwiftMetadata", () => {
 		const { buffer, segments } = buildFixture();
 		new DataView(buffer).setInt32(0x1000, 0x7fffffff, true);
 
-		const result = extractSwiftMetadata(buffer, segments, true, true);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true));
 		expect(result.types.some((t) => t.fullName === "Test.Address")).toBe(true);
 	});
 });
@@ -750,7 +751,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("recovers class vtable methods, metadata, field offsets, and extra symbol methods", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 
 		const service = result.types.find((type) => type.fullName === "Test.Service");
 		expect(service).toBeDefined();
@@ -801,7 +802,8 @@ describe("Swift methods, vtables, and witness tables", () => {
 		view.setUint32(CLASS + 0x40, 0x10, true); // instance method
 		writeRelative(buffer, CLASS + 0x44, 0x900);
 
-		const service = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols).types[0];
+		const service = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols))
+			.types[0];
 		const slots = service?.methods?.filter((method) => method.source === "vtable");
 		expect(slots?.map((method) => method.address)).toEqual(["0x100000900"]);
 	});
@@ -809,7 +811,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("resolves witness-table entries and enriches protocol requirement names", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 
 		const convention = result.conformances.find(
 			(conformance) => conformance.typeName === "Test.Service" && conformance.protocolName === "Test.Loadable"
@@ -889,7 +891,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 				makeSection("__DATA_CONST", "__objc_classlist", 0x1100, 8)
 			])
 		];
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 
 		const conformance = result.conformances.find((item) => item.protocolName === "Test.Loadable");
 		expect(conformance?.witnessTable?.entries[0]).toEqual({
@@ -910,7 +912,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("records lazy witness tables and their accessors", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 
 		const conformance = result.conformances.find(
 			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"
@@ -931,7 +933,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 		const accessorFor = (type: string, conformance: string) => {
 			const demangled = `lazy protocol witness table accessor for type ${type} and conformance ${conformance} : Test.Loadable in Test`;
 			const renamed = symbols.map((symbol) => (symbol.name.endsWith("Wl") ? { ...symbol, demangled } : symbol));
-			const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), renamed);
+			const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), renamed));
 			return result.conformances.find((item) => item.typeName === "Test.Service")?.witnessTable?.accessor;
 		};
 
@@ -945,7 +947,7 @@ describe("Swift methods, vtables, and witness tables", () => {
 	it("finds a generic class vtable after the generic header", async () => {
 		await initSwiftDemangler();
 		const { buffer, segments, symbols } = buildGenericVTableFixture();
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols);
+		const result = runSteps(extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), symbols));
 
 		const box = result.types.find((type) => type.fullName === "Box");
 		expect(box?.generic).toBe(true);
@@ -965,7 +967,9 @@ describe("Swift methods, vtables, and witness tables", () => {
 		const { buffer, segments, symbols } = buildMethodAndWitnessFixture(true);
 		new DataView(buffer).setUint32(0x400 + 12, 0x20000, true);
 		const withoutAccessor = symbols.filter((symbol) => !symbol.name.endsWith("Wl"));
-		const result = extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), withoutAccessor);
+		const result = runSteps(
+			extractSwiftMetadata(buffer, segments, true, true, new Map(), new Map(), withoutAccessor)
+		);
 
 		const conformance = result.conformances.find(
 			(item) => item.typeName === "Test.Service" && item.protocolName === "Test.Loadable"

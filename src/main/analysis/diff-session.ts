@@ -31,7 +31,7 @@ import type {
 import { ImageChoiceError } from "../dyld-cache/extractor";
 import { parseFatHeader, parseMachOHeader } from "../parser/macho";
 import { readFileRange } from "../util/read-range";
-import { yieldToEventLoop } from "./binary-pipeline";
+import { yieldToEventLoop } from "../util/steps";
 import { bundleRelativePath } from "./containers/shared";
 import {
 	binaryDiffSections,

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import type { ElectronInfo, SecurityFinding } from "../../../shared/types";
+import { runSteps } from "../../util/steps";
 import { readAppDirectoryTextFiles, scanElectronText } from "../scan";
 
 let TMP_DIR = "";
@@ -58,7 +59,7 @@ describe("readAppDirectoryTextFiles", () => {
 			"package.json": '{"name":"demo","main":"out/main.js"}'
 		});
 
-		expect(readAppDirectoryTextFiles(appDir, LIMITS)).toEqual([
+		expect(runSteps(readAppDirectoryTextFiles(appDir, LIMITS))).toEqual([
 			{ relativePath: "app/out/index.html", content: "<script></script>" },
 			{ relativePath: "app/out/main.js", content: "console.log(1)" },
 			{ relativePath: "app/package.json", content: '{"name":"demo","main":"out/main.js"}' }
@@ -71,10 +72,12 @@ describe("readAppDirectoryTextFiles", () => {
 			"big.js": "x".repeat(1000)
 		});
 
-		const files = readAppDirectoryTextFiles(appDir, {
-			maxFileSize: 500,
-			maxBundleSize: 1024 * 1024
-		});
+		const files = runSteps(
+			readAppDirectoryTextFiles(appDir, {
+				maxFileSize: 500,
+				maxBundleSize: 1024 * 1024
+			})
+		);
 		expect(files.map((file) => file.relativePath)).toEqual(["app/small.js"]);
 	});
 
@@ -85,10 +88,12 @@ describe("readAppDirectoryTextFiles", () => {
 			"c.js": "c".repeat(300)
 		});
 
-		const files = readAppDirectoryTextFiles(appDir, {
-			maxFileSize: 1024 * 1024,
-			maxBundleSize: 500
-		});
+		const files = runSteps(
+			readAppDirectoryTextFiles(appDir, {
+				maxFileSize: 1024 * 1024,
+				maxBundleSize: 500
+			})
+		);
 		expect(files.map((file) => file.relativePath)).toEqual(["app/a.js", "app/b.js"]);
 	});
 
@@ -105,17 +110,21 @@ describe("readAppDirectoryTextFiles", () => {
 			return; // symlink creation may require privileges
 		}
 
-		expect(readAppDirectoryTextFiles(appDir, LIMITS).map((file) => file.relativePath)).toEqual(["app/main.js"]);
+		expect(runSteps(readAppDirectoryTextFiles(appDir, LIMITS)).map((file) => file.relativePath)).toEqual([
+			"app/main.js"
+		]);
 	});
 });
 
 describe("scanElectronText with an app/ directory", () => {
 	it("treats the app's package main and vendor code like an archive", () => {
 		const info = makeInfo({ packageJson: { name: "demo", main: "out/main.js" } });
-		const findings = scanElectronText(info, [
-			{ relativePath: "app/out/main.js", content: 'app.commandLine.appendSwitch("inspect")' },
-			{ relativePath: "app/node_modules/vendor/index.js", content: "webSecurity: false" }
-		]);
+		const findings = runSteps(
+			scanElectronText(info, [
+				{ relativePath: "app/out/main.js", content: 'app.commandLine.appendSwitch("inspect")' },
+				{ relativePath: "app/node_modules/vendor/index.js", content: "webSecurity: false" }
+			])
+		);
 
 		expect(findings.map(summary)).toEqual([
 			["info", "electron-renderer", "webSecurity: false"],

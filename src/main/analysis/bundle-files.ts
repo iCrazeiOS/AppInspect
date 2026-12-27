@@ -7,12 +7,12 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-
 import type { LocalisationString, SecurityFinding } from "../../shared/types";
 import { decodeBomText, parsePlistBuffer } from "../parser/plist";
 import { loadSettings } from "../settings";
-import { withoutAsar } from "../util/no-asar";
+import { withoutAsar, withoutAsarInSteps } from "../util/no-asar";
 import { type ListDir, listDir, readDirSorted } from "../util/read-dir";
+import type { Steps } from "../util/steps";
 import type { FileUrl } from "./endpoints";
 import type { BundleFileEntry } from "./security";
 import { isScannableFile, scanBundleFileContents } from "./security";
@@ -66,8 +66,8 @@ export function scanBundleFiles(
 	plists: PlistCache = new Map(),
 	list: ListDir = listDir,
 	urls: Map<string, FileUrl> = new Map()
-): SecurityFinding[] {
-	return withoutAsar(() => scanBundleFileContents(readFiles(appBundlePath, plists, list), urls));
+): Steps<SecurityFinding[]> {
+	return withoutAsarInSteps(scanBundleFileContents(readFiles(appBundlePath, plists, list), urls));
 }
 
 function* readFiles(appBundlePath: string, plists: PlistCache, list: ListDir = listDir): Generator<BundleFileEntry> {
@@ -184,11 +184,11 @@ function parseStringsFile(fullPath: string, plists: PlistCache): Record<string, 
  * Walk the app bundle for .lproj directories and extract localisation strings
  * from all .strings files within them.
  */
-export function extractLocalisationStrings(
+export function* extractLocalisationStrings(
 	rootPath: string,
 	plists: PlistCache = new Map(),
 	list: ListDir = listDir
-): LocalisationString[] {
+): Steps<LocalisationString[]> {
 	const results: LocalisationString[] = [];
 	const { maxTotal, maxSingle } = getBundleSizeLimits();
 	let totalSize = 0;
@@ -210,7 +210,7 @@ export function extractLocalisationStrings(
 		}
 	}
 
-	function walkLproj(dir: string, language: string): void {
+	function* walkLproj(dir: string, language: string): Steps<void> {
 		if (totalSize >= maxTotal) return;
 
 		let entries: fs.Dirent[];
@@ -225,17 +225,18 @@ export function extractLocalisationStrings(
 			const fullPath = path.join(dir, entry.name);
 
 			if (entry.isDirectory()) {
-				walkLproj(fullPath, language);
+				yield* walkLproj(fullPath, language);
 				continue;
 			}
 
 			if (entry.isFile() && entry.name.endsWith(".strings")) {
 				readStringsFile(fullPath, language);
+				yield;
 			}
 		}
 	}
 
-	function walk(dir: string): void {
+	function* walk(dir: string): Steps<void> {
 		if (totalSize >= maxTotal) return;
 
 		let entries: fs.Dirent[];
@@ -256,9 +257,9 @@ export function extractLocalisationStrings(
 				if (entry.name.endsWith(".lproj")) {
 					// Process all .strings files anywhere within this lproj (e.g. storyboardc)
 					const language = entry.name.replace(/\.lproj$/, "");
-					walkLproj(fullPath, language);
+					yield* walkLproj(fullPath, language);
 				} else {
-					walk(fullPath);
+					yield* walk(fullPath);
 				}
 				continue;
 			}
@@ -266,10 +267,11 @@ export function extractLocalisationStrings(
 			// Standalone .strings files outside .lproj (no language)
 			if (entry.isFile() && entry.name.endsWith(".strings")) {
 				readStringsFile(fullPath, "");
+				yield;
 			}
 		}
 	}
 
-	walk(rootPath);
+	yield* walk(rootPath);
 	return results;
 }

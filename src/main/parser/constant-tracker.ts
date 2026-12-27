@@ -8,6 +8,7 @@
  * feed instructions in; the tracker offers each group of words used that way to `onWords`.
  */
 
+import type { Steps } from "../util/steps";
 /** A constant, or the two a conditional select picks from. An unknown side is undefined. */
 export type Constant = bigint | Select;
 
@@ -89,20 +90,8 @@ export type Flow = "next" | "call" | "return" | "jump" | "branch" | "table" | "s
 /** Applies the instruction at `offset` to the tracker and returns the offset of the next one. */
 export type Step = (tracker: ConstantTracker, offset: number) => number;
 
-/** Controls cooperative yielding during `runAsync` and `runRangesAsync`. */
-export interface AsyncRunControl {
-	/** Whether enough time has passed to yield. Checked periodically; cheap. */
-	shouldPause: () => boolean;
-	/** Yield to the event loop. */
-	pause: () => Promise<void>;
-	/** Return true to stop early; the run then reports false. */
-	shouldStop?: () => boolean;
-	/** Reports work completed so far as a fraction from 0 to 1. */
-	onProgress?: (fraction: number) => void;
-}
-
-/** How many instructions to apply between pause checks. */
-const PAUSE_CHECK_MASK = 0x3ff;
+/** How many instructions to apply between steps. */
+const STEP_MASK = 0x3ff;
 
 /** Instructions to follow past a taken branch: enough to reach the use of values set before it. */
 const BRANCH_LOOKAHEAD = 24;
@@ -534,19 +523,24 @@ export class ConstantTracker {
 	/**
 	 * Apply every instruction. Both sides of a branch are followed, but code after an
 	 * unconditional one starts afresh, so words always meet on a path that can run.
+	 * `onProgress` gets how far it is, from 0 to 1.
 	 */
-	run(): void {
-		this.runRange(this.start, this.end, 0);
+	run(onProgress?: (fraction: number) => void): Steps<void> {
+		return this.runRanges([{ start: this.start, end: this.end }], onProgress);
 	}
 
 	/**
 	 * Apply the instructions in each range, starting every range from the clean state a
 	 * function starts with. Used to scan only the ranges that can produce a value.
 	 */
-	runRanges(ranges: readonly { start: number; end: number }[]): void {
+	*runRanges(
+		ranges: readonly { start: number; end: number }[],
+		onProgress?: (fraction: number) => void
+	): Steps<void> {
+		const total = ranges.reduce((sum, range) => sum + Math.max(0, range.end - range.start), 0);
+		let done = 0;
 		let startIndex = 0;
-		for (let i = 0; i < ranges.length; i++) {
-			const range = ranges[i]!;
+		for (const [i, { start, end }] of ranges.entries()) {
 			if (i > 0) {
 				this.flow = "next";
 				this.zeroTest = undefined;
@@ -554,11 +548,22 @@ export class ConstantTracker {
 				if (this.arrivals.size > 0) this.arrivals.clear();
 				this.reset();
 			}
-			startIndex = this.runRange(range.start, range.end, startIndex);
+			startIndex = yield* this.runRange(start, end, startIndex, (offset) =>
+				onProgress?.(Math.min(1, (done + offset - start) / total))
+			);
+			done += Math.max(0, end - start);
+			// Most ranges are single functions, shorter than a step
+			if ((i & 0xf) === 0) yield;
 		}
+		onProgress?.(1);
 	}
 
-	private runRange(from: number, to: number, startIndex: number): number {
+	private *runRange(
+		from: number,
+		to: number,
+		startIndex: number,
+		onAdvance: (offset: number) => void
+	): Steps<number> {
 		const starts = this.options.functionStarts;
 		if (starts) {
 			while (startIndex < starts.length && starts[startIndex]! < from) startIndex++;
@@ -566,7 +571,12 @@ export class ConstantTracker {
 		const hasStarts = starts !== undefined;
 		let nextStart = starts?.[startIndex] ?? Number.POSITIVE_INFINITY;
 		const step = this.step;
+		let ticks = 0;
 		for (let offset = from; offset < to; ) {
+			if ((++ticks & STEP_MASK) === 0) {
+				onAdvance(offset);
+				yield;
+			}
 			const next = step(this, offset);
 			if (this.flow === "next" && this.zeroTest === undefined && next < nextStart) {
 				offset = next;
@@ -599,113 +609,6 @@ export class ConstantTracker {
 			offset = next;
 		}
 		return startIndex;
-	}
-
-	/** Like `run`, yielding to the event loop as `control` asks. Returns false when stopped early. */
-	async runAsync(control: AsyncRunControl): Promise<boolean> {
-		const total = Math.max(1, this.end - this.start);
-		const next = await this.runRangeAsync(this.start, this.end, 0, control, (offset) => {
-			control.onProgress?.(Math.max(0, Math.min(1, (offset - this.start) / total)));
-		});
-		if (next === null) return false;
-		control.onProgress?.(1);
-		return true;
-	}
-
-	/** Like `runRanges`, yielding to the event loop as `control` asks. Returns false when stopped early. */
-	async runRangesAsync(
-		ranges: readonly { start: number; end: number }[],
-		control: AsyncRunControl
-	): Promise<boolean> {
-		const lengths = ranges.map((range) => Math.max(0, range.end - range.start));
-		const total = lengths.reduce((sum, length) => sum + length, 0);
-		const progress = control.onProgress;
-		let done = 0;
-		let startIndex = 0;
-		for (let i = 0; i < ranges.length; i++) {
-			if (control.shouldStop?.()) return false;
-			const range = ranges[i]!;
-			const length = lengths[i]!;
-			if (i > 0) {
-				this.flow = "next";
-				this.zeroTest = undefined;
-				this.table = undefined;
-				if (this.arrivals.size > 0) this.arrivals.clear();
-				this.reset();
-			}
-			const next = await this.runRangeAsync(range.start, range.end, startIndex, control, (offset) => {
-				const within = Math.max(0, Math.min(1, (offset - range.start) / Math.max(1, length)));
-				progress?.(total > 0 ? Math.min(1, (done + within * length) / total) : 1);
-			});
-			if (next === null) return false;
-			startIndex = next;
-			done += length;
-			progress?.(total > 0 ? Math.min(1, done / total) : 1);
-			if (control.shouldPause()) await control.pause();
-		}
-		progress?.(1);
-		return !control.shouldStop?.();
-	}
-
-	/** Apply one range; returns null if stopped early. */
-	private async runRangeAsync(
-		from: number,
-		to: number,
-		startIndex: number,
-		control: AsyncRunControl,
-		onAdvance?: (offset: number) => void
-	): Promise<number | null> {
-		const starts = this.options.functionStarts;
-		if (starts) {
-			while (startIndex < starts.length && starts[startIndex]! < from) startIndex++;
-		}
-		const hasStarts = starts !== undefined;
-		let nextStart = starts?.[startIndex] ?? Number.POSITIVE_INFINITY;
-		const step = this.step;
-		let ticks = 0;
-		for (let offset = from; offset < to; ) {
-			const next = step(this, offset);
-			if (this.flow === "next" && this.zeroTest === undefined && next < nextStart) {
-				offset = next;
-				if ((++ticks & PAUSE_CHECK_MASK) === 0) {
-					if (control.shouldStop?.()) return null;
-					onAdvance?.(offset);
-					if (control.shouldPause()) await control.pause();
-				}
-				continue;
-			}
-			if (this.flow !== "next") this.offerAtFlow();
-			const flow = this.flow as Flow;
-			if (hasStarts) {
-				while (nextStart < next) {
-					startIndex++;
-					nextStart = starts![startIndex] ?? Number.POSITIVE_INFINITY;
-				}
-			}
-			const isFunctionStart = nextStart === next;
-			const zeroTest = this.zeroTest as { register: number; isZeroAtTarget: boolean } | undefined;
-			if (flow === "jump" || flow === "branch") this.follow(next);
-			// Without function starts, the end of the cases of a jump table is unknown
-			else if (flow === "table" && hasStarts) this.table = this.fork();
-			if (zeroTest && !zeroTest.isZeroAtTarget) this.setZero(zeroTest.register, next);
-			if (isFunctionStart) {
-				this.table = undefined;
-				if (this.arrivals.size > 0) this.arrivals.clear();
-			}
-			if (flow === "call") this.clobber();
-			const falls = flow === "next" || flow === "call" || flow === "branch";
-			if (isFunctionStart || !falls) this.reset();
-			if (!falls) this.arrive(next);
-			if (flow !== "next") this.flow = "next";
-			if (zeroTest !== undefined) this.zeroTest = undefined;
-			offset = next;
-			if ((++ticks & PAUSE_CHECK_MASK) === 0) {
-				if (control.shouldStop?.()) return null;
-				onAdvance?.(offset);
-				if (control.shouldPause()) await control.pause();
-			}
-		}
-		return control.shouldStop?.() ? null : startIndex;
 	}
 
 	/** Apply the instruction at `offset`. A call to a tiny function applies that function's instead. */
