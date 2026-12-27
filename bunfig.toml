@@ -1,5 +1,10 @@
 # Bun configuration
-#
+
+# Ignore package versions published in the last 7 days (in seconds), which gives a
+# compromised release time to be found and pulled before it can be installed.
+[install]
+minimumReleaseAge = 604800
+
 # `root` scopes file discovery. Without it, `bun test` walks the whole
 # directory tree and picks up any compiled *.test.js files in dist/ (e.g. from
 # running `tsc` without --noEmit) -- stale copies that still pass green long
