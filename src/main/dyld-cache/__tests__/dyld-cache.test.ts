@@ -53,7 +53,10 @@ describe("dyld_shared_cache", () => {
 	it("has an image for each binary, in the order they were chosen", async () => {
 		const { result, session } = await open(create("iOS 27, arm64e"), ["libbase.dylib", "demo", BASE_ALIAS]);
 		const { binaries, bundlePath } = result.overview.ipa;
-		expect(binaries.map((binary) => binary.path.slice(bundlePath.length))).toEqual([BASE, DEMO]);
+		expect(binaries.map((binary) => binary.path.slice(bundlePath.length).replaceAll(path.sep, "/"))).toEqual([
+			BASE,
+			DEMO
+		]);
 		expect(result.objc.classes.map((c) => c.name)).toEqual(["Base"]);
 		expect((await session.analyseBinary(1, () => {})).objc.classes.map((c) => c.name)).toEqual(["Demo"]);
 	});
