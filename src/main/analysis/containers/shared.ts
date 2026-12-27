@@ -15,9 +15,18 @@ import { type DEBExtractionResult, extractDEB } from "../../deb/extractor";
 import type { BinaryInfo } from "../../ipa/extractor";
 import { loadSettings } from "../../settings";
 import { extractStaticLibrary } from "../../static-library/extractor";
-import { analyseBinaryFileWithDeferred, yieldToEventLoop } from "../binary-pipeline";
+import { analyseBinaryFileWithDeferred, type ScanOptions, yieldToEventLoop } from "../binary-pipeline";
 import { extractToCache, getCacheDir } from "../cache";
 import { type ProgressCallback, scaleProgress } from "../progress";
+
+/** Leaves out everything that no finding is based on. */
+const SECURITY_ONLY: ScanOptions = {
+	skipObjC: true,
+	skipSwift: true,
+	skipCodesign: true,
+	skipHooks: true,
+	skipSize: true
+};
 
 /**
  * When the `scanAllBinaries` setting is enabled, run the security scan over
@@ -58,7 +67,8 @@ export async function scanAdditionalBinaries(
 				bin.path,
 				pipelineProgress,
 				preferredArch?.cpuType,
-				preferredArch?.cpuSubtype
+				preferredArch?.cpuSubtype,
+				SECURITY_ONLY
 			);
 			if (deferred) {
 				deferred.onProgress = ({ percent }) => {
