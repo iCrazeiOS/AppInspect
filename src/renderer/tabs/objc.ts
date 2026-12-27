@@ -57,6 +57,22 @@ interface MemberGroup {
 	members: Member[];
 }
 
+const LOGOS_HOOK_COLLAPSED_KEY = "appinspect:objc:logos-hook-collapsed";
+
+function loadLogosHookCollapsed(): boolean {
+	try {
+		return localStorage.getItem(LOGOS_HOOK_COLLAPSED_KEY) === "true";
+	} catch {
+		return false;
+	}
+}
+
+function saveLogosHookCollapsed(value: boolean): void {
+	try {
+		localStorage.setItem(LOGOS_HOOK_COLLAPSED_KEY, String(value));
+	} catch {}
+}
+
 // ── Describing what is selected ──
 
 function categoryName({ className, name }: ObjCCategory): string {
@@ -534,23 +550,40 @@ export function renderObjC(
 	function buildLogosHook(className: string, method: ObjCMethod): HTMLElement[] {
 		const parsed = parseMethodSignature(method.signature);
 		if (!parsed) return [];
-		const title = el("h4", "heading", "Logos hook");
+		const title = el("button", "detail-group heading");
+		title.type = "button";
 		// A signature that lost an argument (vector types have no encoding) spells another selector
 		const hook = parsed.selector === method.selector ? generateLogosHook(className, parsed) : null;
-		if (!hook) {
-			return [
-				title,
+		const body: HTMLElement[] = [];
+		if (hook) {
+			const code = el("pre", "code inspector-hook");
+			code.innerHTML = highlightLogos(hook);
+			body.push(
+				code,
+				buildButton("Copy Logos hook", () => copyText(hook, "Copied Logos hook"), { variant: "accent" })
+			);
+		} else {
+			body.push(
 				el(
 					"p",
 					"note",
 					"Not available: the binary does not record the full type of an argument or return value."
 				)
-			];
+			);
 		}
-		const code = el("pre", "code inspector-hook");
-		code.innerHTML = highlightLogos(hook);
-		const copy = buildButton("Copy Logos hook", () => copyText(hook, "Copied Logos hook"), { variant: "accent" });
-		return [title, code, copy];
+		let collapsed = loadLogosHookCollapsed();
+		const update = (): void => {
+			title.textContent = `${caret(!collapsed)} Logos hook`;
+			title.setAttribute("aria-expanded", String(!collapsed));
+			for (const child of body) child.classList.toggle("hidden", collapsed);
+		};
+		title.addEventListener("click", () => {
+			collapsed = !collapsed;
+			saveLogosHookCollapsed(collapsed);
+			update();
+		});
+		update();
+		return [title, ...body];
 	}
 
 	backBtn.disabled = true;
