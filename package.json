@@ -57,6 +57,9 @@
         }
       ]
     },
+    "dmg": {
+      "filesystem": "APFS"
+    },
     "win": {
       "target": [
         "nsis"
