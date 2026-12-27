@@ -153,9 +153,8 @@ describe("AnalysisSession.readHex length clamping", () => {
 
 describe("AnalysisSession.resolveBinary", () => {
 	it("resolves the active binary without recomputing", async () => {
-		const { result, path: binPath } = await session.resolveBinary(0);
+		const result = await session.resolveBinary(0);
 		expect(session.getResult()).toBe(result);
-		expect(binPath).toBe(TEST_FILE);
 	});
 
 	it("reads hex from a specific binary index", async () => {

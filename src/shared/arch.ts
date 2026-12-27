@@ -123,6 +123,18 @@ export function archMatches(arch: { cputype: number; cpusubtype: number }, prefe
 	return !generic || generic.has(sub);
 }
 
+/** The slice to read from a fat binary: the preferred one, else arm64, else the first. */
+export function selectSlice<T extends { cputype: number; cpusubtype: number }>(
+	slices: readonly T[],
+	preference?: ArchPreference | null
+): T | undefined {
+	return (
+		(preference && slices.find((slice) => archMatches(slice, preference))) ||
+		slices.find((slice) => slice.cputype === CPU_TYPE_ARM64) ||
+		slices[0]
+	);
+}
+
 /** Comma-separated names of the slices in a fat binary. */
 export function describeArchs(archs: FatArch[]): string {
 	return archs.map((a) => formatArch(a.cputype, a.cpusubtype)).join(", ");

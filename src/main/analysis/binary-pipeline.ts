@@ -6,7 +6,7 @@
  * continues when individual parsers fail.
  */
 
-import { type ArchPreference, archMatches, CPU_TYPE_ARM64, describeArchs, formatArch } from "../../shared/arch";
+import { type ArchPreference, archMatches, describeArchs, formatArch, selectSlice } from "../../shared/arch";
 import { isMacOSPlatform } from "../../shared/macho";
 import type {
 	AnalysisResult,
@@ -103,7 +103,7 @@ export interface BinaryAnalysisResult {
 }
 
 /**
- * Terminal analysis steps that produce standalone outputs and feed none of the
+ * What to leave out of an analysis. Most are terminal steps that produce standalone outputs and feed none of the
  * name sources (libraries, symbols, strings, classes). Set a flag to skip that
  * step and yield its empty default. Used by the search index, which keeps only
  * names — see `ensureSearchIndex`. Defaults to running everything.
@@ -117,6 +117,8 @@ export interface ScanOptions {
 	skipSecurity?: boolean; // security findings + hardening
 	skipHooks?: boolean; // hook detection
 	skipSize?: boolean; // size breakdown
+	/** Read the default slice when the binary lacks the requested architecture, instead of throwing. */
+	isArchOptional?: boolean;
 }
 
 /** Progress of deferred binary work: inline string hits and how far the scan has got. */
@@ -285,6 +287,7 @@ async function runBinaryAnalysis(
 	let archError: string | null = null;
 	const preference: ArchPreference | null =
 		preferredCpuType != null ? { cpuType: preferredCpuType, cpuSubtype: preferredCpuSubtype } : null;
+	const requiredArch = options.isArchOptional ? null : preference;
 
 	try {
 		const fatResult = parseFatHeader(buffer);
@@ -294,24 +297,17 @@ async function runBinaryAnalysis(
 			// the result advertises no fat architectures for a thin binary.
 			const parsedSlices = fatResult.data;
 			const isThinPlaceholder = parsedSlices.length === 1 && parsedSlices[0]!.cputype === 0;
-			const thinSlice = isThinPlaceholder ? parsedSlices[0]! : undefined;
 			fatArchs = isThinPlaceholder ? [] : parsedSlices;
 
-			// Select the requested arch when one was supplied, otherwise prefer
-			// arm64 and fall back to the first available slice.
-			const preferredArch = preference ? parsedSlices.find((a) => archMatches(a, preference)) : undefined;
-			if (preference && !preferredArch && !isThinPlaceholder) {
+			const selectedArch = selectSlice(parsedSlices, preference);
+			if (requiredArch && !isThinPlaceholder && !(selectedArch && archMatches(selectedArch, requiredArch))) {
 				archError = `Requested architecture ${formatArch(
-					preference.cpuType,
-					preference.cpuSubtype
+					requiredArch.cpuType,
+					requiredArch.cpuSubtype
 				)} not present; available: ${describeArchs(parsedSlices)}`;
 			}
-			const arm64Arch = parsedSlices.find((a) => a.cputype === CPU_TYPE_ARM64);
-			const selectedArch = preference
-				? (preferredArch ?? thinSlice)
-				: (arm64Arch ?? thinSlice ?? parsedSlices[0]);
 
-			if (selectedArch) {
+			if (selectedArch && !archError) {
 				// Read only the selected architecture, so all internal offsets
 				// (symoff, stroff, section offsets, etc.) are correct.
 				// Thin binaries (offset=0, size=full) are already in the buffer.
@@ -327,10 +323,10 @@ async function runBinaryAnalysis(
 				if (headerResult.ok) {
 					machoFile = headerResult.data;
 					header = machoFile.header;
-					if (preference && !archMatches(header, preference)) {
+					if (requiredArch && !archMatches(header, requiredArch)) {
 						archError = `Requested architecture ${formatArch(
-							preference.cpuType,
-							preference.cpuSubtype
+							requiredArch.cpuType,
+							requiredArch.cpuSubtype
 						)} not present; binary is ${formatArch(header.cputype, header.cpusubtype)}`;
 					}
 				} else {
@@ -343,10 +339,10 @@ async function runBinaryAnalysis(
 			if (headerResult.ok) {
 				machoFile = headerResult.data;
 				header = machoFile.header;
-				if (preference && !archMatches(header, preference)) {
+				if (requiredArch && !archMatches(header, requiredArch)) {
 					archError = `Requested architecture ${formatArch(
-						preference.cpuType,
-						preference.cpuSubtype
+						requiredArch.cpuType,
+						requiredArch.cpuSubtype
 					)} not present; binary is ${formatArch(header.cputype, header.cpusubtype)}`;
 				}
 			} else {

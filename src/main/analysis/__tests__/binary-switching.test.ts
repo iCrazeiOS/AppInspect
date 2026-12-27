@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { zipSync } from "fflate";
-import { CPU_TYPE_X86_64 } from "../../../shared/arch";
+import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../../shared/arch";
 import type { AnalysisResult } from "../../../shared/types";
 import { arArchive, buildObjectFile } from "../../parser/__tests__/fixtures";
 import * as settings from "../../settings";
@@ -38,8 +38,7 @@ describe("binaries that share a name", () => {
 		const { overview } = await session.analyseFile(path.join(root, "Twin.app"), noop);
 		expect(overview.ipa.binaries.map((b) => b.path)).toEqual([mainPath, frameworkPath]);
 
-		const strings = async (index: number) =>
-			(await session.resolveBinary(index)).result.strings.map((s) => s.value);
+		const strings = async (index: number) => (await session.resolveBinary(index)).strings.map((s) => s.value);
 		expect(await strings(1)).toEqual(["from the framework"]);
 
 		await session.analyseBinary(1, noop);
@@ -66,7 +65,7 @@ describe("analyseBinary", () => {
 		const session = await openApp();
 		await expect(session.analyseBinary(1, noop, CPU_TYPE_X86_64)).rejects.toThrow("not present");
 		expect(session.getActiveBinaryIndex()).toBe(0);
-		expect(strings((await session.resolveBinary(1)).result)).toEqual(["framework"]);
+		expect(strings(await session.resolveBinary(1))).toEqual(["framework"]);
 	});
 
 	it("reads from the previous binary until the switch completes", async () => {
@@ -86,6 +85,51 @@ describe("analyseBinary", () => {
 		await latest;
 		expect(session.getActiveBinaryIndex()).toBe(0);
 		expect(strings(session.getResult()!)).toEqual(["main binary"]);
+	});
+});
+
+describe("the chosen architecture", () => {
+	/** A fat binary of arm64 and x86_64 slices, each with a string of its own. */
+	function fat(name: string): Uint8Array {
+		const slices = [
+			{ cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, slice: machO(`${name} arm`) },
+			{ cpuType: CPU_TYPE_X86_64, cpuSubtype: 3, slice: machO(`${name} intel`) }
+		];
+		const bytes = new Uint8Array(4096 * 3);
+		const view = new DataView(bytes.buffer);
+		view.setUint32(0, 0xcafebabe);
+		view.setUint32(4, slices.length);
+		slices.forEach(({ cpuType, cpuSubtype, slice }, i) => {
+			const header = new DataView(slice.buffer);
+			header.setUint32(4, cpuType, true);
+			header.setUint32(8, cpuSubtype, true);
+			[cpuType, cpuSubtype, 4096 * (i + 1), slice.length, 12].forEach((value, field) => {
+				view.setUint32(8 + i * 20 + field * 4, value);
+			});
+			bytes.set(slice, 4096 * (i + 1));
+		});
+		return bytes;
+	}
+
+	it("applies to every binary that has it", async () => {
+		write("Fat.app/Fat", fat("main"));
+		write("Fat.app/Frameworks/Both.framework/Both", fat("both"));
+		write("Fat.app/Frameworks/Thin.framework/Thin", machO("thin arm"));
+		const session = new AnalysisSession();
+		const { overview } = await session.analyseFile(path.join(root, "Fat.app"), noop);
+		const names = overview.ipa.binaries.map((b) => b.name);
+		const found = async () =>
+			(await session.searchAllBinaries(" ", "strings", noop)).map((result) => result.match).sort();
+		expect(await found()).toEqual(["both arm", "main arm", "thin arm"]);
+
+		await session.analyseBinary(0, noop, CPU_TYPE_X86_64, 3);
+		expect(await found()).toEqual(["both intel", "main intel", "thin arm"]);
+
+		// Switching binary keeps it, but only an explicit choice has to be available
+		const switched = async (name: string) =>
+			(await session.analyseBinary(names.indexOf(name), noop)).strings.map((s) => s.value);
+		expect(await switched("Thin")).toEqual(["thin arm"]);
+		expect(await switched("Both")).toEqual(["both intel"]);
 	});
 });
 
@@ -117,7 +161,7 @@ describe("security findings after a switch", () => {
 		const initial = session.getResult()!.security;
 		expect(evidence(session.getResult()!)).toEqual([KEYS[2], KEYS[0], "main.js.map"]);
 
-		expect(evidence((await session.resolveBinary(1)).result)).toEqual([KEYS[2], KEYS[1], "main.js.map"]);
+		expect(evidence(await session.resolveBinary(1))).toEqual([KEYS[2], KEYS[1], "main.js.map"]);
 		expect(evidence(await session.analyseBinary(1, noop))).toEqual([KEYS[2], KEYS[1], "main.js.map"]);
 		expect((await session.analyseBinary(0, noop)).security).toEqual(initial);
 	});

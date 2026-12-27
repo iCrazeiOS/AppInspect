@@ -853,8 +853,6 @@ async function handleBinaryChange(): Promise<void> {
 	if (Number.isNaN(selectedIndex) || selectedIndex === tab.currentBinaryIndex) return;
 
 	const prevIndex = tab.currentBinaryIndex;
-	const prevArchs = tab.analysisResult?.overview?.fatArchs as FatArchInfo[] | undefined;
-	const prevArch = prevArchs?.[tab.currentArchIndex];
 	tab.currentBinaryIndex = selectedIndex;
 	setBinarySwitching(tab, true);
 
@@ -864,28 +862,8 @@ async function handleBinaryChange(): Promise<void> {
 		const result = await window.api.analyseBinary(tab.sessionId, selectedIndex);
 		if (!result) throw new Error("Binary analysis returned no result");
 		switched = true;
-		const analysedIdx = analysedArchIndex(result);
-		tab.currentArchIndex = analysedIdx;
+		tab.currentArchIndex = analysedArchIndex(result);
 		await applyBinaryResult(tab, result);
-
-		// Stay on the previously selected architecture when the new binary has it
-		const newArchs = result.overview?.fatArchs as FatArchInfo[] | undefined;
-		const matchedIdx =
-			prevArch && newArchs
-				? newArchs.findIndex((a) => a.cputype === prevArch.cputype && a.cpusubtype === prevArch.cpusubtype)
-				: -1;
-		const arch = newArchs?.[matchedIdx];
-		if (arch && matchedIdx !== analysedIdx && getFileTab(tab.sessionId) === tab) {
-			const archResult = await window.api.analyseBinary(
-				tab.sessionId,
-				selectedIndex,
-				arch.cputype,
-				arch.cpusubtype
-			);
-			if (!archResult) throw new Error("Architecture analysis returned no result");
-			tab.currentArchIndex = matchedIdx;
-			await applyBinaryResult(tab, archResult);
-		}
 	} catch (err) {
 		if (!switched) tab.currentBinaryIndex = prevIndex;
 		if (getFileTab(tab.sessionId) !== tab) return;
@@ -978,6 +956,8 @@ async function handleArchChange(): Promise<void> {
 			arch.cpusubtype
 		);
 		if (!result) throw new Error("Architecture analysis returned no result");
+		// The graph follows the architecture, but not the binary
+		cleanupLibrariesSession(tab.sessionId);
 		await applyBinaryResult(tab, result);
 	} catch (err) {
 		tab.currentArchIndex = prevIdx;

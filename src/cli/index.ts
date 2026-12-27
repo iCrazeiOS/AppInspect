@@ -286,8 +286,12 @@ async function main(argv: string[]): Promise<number> {
 	try {
 		result = await session.analyseFile(file, progress);
 		if (options.binary !== undefined) {
-			if (options.arch) session.setPreferredArch(options.arch);
-			result = await session.analyseBinary(options.binary, progress);
+			result = await session.analyseBinary(
+				options.binary,
+				progress,
+				options.arch?.cpuType,
+				options.arch?.cpuSubtype
+			);
 		}
 	} catch (err) {
 		process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);

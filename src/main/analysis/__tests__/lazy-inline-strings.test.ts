@@ -223,8 +223,8 @@ describe("deferred inline Swift string scanning", () => {
 		await session.analyseMachO(TEST_FILE, () => {});
 
 		const resolved = await session.resolveBinary(0);
-		expect(resolved.result.strings.map((s) => s.value)).toContain("mongodb://abc");
-		expect(resolved.result.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
+		expect(resolved.strings.map((s) => s.value)).toContain("mongodb://abc");
+		expect(resolved.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
 	});
 
 	it("keeps the rest of the analysis when the deferred scan fails", async () => {
@@ -332,6 +332,42 @@ describe("deferred inline Swift string scanning", () => {
 
 		expect(progress.at(-1)!.done).toBe(true);
 		expect(session.getResult()!.overview.header?.cputype).toBe(CPU_TYPE_X86_64);
+		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
+	});
+
+	it("switches back to a finished slice without reading it again", async () => {
+		const fatFile = path.join(TMP_DIR, "fat-return.bin");
+		writeFileSync(fatFile, buildFatBinary());
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		await session.analyseFile(fatFile, () => {});
+		await session.analyseBinary(0, () => {}, CPU_TYPE_X86_64, 3);
+		await session.ensureComplete();
+		rmSync(fatFile);
+
+		const arm = await session.analyseBinary(0, () => {}, CPU_TYPE_ARM64, 0);
+		expect(arm.overview.header.cputype).toBe(CPU_TYPE_ARM64);
+		expect(arm.strings.map((s) => s.value)).toEqual(["baseMarker", "sharedInline", "mongodb://abc"]);
+		expect(arm.security.findings.some((f) => f.evidence.includes("mongodb://abc"))).toBe(true);
+	});
+
+	it("reads a slice again when its scan was cut short", async () => {
+		const fatFile = path.join(TMP_DIR, "fat-overtaken.bin");
+		writeFileSync(fatFile, buildFatBinary());
+		const session = new AnalysisSession();
+		session.setDeferredInlineStrings(true);
+		await session.analyseFile(fatFile, () => {});
+		await session.ensureComplete();
+		// Overtaken by the switch back, so its inline strings are never scanned
+		await Promise.all([
+			session.analyseBinary(0, () => {}, CPU_TYPE_X86_64, 3),
+			session.analyseBinary(0, () => {}, CPU_TYPE_ARM64, 0)
+		]);
+		expect(session.getResult()!.overview.header.cputype).toBe(CPU_TYPE_ARM64);
+
+		await session.analyseBinary(0, () => {}, CPU_TYPE_X86_64, 3);
+		await session.ensureComplete();
+		expect(session.getResult()!.overview.header.cputype).toBe(CPU_TYPE_X86_64);
 		expect(session.getResult()!.strings.map((s) => s.value)).toContain("mongodb://abc");
 	});
 });

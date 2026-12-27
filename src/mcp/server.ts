@@ -82,7 +82,7 @@ function getSession(filePath?: string): AnalysisSession {
 /** Resolve an analysis result, optionally targeting a specific binary by index. */
 async function resolveResult(filePath?: string, binary?: number): Promise<AnalysisResult> {
 	const session = getSession(filePath);
-	if (binary !== undefined) return (await session.resolveBinary(binary)).result;
+	if (binary !== undefined) return session.resolveBinary(binary);
 	const cached = session.getResult();
 	if (!cached) throw new Error("No analysis result available.");
 	return cached;
@@ -495,8 +495,6 @@ server.registerTool(
 		const session = getSession(path);
 		const preference = resolveArch(arch);
 		const result = await session.analyseBinary(binaryIndex, noop, preference?.cpuType, preference?.cpuSubtype);
-		// Only once the binary turned out to have the slice: later calls parse every binary with it
-		if (preference) session.setPreferredArch(preference);
 		return ok({ ...result.overview, hooks: result.hooks, electron: result.electron });
 	}
 );

@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type ArchPreference, archMatches } from "../../shared/arch";
+import { type ArchPreference, archMatches, selectSlice } from "../../shared/arch";
 import { printable } from "../../shared/diff-format";
 import {
 	FILE_PREVIEW_BYTES,
@@ -135,6 +135,9 @@ function parseFilterPlist(buf: Buffer): Record<string, unknown> {
 	}
 }
 
+/** How many strings and symbols finished analyses may hold together before the oldest are dropped. */
+const MAX_KEPT_ENTRIES = 400_000;
+
 export class AnalysisSession {
 	// ── State ──────────────────────────────────────────────────────────
 	private result: AnalysisResult | null = null;
@@ -146,8 +149,6 @@ export class AnalysisSession {
 	private activeBinaryIndex: number = 0;
 	/** Number of the latest `analyseBinary` call. */
 	private switchRequest: number = 0;
-	private fatSliceOffset: number = 0;
-	private fatSliceSize: number | undefined;
 	/** Pending or built cross-binary search index; reset when the analysed slice or sections change. */
 	private searchIndex: Promise<Map<number, BinarySearchIndex>> | null = null;
 	private asarArchive: AsarArchive | null = null;
@@ -158,17 +159,14 @@ export class AnalysisSession {
 	private binaryFindings = new Map<number, SecurityFinding[]>();
 	/** The provisioning profile's entitlements, when an IPA's main binary carries none itself. */
 	private provisionedEntitlements: Entitlement[] | null = null;
-	/** Architecture slice requested for every binary parsed in this session. */
+	/** Architecture chosen for the whole file. Binaries without it use their default slice. */
 	private preferredArch: ArchPreference | null = null;
 	/** Sections the caller will read; null means run the full analysis. */
 	private requestedSections: Set<SectionName> | null = null;
 	/** Static libraries extracted for this session: cache directory → library path. */
 	private staticLibraries = new Map<string, string>();
-	/** Lazily-computed results for non-active binaries, keyed by binary index. */
-	private binaryCache = new Map<
-		number,
-		{ result: AnalysisResult; fatSliceOffset: number; fatSliceSize: number | undefined }
-	>();
+	/** Finished analyses of binaries looked at before, one per slice, least recently used first. */
+	private keptAnalyses: { binaryIndex: number; analysis: BinaryAnalysisResult }[] = [];
 	/** Defer the main binary's inline Swift small-string scan until after the GUI summary is returned. */
 	private deferInlineStrings = false;
 	/** The active binary's own analysis, before it was merged with the container's data into `result`. */
@@ -191,13 +189,12 @@ export class AnalysisSession {
 
 	/**
 	 * Choose which architecture slice to analyse for every binary in this
-	 * session (fat binaries only; thin binaries must already match). Passing
-	 * null restores the default: arm64 when present, otherwise the first slice.
+	 * session. The main binary has to have it; others fall back to their default.
+	 * Passing null restores that: arm64 when present, otherwise the first slice.
 	 */
 	setPreferredArch(arch: ArchPreference | null): void {
 		this.preferredArch = arch;
-		// Cached per-binary results were produced from the previous slice.
-		this.binaryCache.clear();
+		// The index holds names from the previous slices
 		this.searchIndex = null;
 	}
 
@@ -208,7 +205,7 @@ export class AnalysisSession {
 	 */
 	setRequestedSections(sections: SectionName[] | null): void {
 		this.requestedSections = sections && sections.length > 0 ? new Set(sections) : null;
-		this.binaryCache.clear();
+		this.keptAnalyses = [];
 		this.searchIndex = null;
 	}
 
@@ -272,6 +269,7 @@ export class AnalysisSession {
 				await work.complete();
 				if (this.deferredWork === work) {
 					this.applyCompletedBinaryResult(work.binaryIndex, work.binaryResult);
+					this.keepAnalysis(work.binaryIndex, work.binaryResult);
 					completed = true;
 				}
 			} catch (err) {
@@ -342,20 +340,31 @@ export class AnalysisSession {
 		};
 	}
 
-	/** Analyse a binary using the session's preferred architecture slice. */
-	private async analyseSlice(
-		binaryPath: string,
-		progressCallback: ProgressCallback,
-		options: ScanOptions = this.scanOptions()
-	): Promise<BinaryAnalysisResult> {
-		const { result } = await this.analyseSliceOutcome(
-			binaryPath,
-			progressCallback,
-			options,
-			this.preferredArch,
-			false
-		);
-		return result;
+	/** Remember a finished analysis, dropping the oldest ones once they hold too much. */
+	private keepAnalysis(binaryIndex: number, analysis: BinaryAnalysisResult): void {
+		this.keptAnalyses = this.keptAnalyses.filter((kept) => kept.analysis !== analysis);
+		this.keptAnalyses.push({ binaryIndex, analysis });
+		let entries = 0;
+		for (const kept of this.keptAnalyses) entries += kept.analysis.strings.length + kept.analysis.symbols.length;
+		while (entries > MAX_KEPT_ENTRIES && this.keptAnalyses.length > 1) {
+			const { analysis: oldest } = this.keptAnalyses.shift()!;
+			entries -= oldest.strings.length + oldest.symbols.length;
+		}
+	}
+
+	/** A finished analysis of the slice that `arch` selects in a binary, if one was kept. */
+	private findAnalysis(
+		binaryIndex: number,
+		arch: ArchPreference | null,
+		isArchOptional = true
+	): BinaryAnalysisResult | null {
+		const kept = this.keptAnalyses.filter((entry) => entry.binaryIndex === binaryIndex);
+		const slices = kept[0]?.analysis.fatArchs ?? [];
+		const offset = selectSlice(slices, arch)?.offset ?? kept[0]?.analysis.fatSliceOffset;
+		const found = kept.find(({ analysis }) => analysis.fatSliceOffset === offset)?.analysis;
+		if (!found || (arch && !isArchOptional && !archMatches(found.header, arch))) return null;
+		this.keepAnalysis(binaryIndex, found);
+		return found;
 	}
 
 	/** Analyse a slice, optionally leaving its inline Swift string scan to run after the response. */
@@ -379,9 +388,8 @@ export class AnalysisSession {
 	private adoptDeferredWork(
 		binaryIndex: number,
 		binaryResult: BinaryAnalysisResult,
-		deferred: DeferredBinaryWork | null
+		deferred: DeferredBinaryWork
 	): void {
-		if (!deferred) return;
 		const work: NonNullable<AnalysisSession["deferredWork"]> = {
 			binaryIndex,
 			binaryResult,
@@ -421,7 +429,8 @@ export class AnalysisSession {
 			this.deferInlineStrings
 		);
 		this.activeAnalysis = result;
-		this.adoptDeferredWork(0, result, deferred);
+		if (deferred) this.adoptDeferredWork(0, result, deferred);
+		else this.keepAnalysis(0, result);
 		return result;
 	}
 
@@ -470,13 +479,14 @@ export class AnalysisSession {
 
 	/** Read raw bytes from the active binary for hex display. */
 	readHex(offset: number, length: number): HexReadResult | null {
-		return readHexAt(this.getActiveBinaryPath(), this.fatSliceOffset, this.fatSliceSize, offset, length);
+		const { fatSliceOffset = 0, fatSliceSize } = this.activeAnalysis ?? {};
+		return readHexAt(this.getActiveBinaryPath(), fatSliceOffset, fatSliceSize, offset, length);
 	}
 
 	/** Read raw bytes from a specific binary without changing the active one. */
 	async readHexForBinary(binaryIndex: number, offset: number, length: number): Promise<HexReadResult | null> {
-		const { path, fatSliceOffset, fatSliceSize } = await this.resolveBinary(binaryIndex);
-		return readHexAt(path, fatSliceOffset, fatSliceSize, offset, length);
+		const { fatSliceOffset, fatSliceSize } = await this.resolveAnalysis(binaryIndex);
+		return readHexAt(this.binaries[binaryIndex]!.path, fatSliceOffset, fatSliceSize, offset, length);
 	}
 
 	/** Search for a byte pattern within a region of the active binary. */
@@ -486,10 +496,11 @@ export class AnalysisSession {
 		pattern: number[],
 		caseInsensitive = false
 	): { matches: number[] } | null {
+		const { fatSliceOffset = 0, fatSliceSize } = this.activeAnalysis ?? {};
 		return searchHexInFile(
 			this.getActiveBinaryPath(),
-			this.fatSliceOffset,
-			this.fatSliceSize,
+			fatSliceOffset,
+			fatSliceSize,
 			regionOffset,
 			regionSize,
 			pattern,
@@ -518,14 +529,15 @@ export class AnalysisSession {
 		regionOffset: number;
 		regionSize: number;
 	} | null> {
-		const { path, fatSliceOffset, fatSliceSize } = await this.resolveBinary(binaryIndex);
+		const { fatSliceOffset, fatSliceSize } = await this.resolveAnalysis(binaryIndex);
+		const { path, name } = this.binaries[binaryIndex]!;
 		const sliceSize = readHexAt(path, fatSliceOffset, fatSliceSize, 0, 0)?.fileSize ?? 0;
 		const size = Math.max(0, Math.min(regionSize ?? sliceSize, sliceSize - regionOffset));
 		const found = searchHexInFile(path, fatSliceOffset, fatSliceSize, regionOffset, size, pattern, caseInsensitive);
 		if (!found) return null;
 		return {
 			matches: found.matches,
-			binaryName: this.binaries[binaryIndex]!.name,
+			binaryName: name,
 			regionOffset,
 			regionSize: size
 		};
@@ -675,15 +687,22 @@ export class AnalysisSession {
 			progressCallback(`Indexing ${bin.name}...`, Math.round((i / binaries.length) * 100));
 			await yieldToEventLoop();
 			try {
-				// Index-only light path: the index keeps solely names, so skip the
-				// terminal steps (codesign/security/hooks) that feed none of them.
-				// Every other caller passes no options and gets the full result.
-				const result = await this.analyseSlice(bin.path, () => {}, {
-					skipCodesign: true,
-					skipSecurity: true,
-					skipHooks: true,
-					skipSize: true
-				});
+				// The index keeps only names, so skip the terminal steps that feed none of them
+				const result =
+					(this.requestedSections ? null : this.findAnalysis(i, this.preferredArch)) ??
+					(await analyseBinaryFile(
+						bin.path,
+						() => {},
+						this.preferredArch?.cpuType,
+						this.preferredArch?.cpuSubtype,
+						{
+							skipCodesign: true,
+							skipSecurity: true,
+							skipHooks: true,
+							skipSize: true,
+							isArchOptional: true
+						}
+					));
 				index.set(i, {
 					objc: result.classes.map((c) => c.name),
 					strings: result.strings.map((s) => s.value),
@@ -825,8 +844,6 @@ export class AnalysisSession {
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 7, 72);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// If code-signature entitlements were empty, try mobileprovision
 		if (this.needsSection("entitlements") && binaryResult.entitlements.length === 0) {
@@ -943,8 +960,9 @@ export class AnalysisSession {
 	// ── Re-analyse a different binary ─────────────────────────────────
 
 	/**
-	 * Switch to a different binary within the loaded container and re-analyse it.
-	 * The previous binary stays active until the analysis succeeds.
+	 * Switch to a different binary within the loaded container, analysing it unless
+	 * that was done before. The previous binary stays active until this succeeds.
+	 * An architecture given here has to exist, and becomes the one for the whole file.
 	 */
 	async analyseBinary(
 		binaryIndex: number,
@@ -963,37 +981,43 @@ export class AnalysisSession {
 		await this.ensureComplete();
 		const binary = this.binaries[binaryIndex]!;
 		const request = ++this.switchRequest;
-		const arch = cpuType === undefined ? this.preferredArch : { cpuType, cpuSubtype };
-		const { result: binaryResult, deferred } = await this.analyseSliceOutcome(
-			binary.path,
-			progressCallback,
-			this.scanOptions(),
-			arch,
-			this.deferInlineStrings
-		);
+		const requiredArch = cpuType === undefined ? null : { cpuType, cpuSubtype };
+		const arch = requiredArch ?? this.preferredArch;
+		const kept = this.findAnalysis(binaryIndex, arch, !requiredArch);
+		const { result: binaryResult, deferred } = kept
+			? { result: kept, deferred: null }
+			: await this.analyseSliceOutcome(
+					binary.path,
+					progressCallback,
+					{ ...this.scanOptions(), isArchOptional: !requiredArch },
+					arch,
+					this.deferInlineStrings
+				);
 		const result = this.composeBinaryResult(binaryIndex, binaryResult);
 
 		// A later switch started meanwhile decides the active binary
 		if (request === this.switchRequest) {
 			this.activeBinaryIndex = binaryIndex;
 			this.activeAnalysis = binaryResult;
-			this.fatSliceOffset = binaryResult.fatSliceOffset;
-			this.fatSliceSize = binaryResult.fatSliceSize;
 			this.result = result;
-			this.adoptDeferredWork(binaryIndex, binaryResult, deferred);
+			// Only once the binary turned out to have the slice
+			if (requiredArch) this.setPreferredArch(requiredArch);
+			if (deferred) this.adoptDeferredWork(binaryIndex, binaryResult, deferred);
+			else this.keepAnalysis(binaryIndex, binaryResult);
 		} else {
 			deferred?.cancel();
 		}
 		return result;
 	}
 
-	/**
-	 * Resolve a binary's analysis result without changing the active binary.
-	 * Returns the active result directly, otherwise lazily computes and caches it.
-	 */
-	async resolveBinary(
-		binaryIndex: number
-	): Promise<{ result: AnalysisResult; fatSliceOffset: number; fatSliceSize: number | undefined; path: string }> {
+	/** A binary's result without changing the active binary. */
+	async resolveBinary(binaryIndex: number): Promise<AnalysisResult> {
+		const analysis = await this.resolveAnalysis(binaryIndex);
+		return analysis === this.activeAnalysis ? this.result! : this.composeBinaryResult(binaryIndex, analysis);
+	}
+
+	/** The active binary's analysis, one kept from before, or else a new one. */
+	private async resolveAnalysis(binaryIndex: number): Promise<BinaryAnalysisResult> {
 		if (!this.result) {
 			throw new Error("No previous analysis. Run analyseFile first.");
 		}
@@ -1002,33 +1026,24 @@ export class AnalysisSession {
 		}
 
 		await this.ensureComplete();
-		const binary = this.binaries[binaryIndex]!;
-		if (binaryIndex === this.activeBinaryIndex) {
-			return {
-				result: this.result,
-				fatSliceOffset: this.fatSliceOffset,
-				fatSliceSize: this.fatSliceSize,
-				path: binary.path
-			};
-		}
-
-		let entry = this.binaryCache.get(binaryIndex);
-		if (!entry) {
-			const binaryResult = await this.analyseSlice(binary.path, () => {});
-			entry = {
-				result: this.composeBinaryResult(binaryIndex, binaryResult),
-				fatSliceOffset: binaryResult.fatSliceOffset,
-				fatSliceSize: binaryResult.fatSliceSize
-			};
-			this.binaryCache.set(binaryIndex, entry);
-		}
-		return { ...entry, path: binary.path };
+		if (binaryIndex === this.activeBinaryIndex) return this.activeAnalysis!;
+		const kept = this.findAnalysis(binaryIndex, this.preferredArch);
+		if (kept) return kept;
+		const analysis = await analyseBinaryFile(
+			this.binaries[binaryIndex]!.path,
+			() => {},
+			this.preferredArch?.cpuType,
+			this.preferredArch?.cpuSubtype,
+			{ ...this.scanOptions(), isArchOptional: true }
+		);
+		this.keepAnalysis(binaryIndex, analysis);
+		return analysis;
 	}
 
 	/**
-	 * One slice of a binary for a version diff, with only its own findings and all of them. Reuses the
-	 * active binary's analysis where that covers `sections`; anything else is analysed afresh and not
-	 * kept, so a diff can go through every binary of a large app without holding them all.
+	 * One slice of a binary for a version diff, with only its own findings and all of them. Reuses a
+	 * finished analysis where that covers `sections`; anything else is analysed afresh and not kept,
+	 * so a diff can go through every binary of a large app without holding them all.
 	 */
 	async analyseForDiff(
 		binaryIndex: number,
@@ -1036,18 +1051,16 @@ export class AnalysisSession {
 		sections: readonly SectionName[]
 	): Promise<AnalysisResult> {
 		await this.ensureComplete();
-		const active = binaryIndex === this.activeBinaryIndex ? this.activeAnalysis : null;
-		const isReusable =
-			active !== null && archMatches(active.header, arch) && sections.every((s) => this.needsSection(s));
-		const binaryResult = isReusable
-			? active
-			: await analyseBinaryFile(
-					this.binaries[binaryIndex]!.path,
-					() => {},
-					arch.cpuType,
-					arch.cpuSubtype,
-					this.scanOptions(new Set(sections))
-				);
+		const kept = sections.every((s) => this.needsSection(s)) ? this.findAnalysis(binaryIndex, arch, false) : null;
+		const binaryResult =
+			kept ??
+			(await analyseBinaryFile(
+				this.binaries[binaryIndex]!.path,
+				() => {},
+				arch.cpuType,
+				arch.cpuSubtype,
+				this.scanOptions(new Set(sections))
+			));
 		const result = this.composeBinaryResult(binaryIndex, binaryResult);
 		return { ...result, security: { ...result.security, findings: binaryResult.security.findings } };
 	}
@@ -1159,8 +1172,6 @@ export class AnalysisSession {
 
 		progressCallback("Analysing binary...", 0);
 		const binaryResult = await this.analyseMainSlice(filePath, progressCallback, 0, 100);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const result = buildAnalysisResult(binaryResult, {
 			sourceType: "macho",
@@ -1232,8 +1243,6 @@ export class AnalysisSession {
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 72);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// Step 3: Scan packaged files and merge all security findings
 		const plists: PlistCache = new Map();
@@ -1326,8 +1335,6 @@ export class AnalysisSession {
 		const mainBinary = this.binaries[0]!;
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 80);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const security = await this.mergeSecurity(binaryResult, [], progressCallback, 82, 94);
 
@@ -1491,8 +1498,6 @@ export class AnalysisSession {
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 5, 70);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		// Detect app frameworks
 		const bundleRoot = isMacOS ? path.join(bundlePath, "Contents") : bundlePath;
@@ -1702,8 +1707,6 @@ export class AnalysisSession {
 		// Steps 3-12: Analyse main slice binary
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 10, 70);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const plists: PlistCache = new Map();
 		const list = cachedListDir();
@@ -1807,8 +1810,6 @@ export class AnalysisSession {
 		const mainBinary = binaries[0]!;
 		this.activeBinaryIndex = 0;
 		const binaryResult = await this.analyseMainSlice(mainBinary.path, progressCallback, 15, 82);
-		this.fatSliceOffset = binaryResult.fatSliceOffset;
-		this.fatSliceSize = binaryResult.fatSliceSize;
 
 		const electronInfo = this.needsSection("electron", "security")
 			? await this.loadElectron(folderPath, false, progressCallback, 84, false)

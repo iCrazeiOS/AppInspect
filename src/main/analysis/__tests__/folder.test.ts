@@ -192,7 +192,7 @@ describe("analyseFolder", () => {
 		const session = new AnalysisSession();
 		const initial = await session.analyseFile(root, noop);
 		expect(initial.hooks.targetBundles).toEqual(["com.example.a"]);
-		expect((await session.resolveBinary(1)).result.hooks.targetBundles).toEqual(["com.example.b"]);
+		expect((await session.resolveBinary(1)).hooks.targetBundles).toEqual(["com.example.b"]);
 		expect((await session.analyseBinary(2, noop)).hooks.targetBundles).toEqual(["com.example.c"]);
 	});
 });

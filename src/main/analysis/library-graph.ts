@@ -6,7 +6,7 @@
  */
 
 import * as path from "node:path";
-import { type ArchPreference, archMatches, CPU_TYPE_ARM64 } from "../../shared/arch";
+import { type ArchPreference, selectSlice } from "../../shared/arch";
 import type {
 	AnalysisResult,
 	LibraryGraphData,
@@ -57,12 +57,9 @@ export function readLoadCommands(
 ): { buffer: ArrayBuffer; machO: MachOFile; loadCommands: LoadCommandsResult } | null {
 	let { buffer, isHeaderOnly } = readForFatHeader(binaryPath);
 
-	// Handle fat binary — use the requested slice, else arm64, else first arch
 	const fatResult = parseFatHeader(buffer);
 	if (fatResult.ok) {
-		const requested = preferredArch ? fatResult.data.find((a) => archMatches(a, preferredArch)) : undefined;
-		const arm64 = fatResult.data.find((a) => a.cputype === CPU_TYPE_ARM64);
-		const arch = requested ?? arm64 ?? fatResult.data[0];
+		const arch = selectSlice(fatResult.data, preferredArch);
 		if (arch && arch.offset > 0) {
 			buffer = readFileRange(binaryPath, arch.offset, arch.size);
 		} else if (isHeaderOnly) {
