@@ -77,7 +77,7 @@ Every tab is built from the same components (`src/renderer/components/`, exporte
 | Filters that toggle | `FilterChips` |
 | Pick one of many | `Dropdown` |
 | Search | `SearchBar`, with `buildSearchToggle` for extra toggles |
-| Searchable, sortable table | `SearchTable` (includes filters and searching all binaries; `onOpen` on a column makes it links) |
+| Searchable, sortable table | `SearchTable` (includes filters and searching all binaries; `onOpen` on a column makes it links), over a `DataTable`, which alone can have checkboxes or scroll sideways |
 | Long list or tree | `VirtualList` |
 | Searchable list of types | `TypeList`, with `CollapsibleList` for shorter lists under it |
 | Resizable panels | `SplitView` |

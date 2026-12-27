@@ -25,7 +25,10 @@ function onMouseDown(e: MouseEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-	if (e.key === "Escape") closeContextMenu();
+	if (e.key !== "Escape") return;
+	// Not also a dialog that it is in
+	e.preventDefault();
+	closeContextMenu();
 }
 
 export function closeContextMenu(): void {
@@ -58,7 +61,8 @@ export function showContextMenu(event: MouseEvent, items: ContextMenuItem[], onC
 		});
 		menu.appendChild(item);
 	}
-	document.body.appendChild(menu);
+	// Nothing outside an open dialog can be seen or clicked
+	((event.target as Element).closest("dialog") ?? document.body).appendChild(menu);
 	menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
 	menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4))}px`;
 	activeMenu = menu;

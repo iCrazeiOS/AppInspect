@@ -220,6 +220,15 @@
   border-bottom: 1px solid var(--row-border);
 }
 
+.dt-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 var(--space-s) 0 0;
+  accent-color: var(--accent);
+  vertical-align: middle;
+  pointer-events: none;
+}
+
 .dt-cell {
   padding: 0 var(--space-m);
   overflow: hidden;
@@ -227,6 +236,24 @@
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 13px;
+}
+
+/* Stays while the last column scrolls under it, so needs the colour of the row over a solid one */
+.dt-cell--pinned {
+  position: sticky;
+  left: 0;
+  align-self: stretch;
+  align-content: center;
+  background: linear-gradient(var(--row-colour, transparent) 0 0) var(--bg);
+  border-right: 1px solid var(--row-border);
+}
+
+.dt-row:hover {
+  --row-colour: var(--hover);
+}
+
+.dt-row.vl-row--selected {
+  --row-colour: var(--selected);
 }
 
 /* A button is cut short by itself, not by the cell */

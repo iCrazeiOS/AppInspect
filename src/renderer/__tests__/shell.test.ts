@@ -201,7 +201,7 @@ describe("opening and closing files", () => {
 describe("choosing images of a dyld_shared_cache", () => {
 	const button = (label: string) =>
 		Array.from(document.querySelectorAll<HTMLButtonElement>("dialog .btn")).find((b) => b.textContent === label)!;
-	const row = (image: string) => $(`.image-picker-row[title="${image}"]`);
+	const row = (image: string) => $(`dialog .dt-row:has([title="${image}"])`);
 	const labels = () => Array.from(document.querySelectorAll("#binary-dropdown option")).map((o) => o.textContent);
 	const analysed = () => calls.filter(([name]) => name === "analyseFile").map(([, , images]) => images);
 
@@ -213,6 +213,8 @@ describe("choosing images of a dyld_shared_cache", () => {
 		await open("/cache");
 		expect(analysed()).toEqual([]);
 		expect(button("Open").disabled).toBe(true);
+		const cells = Array.from(row("/usr/lib/c").querySelectorAll(".dt-cell")).map((cell) => cell.textContent);
+		expect(cells).toEqual(["c", "/usr/lib/c"]);
 		row("/usr/lib/c").click();
 		row("/usr/lib/a").click();
 		button("Open 2 images").click();

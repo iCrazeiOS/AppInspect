@@ -18,6 +18,16 @@ export interface Column {
 
 export type TableRow = Record<string, string | number>;
 
+interface DataTableOptions {
+	/** Never cut the last of two columns short, but let it scroll sideways next to the first. */
+	isWide?: boolean;
+	/** Gives each row a checkbox, which a click, Enter or Space toggles. */
+	checks?: {
+		isChecked: (row: TableRow) => boolean;
+		onToggle: (row: TableRow) => void;
+	};
+}
+
 /** What a table shows. */
 export interface TableView {
 	columns: readonly Column[];
@@ -48,11 +58,27 @@ export class DataTable {
 	/** Row briefly highlighted after a cross-tab jump. */
 	private jumpRow: TableRow | null = null;
 
-	constructor() {
+	/** Width of the last column of a wide table: that of its longest text, also when that is out of view. */
+	private wideWidth = "";
+
+	constructor(private readonly options: DataTableOptions = {}) {
+		const { isWide, checks } = options;
+		const toggle = (row: TableRow) => {
+			checks?.onToggle(row);
+			this.render();
+		};
 		this.list = new VirtualList<TableRow>({
 			role: "listbox",
-			renderRow: (row) => this.renderRow(row)
+			isWide,
+			renderRow: (row) => this.renderRow(row),
+			onActivate: checks && toggle,
+			onKey: (key, row) => {
+				if (!checks || key !== " ") return false;
+				toggle(row);
+				return true;
+			}
 		});
+		if (checks) this.list.element.setAttribute("aria-multiselectable", "true");
 		this.element.append(this.header, this.list.element);
 	}
 
@@ -104,6 +130,7 @@ export class DataTable {
 
 	private renderRow(row: TableRow): HTMLElement {
 		const rowEl = el("div", row === this.jumpRow ? "dt-row jump" : "dt-row");
+		const { isWide, checks } = this.options;
 		for (const col of this.columns) {
 			const text = String(row[col.key] ?? "");
 			const cell = el("div", "dt-cell", col.onOpen ? "" : text);
@@ -115,6 +142,18 @@ export class DataTable {
 				cell.appendChild(link);
 			}
 			applyWidth(cell, col);
+			if (isWide) {
+				if (col.width) cell.classList.add("dt-cell--pinned");
+				else cell.style.minWidth = this.wideWidth;
+			}
+			if (checks && col === this.columns[0]) {
+				const checkbox = el("input", "dt-check");
+				checkbox.type = "checkbox";
+				checkbox.tabIndex = -1;
+				checkbox.checked = checks.isChecked(row);
+				rowEl.setAttribute("aria-checked", String(checkbox.checked));
+				cell.prepend(checkbox);
+			}
 			if (text) {
 				cell.addEventListener("contextmenu", (event) =>
 					showContextMenu(event, copyItems([col.label.toLowerCase(), text]))
@@ -228,6 +267,12 @@ export class DataTable {
 		this.jumpRow = null;
 		this.filteredData = this.allData.filter(filterFn);
 		this.applySort();
+		if (this.options.isWide) {
+			const { key } = this.columns[this.columns.length - 1]!;
+			const lengths = this.filteredData.map((row) => String(row[key] ?? "").length);
+			// Cells are monospace
+			this.wideWidth = `calc(${lengths.reduce((a, b) => Math.max(a, b), 0)}ch + 2 * var(--space-m))`;
+		}
 		this.list.setRows(this.filteredData, toTop);
 		if (!toTop) this.list.select(-1);
 	}

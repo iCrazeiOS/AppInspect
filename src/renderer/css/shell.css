@@ -384,31 +384,6 @@ body.platform-darwin .sidebar-header {
   font-weight: 600;
 }
 
-.image-picker .vl-scroll {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.image-picker-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-s);
-  padding: 0 var(--space-s);
-  cursor: pointer;
-}
-
-.image-picker-row input {
-  flex-shrink: 0;
-  accent-color: var(--accent);
-  pointer-events: none;
-}
-
-.image-picker-row .mono {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── Tab content ── */
 .tab-content {
   position: relative;

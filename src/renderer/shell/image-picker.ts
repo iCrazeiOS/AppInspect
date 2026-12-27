@@ -1,9 +1,9 @@
 /** Asks which images of a dyld_shared_cache to open. */
 
 import { formatCount } from "../../shared/format";
-import { compileSafeRegex } from "../../shared/safe-regex";
-import { buildButton, SearchBar, VirtualList } from "../components";
+import { buildButton, DataTable, SearchBar } from "../components";
 import { el } from "../utils/dom";
+import { compileSearchMatcher } from "../utils/search-matcher";
 
 let openDialog: HTMLDialogElement | null = null;
 
@@ -25,41 +25,29 @@ export function chooseImages(
 	dialog.setAttribute("aria-label", "Choose images to open");
 	openDialog = dialog;
 
-	const toggle = (image: string) => {
-		if (!chosen.delete(image)) chosen.add(image);
-		list.render();
-		updateOpenButton();
-	};
-	const list = new VirtualList<string>({
-		role: "listbox",
-		renderRow: (image) => {
-			const row = el("div", "image-picker-row");
-			const checkbox = el("input");
-			checkbox.type = "checkbox";
-			checkbox.tabIndex = -1;
-			checkbox.checked = chosen.has(image);
-			row.setAttribute("aria-checked", String(checkbox.checked));
-			row.title = image;
-			row.append(checkbox, el("span", "mono", image));
-			return row;
-		},
-		onActivate: toggle,
-		onKey: (key, image) => {
-			if (key !== " ") return false;
-			toggle(image);
-			return true;
+	const table = new DataTable({
+		isWide: true,
+		checks: {
+			isChecked: (row) => chosen.has(String(row.path)),
+			onToggle: ({ path }) => {
+				if (!chosen.delete(String(path))) chosen.add(String(path));
+				updateOpenButton();
+			}
 		}
 	});
-	list.element.setAttribute("aria-multiselectable", "true");
+	table.setView({
+		columns: [
+			{ key: "name", label: "Name", width: "240px" },
+			{ key: "path", label: "Path" }
+		],
+		storageKey: "cols:images",
+		rows: listed.map((path) => ({ name: path.slice(path.lastIndexOf("/") + 1), path }))
+	});
 
-	const searchBar = new SearchBar((term, isRegex, isCaseSensitive) => {
-		const regex = isRegex && term ? compileSafeRegex(term, isCaseSensitive ? "" : "i") : null;
-		const text = isCaseSensitive ? term : term.toLowerCase();
-		const isMatch = (image: string) =>
-			regex ? regex.test(image) : (isCaseSensitive ? image : image.toLowerCase()).includes(text);
-		const matches = listed.filter(isMatch);
-		list.setRows(matches, true);
-		searchBar.updateCount(matches.length, listed.length, "images");
+	const searchBar = new SearchBar((term, isRegex, caseSensitive) => {
+		const matches = compileSearchMatcher(term, isRegex, caseSensitive);
+		table.setFilter((row) => !matches || matches(String(row.path)));
+		searchBar.updateCount(table.filteredCount, table.totalCount, "images");
 	});
 	searchBar.onEscape = () => dialog.close();
 
@@ -78,7 +66,7 @@ export function chooseImages(
 		el("p", "note", `${fileName} holds many libraries, called images. Each one you choose opens as a binary.`)
 	);
 	searchBar.mount(dialog);
-	dialog.append(list.element, actions);
+	dialog.append(table.element, actions);
 	document.body.appendChild(dialog);
 	updateOpenButton();
 
