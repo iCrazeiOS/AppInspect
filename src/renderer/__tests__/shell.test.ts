@@ -1,0 +1,284 @@
+/**
+ * The window around the tabs, driven through the page the way a user would: opening, switching and
+ * closing files, and switching binary, architecture and section.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { CPU_TYPE_ARM64, CPU_TYPE_X86_64 } from "../../shared/arch";
+import { type AnalysisSummary, type DeferredProgressPayload, SECTION_NAMES } from "../../shared/ipc-types";
+import type { AppInspectAPI } from "../global";
+import { registerNavigationHost } from "../navigation";
+
+const ARCHS = [
+	{ cputype: CPU_TYPE_X86_64, cpusubtype: 3, offset: 0x1000, size: 2048, align: 12 },
+	{ cputype: CPU_TYPE_ARM64, cpusubtype: 0, offset: 0x2000, size: 1024, align: 12 }
+];
+
+interface Options {
+	binaries?: string[];
+	arch?: number;
+	encrypted?: boolean;
+	hidden?: string[];
+}
+
+function summary(filePath: string, { binaries = ["App"], arch = 1, encrypted, hidden = [] }: Options = {}) {
+	const { cputype, cpusubtype } = ARCHS[arch]!;
+	return {
+		overview: {
+			sourceType: "app",
+			filePath,
+			header: { cputype, cpusubtype, filetype: 2 },
+			fatArchs: ARCHS,
+			hardening: { pie: true, arc: true, stackCanaries: true, encrypted: encrypted === true, stripped: true },
+			ipa: { appName: "App", binaries: binaries.map((name) => ({ name, path: name, type: "main", size: 10 })) }
+		},
+		headers: { machO: {}, fatArchs: ARCHS, loadCommands: [] },
+		hooks: { frameworks: [], targetBundles: [], hookedClasses: [], hookSymbols: [] },
+		electron: null,
+		availableSections: Object.fromEntries(SECTION_NAMES.map((name) => [name, !hidden.includes(name)]))
+	} as unknown as AnalysisSummary;
+}
+
+const calls: unknown[][] = [];
+/** Answers of the main process, by file. */
+let results: Record<string, Options | Error>;
+let answerBinary: (index: number, cpuType?: number) => AnalysisSummary | null | Promise<AnalysisSummary | null>;
+let sendDeferred: (data: DeferredProgressPayload) => void;
+let nextFile = "";
+
+const api = {
+	analyseFile: async (file) => {
+		const options = results[file];
+		if (options instanceof Error) return null;
+		return { sessionId: file, result: summary(file, options) };
+	},
+	analyseBinary: async (...args) => {
+		calls.push(["analyseBinary", ...args]);
+		return answerBinary(args[1], args[2]);
+	},
+	getSectionData: async (sessionId, section) => {
+		calls.push(["getSectionData", sessionId, section]);
+		if (section === "strings") {
+			const strings = [{ value: `string of ${sessionId}`, sectionSource: "__cstring", offset: 1 }];
+			return { section, data: { binary: strings, localisation: [] } };
+		}
+		if (section === "security") {
+			return { section, data: { findings: [], hardening: summary(sessionId).overview.hardening } };
+		}
+		if (section === "overview") {
+			const { overview, hooks, electron } = summary(sessionId);
+			return { section, data: { ...overview, hooks, electron } };
+		}
+		return null;
+	},
+	closeSession: async (sessionId) => {
+		calls.push(["closeSession", sessionId]);
+	},
+	openFilePicker: async () => nextFile,
+	getSettings: async () => ({ scanAllBinaries: false, maxBundleSizeMB: 200, maxFileSizeMB: 50 }),
+	onDeferredProgress: (callback) => {
+		sendDeferred = callback;
+	},
+	onProgress: () => {},
+	onComplete: () => {},
+	onError: () => {},
+	onCloseActiveTab: () => {},
+	onOpenFile: () => {},
+	onOpenFolder: () => {}
+} as Partial<AppInspectAPI> as AppInspectAPI;
+
+const $ = <T extends HTMLElement>(selector: string) => document.querySelector(selector) as T;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const isShown = (selector: string) => !$(selector).classList.contains("hidden");
+const openTabs = () => Array.from(document.querySelectorAll(".file-tab")) as HTMLElement[];
+
+async function open(file: string): Promise<void> {
+	nextFile = file;
+	$("#btn-open-ipa").click();
+	await settle();
+}
+
+async function showSection(tab: string): Promise<void> {
+	$(`.tab-btn[data-tab="${tab}"]`).click();
+	await settle();
+}
+
+async function choose(dropdown: "binary" | "arch", index: number): Promise<void> {
+	const select = $<HTMLSelectElement>(`#${dropdown}-dropdown`);
+	select.value = String(index);
+	select.dispatchEvent(new Event("change"));
+	await settle();
+}
+
+const chosen = (dropdown: "binary" | "arch") => $<HTMLSelectElement>(`#${dropdown}-dropdown`).value;
+
+beforeAll(async () => {
+	GlobalRegistrator.register();
+	const html = readFileSync(path.join(import.meta.dir, "..", "index.html"), "utf8");
+	document.body.innerHTML = /<body>([\s\S]*)<script/.exec(html)![1]!;
+	// Not part of happy-dom
+	HTMLElement.prototype.hidePopover ??= () => {};
+	window.api = api;
+	await import("../index");
+	await settle();
+});
+
+afterAll(() => {
+	registerNavigationHost(null);
+	GlobalRegistrator.unregister();
+});
+
+beforeEach(async () => {
+	for (const tab of openTabs()) tab.querySelector<HTMLElement>(".close-btn")!.click();
+	await settle();
+	calls.length = 0;
+	results = { "/a": { binaries: ["Main", "Kit"] }, "/b": {} };
+	answerBinary = (index, cpuType) =>
+		summary("/a", { binaries: ["Main", "Kit"], arch: cpuType === CPU_TYPE_X86_64 ? 0 : 1, hidden: [`${index}`] });
+});
+
+describe("opening and closing files", () => {
+	it("shows the overview with the selectors that apply", async () => {
+		await open("/a");
+		expect(isShown("#tab-content")).toBe(true);
+		expect($("#tab-overview").textContent).toContain("Binary hardening");
+		expect([isShown("#binary-selector"), isShown("#arch-selector")]).toEqual([true, true]);
+		// The analysed slice, which is not the first
+		expect(chosen("arch")).toBe("1");
+
+		await open("/b");
+		expect([isShown("#binary-selector"), isShown("#arch-selector")]).toEqual([false, true]);
+	});
+
+	it("goes back to the start screen when the analysis fails or the last file closes", async () => {
+		results["/bad"] = new Error("unreadable");
+		await open("/bad");
+		expect(isShown("#empty-state")).toBe(true);
+
+		await open("/a");
+		openTabs()[1]!.querySelector<HTMLElement>(".close-btn")!.click();
+		openTabs()[0]!.querySelector<HTMLElement>(".close-btn")!.click();
+		expect(calls.filter(([name]) => name === "closeSession")).toEqual([
+			["closeSession", "/a"],
+			["closeSession", "/bad"]
+		]);
+		expect([isShown("#empty-state"), isShown("#sidebar-footer")]).toEqual([true, false]);
+	});
+
+	it("keeps each file's section and content while another is shown", async () => {
+		await open("/a");
+		await showSection("strings");
+		await open("/b");
+		expect(isShown("#tab-overview")).toBe(true);
+		expect($("#tab-strings").childElementCount).toBe(0);
+
+		openTabs()[0]!.click();
+		await settle();
+		expect(isShown("#tab-strings")).toBe(true);
+		expect($("#tab-strings").childElementCount).toBeGreaterThan(0);
+		expect(calls.filter(([, , section]) => section === "strings")).toHaveLength(1);
+	});
+});
+
+describe("sections", () => {
+	it("hides those without data, and shows the overview instead of one that disappears", async () => {
+		await open("/a");
+		await showSection("symbols");
+		answerBinary = () => summary("/a", { binaries: ["Main", "Kit"], hidden: ["symbols"] });
+		await choose("binary", 1);
+		expect(isShown('.tab-btn[data-tab="symbols"]')).toBe(false);
+		expect(isShown("#tab-overview")).toBe(true);
+	});
+
+	it("warns about an encrypted binary until dismissed", async () => {
+		results["/a"] = { encrypted: true };
+		await open("/a");
+		expect(isShown("#encryption-banner")).toBe(true);
+		$("#encryption-banner .close-btn").click();
+		expect(isShown("#encryption-banner")).toBe(false);
+	});
+});
+
+describe("switching binary and architecture", () => {
+	it("analyses a binary once and shows its slice", async () => {
+		await open("/a");
+		await choose("arch", 0);
+		expect(chosen("arch")).toBe("0");
+		calls.length = 0;
+		// The main process stays on the chosen architecture
+		answerBinary = () => summary("/a", { binaries: ["Main", "Kit"], arch: 0 });
+		await choose("binary", 1);
+		expect(calls.filter(([name]) => name === "analyseBinary")).toEqual([["analyseBinary", "/a", 1]]);
+		expect([chosen("binary"), chosen("arch")]).toEqual(["1", "0"]);
+	});
+
+	it("loads the current section again", async () => {
+		await open("/a");
+		await showSection("strings");
+		calls.length = 0;
+		await choose("arch", 0);
+		expect(calls).toEqual([
+			["analyseBinary", "/a", 0, CPU_TYPE_X86_64, 3],
+			["getSectionData", "/a", "strings"]
+		]);
+	});
+
+	it("stays on the previous choice when the switch fails", async () => {
+		await open("/a");
+		answerBinary = () => null;
+		await choose("binary", 1);
+		await choose("arch", 0);
+		expect([chosen("binary"), chosen("arch")]).toEqual(["0", "1"]);
+		expect(document.getElementById("binary-loading-overlay")).toBeNull();
+	});
+
+	it("applies to the file it was started for", async () => {
+		await open("/a");
+		let finish: (result: AnalysisSummary) => void = () => {};
+		answerBinary = () => new Promise((resolve) => (finish = resolve));
+		await choose("binary", 1);
+		expect(document.getElementById("binary-loading-overlay")).not.toBeNull();
+
+		await open("/b");
+		expect(document.getElementById("binary-loading-overlay")).toBeNull();
+		finish(summary("/a", { binaries: ["Main", "Kit"], arch: 0 }));
+		await settle();
+		expect([isShown("#binary-selector"), chosen("arch")]).toEqual([false, "1"]);
+
+		openTabs()[0]!.click();
+		await settle();
+		expect([chosen("binary"), chosen("arch")]).toEqual(["1", "0"]);
+	});
+});
+
+describe("strings found in the background", () => {
+	const update = (done: boolean): DeferredProgressPayload => ({
+		sessionId: "/a",
+		phase: "Scanning inline strings...",
+		percent: done ? 100 : 40,
+		strings: [],
+		sections: done ? ["security", "hooks", "overview"] : [],
+		done
+	});
+
+	it("show progress, then reload the sections that depend on them", async () => {
+		await open("/a");
+		await showSection("security");
+		sendDeferred(update(false));
+		expect([isShown("#deferred-banner"), $("#deferred-banner-percent").textContent]).toEqual([true, "40%"]);
+		await showSection("libraries");
+		expect(isShown("#deferred-banner")).toBe(false);
+		await showSection("security");
+
+		calls.length = 0;
+		sendDeferred(update(true));
+		await settle();
+		expect(isShown("#deferred-banner")).toBe(false);
+		expect(calls).toEqual([["getSectionData", "/a", "security"]]);
+		await showSection("overview");
+		expect(calls).toContainEqual(["getSectionData", "/a", "overview"]);
+	});
+});

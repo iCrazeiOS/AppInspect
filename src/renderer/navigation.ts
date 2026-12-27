@@ -29,7 +29,7 @@ type NavigationHost = (sessionId: string, target: NavigationTarget) => void;
 let host: NavigationHost | null = null;
 
 /** Called once from index.ts. Keeps the DOM/index.ts knowledge out of this module. */
-export function registerNavigationHost(fn: NavigationHost): void {
+export function registerNavigationHost(fn: NavigationHost | null): void {
 	host = fn;
 }
 
