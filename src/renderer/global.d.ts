@@ -8,13 +8,11 @@ import type {
 } from "../shared/types";
 import type {
 	AnalysisSummary,
-	SectionData,
 	SectionName,
 	ProgressPayload,
 	AnalysisCompletePayload,
 	AnalysisErrorPayload,
 	DeferredProgressPayload,
-	CrossBinarySearchResult,
 	InvokeChannelMap,
 	SearchableSection
 } from "../shared/ipc-types";
@@ -29,7 +27,8 @@ export interface AppInspectAPI {
 		cpuType?: number,
 		cpuSubtype?: number
 	): Promise<AnalysisSummary>;
-	getSectionData(sessionId: string, section: SectionName): Promise<SectionData>;
+	/** JSON text of the `SectionData`. Null when it could not be read. */
+	getSectionData(sessionId: string, section: SectionName): Promise<string | null>;
 	exportJSON(sessionId: string, sections?: SectionName[]): Promise<{ success: boolean; path?: string }>;
 	exportHeaders(sessionId: string): Promise<{ success: boolean; path?: string; files?: number }>;
 	exportAsar(sessionId: string): Promise<{ success: boolean; path?: string; files?: number; skipped?: number }>;
@@ -41,13 +40,14 @@ export interface AppInspectAPI {
 	setSettings(settings: AppSettings): Promise<void>;
 	getCacheInfo(): Promise<InvokeChannelMap["get-cache-info"]["result"]>;
 	clearCache(): Promise<InvokeChannelMap["clear-cache"]["result"]>;
+	/** JSON texts of `CrossBinarySearchResult` arrays. */
 	searchAllBinaries(
 		sessionId: string,
 		query: string,
 		section: SearchableSection,
 		isRegex?: boolean,
 		caseSensitive?: boolean
-	): Promise<CrossBinarySearchResult[]>;
+	): Promise<string[]>;
 	closeSession(sessionId: string): Promise<void>;
 	compareFiles(
 		sessionId: string,

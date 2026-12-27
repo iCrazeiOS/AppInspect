@@ -1,5 +1,5 @@
 /** Array items serialised at a time. */
-const ITEMS_PER_CHUNK = 2000;
+const ITEMS_PER_CHUNK = 500;
 
 /** Objects nested deeper than this are serialised whole. */
 const MAX_CHUNK_DEPTH = 4;
@@ -8,6 +8,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	if (typeof value !== "object" || value === null || "toJSON" in value) return false;
 	const prototype: unknown = Object.getPrototypeOf(value);
 	return prototype === Object.prototype || prototype === null;
+}
+
+/** `JSON.stringify` with `bigintReplacer`, which is only used when needed: it is called for every value. */
+function stringify(value: unknown, isPretty: boolean): string {
+	const indent = isPretty ? 2 : 0;
+	try {
+		return JSON.stringify(value, null, indent);
+	} catch {
+		return JSON.stringify(value, bigintReplacer, indent);
+	}
 }
 
 /**
@@ -22,7 +32,7 @@ export function* jsonChunks(value: unknown, isPretty: boolean, depth = 0): Gener
 	if (Array.isArray(value) && value.length > ITEMS_PER_CHUNK) {
 		yield "[";
 		for (let i = 0; i < value.length; i += ITEMS_PER_CHUNK) {
-			const text = JSON.stringify(value.slice(i, i + ITEMS_PER_CHUNK), bigintReplacer, isPretty ? 2 : 0);
+			const text = stringify(value.slice(i, i + ITEMS_PER_CHUNK), isPretty);
 			// Drop the brackets and the line breaks inside them. JSON escapes line breaks in
 			// strings, so any others are indentation.
 			const items = isPretty ? text.slice(2, -2).replaceAll("\n", newline) : text.slice(1, -1);
@@ -40,7 +50,7 @@ export function* jsonChunks(value: unknown, isPretty: boolean, depth = 0): Gener
 		}
 		yield separator ? `${newline}}` : "{}";
 	} else {
-		const text = JSON.stringify(value, bigintReplacer, isPretty ? 2 : 0);
+		const text = stringify(value, isPretty);
 		yield isPretty && depth > 0 ? text.replaceAll("\n", newline) : text;
 	}
 }
@@ -50,11 +60,7 @@ export function* jsonChunks(value: unknown, isPretty: boolean, depth = 0): Gener
  * anything larger becomes a decimal string.
  */
 export function bigintReplacer(_key: string, value: unknown): unknown {
-	if (typeof value === "bigint") {
-		if (value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)) {
-			return Number(value);
-		}
-		return value.toString();
-	}
-	return value;
+	if (typeof value !== "bigint") return value;
+	const number = Number(value);
+	return Number.isSafeInteger(number) ? number : value.toString();
 }

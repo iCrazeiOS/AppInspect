@@ -193,8 +193,8 @@ export type InvokeChannelMap = {
 	};
 	"get-section-data": {
 		params: { sessionId: string; section: SectionName };
-		/** Null when it could not be read. */
-		result: SectionData | null;
+		/** JSON text of the `SectionData`. Null when it could not be read. */
+		result: string | null;
 	};
 	"save-png": {
 		params: { defaultName: string; data: Uint8Array };
@@ -233,7 +233,8 @@ export type InvokeChannelMap = {
 			isRegex?: boolean;
 			caseSensitive?: boolean;
 		};
-		result: CrossBinarySearchResult[];
+		/** JSON texts of `CrossBinarySearchResult` arrays. */
+		result: string[];
 	};
 	"close-session": {
 		params: { sessionId: string };

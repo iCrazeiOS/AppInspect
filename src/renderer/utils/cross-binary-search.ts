@@ -94,13 +94,14 @@ export class CrossBinarySearch {
 			this.onUpdate();
 			let results: CrossBinarySearchResult[] = [];
 			try {
-				results = await window.api.searchAllBinaries(
+				const texts = await window.api.searchAllBinaries(
 					this.sessionId,
 					term,
 					this.section,
 					isRegex,
 					caseSensitive
 				);
+				results = texts.flatMap((text): CrossBinarySearchResult[] => JSON.parse(text));
 			} catch (err) {
 				console.error("[AppInspect] Search of all binaries failed:", err);
 			}

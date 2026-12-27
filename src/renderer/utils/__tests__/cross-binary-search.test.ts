@@ -9,16 +9,27 @@ afterEach(() => {
 	Reflect.deleteProperty(globalThis, "window");
 });
 
-function stubSearch(search: () => Promise<CrossBinarySearchResult[]>): void {
+function stubSearch(search: () => Promise<string[]>): void {
 	Object.assign(globalThis, { window: { api: { searchAllBinaries: search } } });
 }
+
+describe("a search of every binary", () => {
+	it("has the results of every text it is sent", async () => {
+		stubSearch(async () => [JSON.stringify([match, match]), JSON.stringify([match])]);
+		const cross = await new Promise<CrossBinarySearch>((resolve) => {
+			const search = new CrossBinarySearch("s", "symbols", 2, () => search.results.length > 0 && resolve(search));
+			search.search("Bar", false, false);
+		});
+		expect(cross.results).toEqual([match, match, match]);
+	});
+});
 
 describe("turning a search of every binary off", () => {
 	it("stops a queued search from running", async () => {
 		let searches = 0;
 		stubSearch(async () => {
 			searches++;
-			return [match];
+			return [JSON.stringify([match])];
 		});
 		const cross = new CrossBinarySearch("s", "symbols", 2, () => {});
 		cross.search("Bar", false, false);
@@ -28,7 +39,7 @@ describe("turning a search of every binary off", () => {
 	});
 
 	it("discards the results of a search already in flight", async () => {
-		let resolve!: (results: CrossBinarySearchResult[]) => void;
+		let resolve!: (texts: string[]) => void;
 		const started = new Promise<void>((onStart) => {
 			stubSearch(() => {
 				onStart();
@@ -43,7 +54,7 @@ describe("turning a search of every binary off", () => {
 		await started;
 		const before = updates;
 		cross.setActive(false);
-		resolve([match]);
+		resolve([JSON.stringify([match])]);
 		await Bun.sleep(0);
 		expect(updates).toBe(before);
 		expect(cross.results).toEqual([]);

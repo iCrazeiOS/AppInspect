@@ -29,6 +29,7 @@ import { exportAnalysisChunks } from "../export/json";
 import { loadSettings, saveSettings } from "../settings";
 import { isInsideAny } from "../util/safe-path";
 import { writeFileChunks } from "../util/write-chunks";
+import { sectionsAnswered, writeSearchResults, writeSection } from "./json-text";
 
 /**
  * Deep-clone an object, converting all BigInt values to numbers.
@@ -179,7 +180,10 @@ export function registerIPCHandlers(): void {
 			// Swift string scan runs after the response and is awaited by
 			// get-section-data/export/binary-switch consumers.
 			session.setDeferredInlineStrings(true);
-			session.setDeferredProgressListener((progress) => {
+			session.setDeferredProgressListener(async (progress) => {
+				if (progress.done) await sectionsAnswered();
+				// It may have been closed meanwhile
+				if (sessions.get(sessionId) !== session) return;
 				event.sender.send("deferred-progress", { sessionId, ...progress });
 			});
 			session.setImages(args.images ?? []);
@@ -202,6 +206,7 @@ export function registerIPCHandlers(): void {
 		const session = getSession(sessionId);
 		const progress = progressSender(event, sessionId);
 		const summary = summarise(await session.analyseBinary(binaryIndex, progress, cpuType, cpuSubtype));
+		await sectionsAnswered();
 		event.sender.send("analysis-complete", { sessionId });
 		session.startDeferredWork();
 		return summary;
@@ -215,9 +220,9 @@ export function registerIPCHandlers(): void {
 		if (!result) throw new Error("No analysis result available");
 		if (section === "electron") {
 			if (!result.electron) throw new Error("No Electron bundle in this analysis");
-			return sanitizeBigInts({ section, data: { info: result.electron, files: session.getAsarTree() } });
+			return writeSection({ section, data: { info: result.electron, files: session.getAsarTree() } });
 		}
-		return sanitizeBigInts({ section, data: getSectionData(result, section) } as SectionData);
+		return writeSection({ section, data: getSectionData(result, section) } as SectionData);
 	});
 
 	handleSession("search-all-binaries", [], async (args, event) => {
@@ -226,7 +231,7 @@ export function registerIPCHandlers(): void {
 		const results = await getSession(sessionId).searchAllBinaries(query, section, progress, isRegex, caseSensitive);
 		// Clears the tab's loading state set by the indexing progress events
 		event.sender.send("analysis-complete", { sessionId });
-		return results;
+		return writeSearchResults(results);
 	});
 
 	handle("get-library-graph", async ({ sessionId }) =>

@@ -168,6 +168,12 @@ export function updateSectionTabLoading(): void {
 
 // ── Loading ──
 
+async function fetchSection(sessionId: string, section: SectionName): Promise<SectionData | null> {
+	// Parsed here because the preload script could only pass on a copy of the object, which takes far longer
+	const text = await window.api.getSectionData(sessionId, section);
+	return text === null ? null : JSON.parse(text);
+}
+
 async function loadTabData(tabId: string): Promise<void> {
 	const tab = getActiveFileTab();
 	if (!tab) return;
@@ -206,7 +212,7 @@ async function loadTabData(tabId: string): Promise<void> {
 
 	setSectionTabLoading(tab.sessionId, tabId, true);
 	try {
-		const sectionData = await window.api.getSectionData(tab.sessionId, section);
+		const sectionData = await fetchSection(tab.sessionId, section);
 
 		// The user may have switched file tabs while the data was in flight. The
 		// shared panel now belongs to another tab, so leave this section unmounted
@@ -302,7 +308,7 @@ async function reloadSectionTab(tab: FileTabState, tabId: string): Promise<void>
 	if (!panel) return;
 	const result = tab.analysisResult;
 	try {
-		const sectionData = await window.api.getSectionData(tab.sessionId, tabId as SectionName);
+		const sectionData = await fetchSection(tab.sessionId, tabId as SectionName);
 		if (!sectionData || getFileTab(tab.sessionId) !== tab || tab.analysisResult !== result) return;
 		const isCurrent = activeFileTabId === tab.sessionId && tab.currentSectionTab === tabId;
 		if (isCurrent) saveActiveScroll();

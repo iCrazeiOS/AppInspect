@@ -10,6 +10,9 @@ describe("jsonChunks", () => {
 		}));
 		const value = {
 			items,
+			someAddresses: Array.from({ length: 4500 }, (_, i) =>
+				i === 3000 ? { address: 2n ** 53n } : { i, f() {} }
+			),
 			mixed: [undefined, null, ...items.slice(0, 2500)],
 			'quoted "key"\n': 2n ** 64n,
 			missing: undefined,
