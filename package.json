@@ -14,7 +14,7 @@
     "build:preload": "bun build src/preload/index.ts --outdir dist/preload --target node --format cjs --external electron",
     "build:renderer": "bun build src/renderer/index.ts --outdir dist/renderer --target browser",
     "build:css": "bun scripts/build-css.ts",
-    "start": "bun run build && install-electron && bun scripts/rename-electron-dev.ts && electron .",
+    "start": "bun run build && bun node_modules/electron/install.js && bun scripts/rename-electron-dev.ts && electron .",
     "dist": "bun run build && bun install --cwd packaging --frozen-lockfile && bun run --cwd packaging electron-builder --projectDir ..",
     "dist:mac": "bun run dist --mac",
     "dist:win": "bun run dist --win",
