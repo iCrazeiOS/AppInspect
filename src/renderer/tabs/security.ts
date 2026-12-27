@@ -59,7 +59,6 @@ const TAB_LABELS: Record<string, string> = {
 	symbols: "Symbols",
 	files: "Files",
 	electron: "Electron",
-	entitlements: "Entitlements",
 	overview: "Overview"
 };
 

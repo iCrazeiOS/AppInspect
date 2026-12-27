@@ -175,6 +175,7 @@ export class AnalysisSession {
 	private electronFindings: SecurityFinding[] = [];
 	/** Findings about the container rather than one binary; shown whichever binary is active. */
 	private containerFindings: SecurityFinding[] = [];
+	private isJailbreakPackage = false;
 	/** URLs in the files that were scanned for findings. */
 	private readonly fileUrls = new Map<string, FileUrl>();
 	/** Tagged findings of every scanned binary by index; empty unless `scanAllBinaries` is on. */
@@ -1148,12 +1149,16 @@ export class AnalysisSession {
 	 */
 	private securityFor(binaryIndex: number, binaryResult: BinaryAnalysisResult): AnalysisResult["security"] {
 		const others = [...this.binaryFindings].filter(([index]) => index !== binaryIndex);
+		const findings = [
+			...binaryResult.security.findings,
+			...this.containerFindings,
+			...others.flatMap(([, findings]) => findings)
+		];
 		return {
-			findings: [
-				...binaryResult.security.findings,
-				...this.containerFindings,
-				...others.flatMap(([, findings]) => findings)
-			],
+			// A package for jailbroken devices uses their paths rather than looks for them
+			findings: this.isJailbreakPackage
+				? findings.filter(({ category }) => category !== "jailbreak-detection")
+				: findings,
 			hardening: binaryResult.security.hardening
 		};
 	}
@@ -1274,6 +1279,7 @@ export class AnalysisSession {
 		debPath: string,
 		progressCallback: (phase: string, percent: number) => void
 	): Promise<AnalysisResult> {
+		this.isJailbreakPackage = true;
 		this.filePath = debPath;
 
 		// Step 1: Extract DEB (skip if a valid cache exists)

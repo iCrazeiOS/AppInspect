@@ -40,6 +40,7 @@ import type { BindEntry } from "../parser/classic-fixups";
 import { buildClassicBindMap } from "../parser/classic-fixups";
 import { parseCodeSignature } from "../parser/codesign";
 import { findHookedObjCClasses } from "../parser/hook-targets";
+import { findDenyAttach, findImportedCalls } from "../parser/imported-calls";
 import type { LoadCommandsResult, Section64 } from "../parser/load-commands";
 import { parseLoadCommands } from "../parser/load-commands";
 import type { MachOFile } from "../parser/macho";
@@ -59,7 +60,7 @@ import { demangleSwiftSymbol, initSwiftDemangler } from "../parser/swift-demangl
 import { type SmallStringHit, scanSwiftSmallStrings, scanSwiftSmallStringsAsync } from "../parser/swift-small-strings";
 import type { SymbolEntry as ParserSymbol } from "../parser/symbols";
 import { countStabsSymbols, parseExportTrie, parseSymbolTable } from "../parser/symbols";
-import { buildStringXrefMap, parseFunctionStarts } from "../parser/xrefs";
+import { buildStringXrefMap, createFunctionLookup, parseFunctionStarts } from "../parser/xrefs";
 import { readFileRange } from "../util/read-range";
 import { cachedSwiftSmallStrings, cachedSwiftSmallStringsAsync } from "./cache";
 import {
@@ -71,6 +72,7 @@ import {
 	mergeSwiftSmallStringHits
 } from "./conversion";
 import { detectHooks, MESSAGE_HOOK_SYMBOLS } from "./hook-detection";
+import { CHECK_FUNCTIONS, findRelatedCalls } from "./jailbreak";
 import { findHijackableLibraries } from "./library-hijack";
 import type { ProgressCallback } from "./progress";
 import { dedupeAndCapFindings, getBinaryHardening, runSecurityScan } from "./security";
@@ -754,6 +756,20 @@ async function runBinaryAnalysis(
 		return stringXrefs;
 	};
 
+	// The same goes for what is found in the code
+	const arm64Image = { buffer, segments, bindMap, cputype: machoFile.header.cputype };
+	let denyAttach: ReturnType<typeof findDenyAttach> | undefined;
+	let relatedCalls: { symbol: string; caller: string | null }[] | undefined;
+	let functionLookup: ReturnType<typeof createFunctionLookup> | undefined;
+	const findFunction = (address: bigint): string | null => {
+		functionLookup ??= createFunctionLookup(funcStarts, rawSymbols, segments);
+		return functionLookup(address);
+	};
+	const nameFunction = (address: bigint): string | undefined => {
+		const name = findFunction(address);
+		return name === null ? undefined : functionDisplayName(name);
+	};
+
 	// Steps 12-12b: Security scan, then function-name attribution for string findings.
 	// Run again after deferred inline strings are merged so findings stay complete.
 	const runSecurityPass = async (reportProgress: boolean): Promise<void> => {
@@ -772,6 +788,7 @@ async function runBinaryAnalysis(
 			findings = runSecurityScan({
 				...hardeningInput,
 				strings,
+				libraries,
 				hijackableLibraries: isMacOSPlatform(buildVersion?.platform)
 					? findHijackableLibraries(binaryPath, header.filetype, lcResult!)
 					: [],
@@ -782,6 +799,18 @@ async function runBinaryAnalysis(
 					? (percent) => report("Running security scan...", 64 + percent * 0.16)
 					: undefined
 			});
+
+			if (denyAttach === undefined) denyAttach = isEncrypted ? null : findDenyAttach(arm64Image);
+			if (denyAttach) {
+				findings.push({
+					severity: "info",
+					category: "anti-debugging",
+					message: "Stops debuggers from attaching",
+					evidence: "ptrace(PT_DENY_ATTACH)",
+					location: `offset=0x${denyAttach.offset.toString(16)}`,
+					functionName: nameFunction(denyAttach.address)
+				});
+			}
 
 			hardening = getBinaryHardening(hardeningInput);
 		} catch (err) {
@@ -810,6 +839,16 @@ async function runBinaryAnalysis(
 							? (percent) => report("Resolving function references...", 82 + percent * 0.16)
 							: undefined
 					);
+
+					const jailbreakFinding = findings.find((f) => f.category === "jailbreak-detection");
+					if (jailbreakFinding) {
+						relatedCalls ??= findImportedCalls(arm64Image, CHECK_FUNCTIONS).map(({ symbol, address }) => ({
+							symbol,
+							caller: findFunction(address)
+						}));
+						const related = findRelatedCalls(strings, xrefs, relatedCalls);
+						if (related.length > 0) jailbreakFinding.evidence += `, ${related.join(", ")}`;
+					}
 
 					// Annotate findings with function names
 					for (const finding of stringFindings) {

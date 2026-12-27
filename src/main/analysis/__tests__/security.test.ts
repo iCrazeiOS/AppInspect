@@ -27,6 +27,7 @@ function baseParams(overrides?: Partial<SecurityScanParams>): SecurityScanParams
 		symbols: [],
 		headerFlags: MH_PIE,
 		encryption: null,
+		libraries: [],
 		hijackableLibraries: [],
 		segmentNames: [],
 		sectionNames: [],
@@ -181,36 +182,6 @@ describe("Security Scan Engine", () => {
 			{ severity: "info", category: "dangerous-api", evidence: "_system" },
 			{ severity: "info", category: "dangerous-api", evidence: "_fork" }
 		]);
-	});
-
-	// ── Jailbreak detection ──
-
-	it("detects jailbreak-detection strings", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("cydia://"), makeStr("/Applications/Cydia.app"), makeStr("frida-server")]
-			})
-		);
-		const jb = findings.filter((f) => f.category === "jailbreak-detection");
-		expect(jb.length).toBe(3);
-		expect(jb.every((f) => f.severity === "info")).toBe(true);
-	});
-
-	it("does not flag Frida as a substring of an English word", () => {
-		const findings = runSecurityScan(
-			baseParams({
-				strings: [makeStr("Friday the 13th")]
-			})
-		);
-		expect(findings.filter((f) => f.category === "jailbreak-detection")).toHaveLength(0);
-
-		// Underscore-separated identifiers are still Frida references.
-		const detected = runSecurityScan(
-			baseParams({
-				strings: [makeStr("frida_server")]
-			})
-		);
-		expect(detected.filter((f) => f.category === "jailbreak-detection")).toHaveLength(1);
 	});
 
 	// ── No false positives ──

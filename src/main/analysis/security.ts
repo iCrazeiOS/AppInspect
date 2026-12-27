@@ -15,6 +15,7 @@ import { MH_EXECUTE, MH_OBJECT, MH_PIE } from "../parser/macho";
 import { loadSettings } from "../settings";
 import { checkDebugArtifacts } from "./debug-artifacts";
 import { collectFileUrls, type FileUrl } from "./endpoints";
+import { checkJailbreakStrings, checkJailbreakText, isJailbreakSoftware } from "./jailbreak";
 import type { HijackableLibraries } from "./library-hijack";
 
 // ── Constants ──
@@ -344,16 +345,6 @@ const API_GROUPS: ApiGroup[] = [
 	}
 ];
 
-// ── Jailbreak detection patterns ──
-
-const JAILBREAK_PATTERNS: RegExp[] = [
-	/cydia:\/\//,
-	/\/Applications\/Cydia\.app/,
-	/(?<![A-Za-z])frida(?![A-Za-z])/i,
-	/substrate/,
-	/MobileSubstrate/
-];
-
 // ── Bundle file scanning (React Native, Flutter, configs) ──
 
 export interface BundleFileEntry {
@@ -440,8 +431,8 @@ export function scanBundleFileContents(
 		collectFileUrls(urls, file.relativePath, file.content);
 
 		const scope = secretScanScope(file.content);
-		const jailbreakPatterns = JAILBREAK_PATTERNS.filter((pattern) => pattern.test(file.content));
-		if (scope === null && jailbreakPatterns.length === 0) continue;
+		findings.push(...checkJailbreakText(file.content, file.relativePath));
+		if (scope === null) continue;
 
 		const lines = file.content.split("\n");
 
@@ -450,7 +441,7 @@ export function scanBundleFileContents(
 			const source = file.relativePath;
 
 			// PEM private key reassembly across consecutive lines
-			const pem = scope?.pem ? collectPemBlock(line, (index) => lines[index], li) : null;
+			const pem = scope.pem ? collectPemBlock(line, (index) => lines[index], li) : null;
 			if (pem) {
 				const finding = pemFinding(pem, { source, suffix: BUNDLE_SUFFIX });
 				if (finding && !seen.has(findingKey(finding))) {
@@ -461,30 +452,12 @@ export function scanBundleFileContents(
 				if (pem.foundEnd) li = pem.end - 1;
 			}
 
-			const secrets = scope ? scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget, scope) : [];
+			const secrets = scanTextForSecrets(line, { source, suffix: BUNDLE_SUFFIX }, budget, scope);
 			for (const finding of secrets) {
 				const key = findingKey(finding);
 				if (seen.has(key)) continue;
 				seen.add(key);
 				findings.push(finding);
-			}
-
-			// Check jailbreak detection patterns
-			for (const jbPattern of jailbreakPatterns) {
-				const match = jbPattern.exec(line);
-				if (match) {
-					const finding: SecurityFinding = {
-						severity: "info",
-						category: "jailbreak-detection",
-						message: "Jailbreak detection string found (in bundle file)",
-						evidence: truncate(match[0]),
-						source
-					};
-					const key = findingKey(finding);
-					if (seen.has(key)) continue;
-					seen.add(key);
-					findings.push(finding);
-				}
 			}
 		}
 	}
@@ -502,6 +475,7 @@ export interface SecurityScanParams {
 	symbols: SymbolEntry[];
 	headerFlags: number;
 	encryption: EncryptionInfo | null;
+	libraries: { name: string }[];
 	/** Libraries that could be loaded from somewhere other than the app or the system. */
 	hijackableLibraries: HijackableLibraries[];
 	/** Platform from LC_BUILD_VERSION (2 = iOS, 1 = macOS, etc.) */
@@ -536,7 +510,7 @@ export function runSecurityScan(params: SecurityScanParams): SecurityFinding[] {
 	report(45);
 	findings.push(...checkInsecureAPIs(params.symbols, isIOS));
 	report(47);
-	findings.push(...checkJailbreakDetection(params.strings, (percent) => report(47 + percent * 0.11)));
+	if (!isJailbreakSoftware(params.libraries)) findings.push(...checkJailbreakStrings(params.strings));
 	report(58);
 	findings.push(
 		...checkDebugArtifacts({
@@ -1040,28 +1014,4 @@ function checkInsecureAPIs(symbols: SymbolEntry[], isIOS: boolean): SecurityFind
 		if (used.length === 0 || (isIOSOnly && !isIOS)) return [];
 		return [{ severity: (isIOS && iosSeverity) || severity, category, message, evidence: used.join(", ") }];
 	});
-}
-
-function checkJailbreakDetection(strings: StringEntry[], onProgress?: (percent: number) => void): SecurityFinding[] {
-	const findings: SecurityFinding[] = [];
-
-	for (let i = 0; i < strings.length; i++) {
-		const entry = strings[i]!;
-		if ((i & 0x3f) === 0) onProgress?.((i / strings.length) * 100);
-		for (const pattern of JAILBREAK_PATTERNS) {
-			const match = pattern.exec(entry.value);
-			if (match) {
-				findings.push({
-					severity: "info",
-					category: "jailbreak-detection",
-					message: "Jailbreak detection string found",
-					evidence: truncate(match[0]),
-					location: `offset=0x${entry.offset.toString(16)}`
-				});
-			}
-		}
-	}
-
-	onProgress?.(100);
-	return findings;
 }

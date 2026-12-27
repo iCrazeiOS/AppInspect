@@ -129,6 +129,20 @@ function findContainingFunction(vmaddr: bigint, ranges: FunctionRange[]): string
 	return null;
 }
 
+/** Names the function at an address of `__text`, the way `buildStringXrefMap` does. */
+export function createFunctionLookup(
+	functionStarts: bigint[],
+	symbols: SymbolEntry[],
+	segments: Segment64[]
+): (vmaddr: bigint) => string | null {
+	const text = segments
+		.find((segment) => segment.segname.trim() === "__TEXT")
+		?.sections.find((section) => section.sectname.trim() === "__text");
+	if (!text) return () => null;
+	const ranges = buildFunctionRanges(functionStarts, symbols, text.addr, text.addr + text.size);
+	return (vmaddr) => findContainingFunction(vmaddr, ranges);
+}
+
 // ── ARM64 instruction decoding ───────────────────────────────────────
 
 /**
