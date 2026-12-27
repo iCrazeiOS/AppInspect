@@ -3,7 +3,7 @@
 import { CPU_SUBTYPE_X86_64_ALL, CPU_SUBTYPE_X86_ALL, CPU_TYPE_X86, CPU_TYPE_X86_64 } from "../../shared/arch";
 import { errorMessage } from "../../shared/error";
 import type { AnalysisSummary } from "../../shared/ipc-types";
-import type { BinaryInfo, FatArch } from "../../shared/types";
+import type { AnalysisResult, FatArch } from "../../shared/types";
 import { buildLoading, Dropdown } from "../components";
 import { showToast } from "../components/toast";
 import { activeFileTabId, type FileTabState, getActiveFileTab, getFileTab } from "../file-tabs";
@@ -29,7 +29,7 @@ export const archSelect = new Dropdown(archDropdown);
 
 /** Offer the binaries and architectures of the active file. */
 export function showSelectors({ overview }: AnalysisSummary): void {
-	populateBinarySelector(overview.ipa.binaries);
+	populateBinarySelector(overview);
 	populateArchSelector(overview.fatArchs);
 	chooseImagesButton.classList.toggle("hidden", overview.sourceType !== "dyldcache");
 }
@@ -44,7 +44,7 @@ export function hideSelectors(): void {
 
 // ── Binary selector ──
 
-function populateBinarySelector(binaries: BinaryInfo[]): void {
+function populateBinarySelector({ ipa: { binaries }, sourceType }: AnalysisResult["overview"]): void {
 	const tab = getActiveFileTab();
 	binaryDropdown.innerHTML = "";
 
@@ -58,7 +58,8 @@ function populateBinarySelector(binaries: BinaryInfo[]): void {
 		const bin = binaries[i]!;
 		const opt = document.createElement("option");
 		opt.value = String(i);
-		opt.textContent = binaryLabel(bin.name, bin.type);
+		// Those of a dyld_shared_cache are all of one type
+		opt.textContent = sourceType === "dyldcache" ? bin.name : binaryLabel(bin.name, bin.type);
 		opt.dataset.meta = formatSize(bin.size);
 		binaryDropdown.appendChild(opt);
 	}

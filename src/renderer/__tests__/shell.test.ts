@@ -202,6 +202,7 @@ describe("choosing images of a dyld_shared_cache", () => {
 	const button = (label: string) =>
 		Array.from(document.querySelectorAll<HTMLButtonElement>("dialog .btn")).find((b) => b.textContent === label)!;
 	const row = (image: string) => $(`.image-picker-row[title="${image}"]`);
+	const labels = () => Array.from(document.querySelectorAll("#binary-dropdown option")).map((o) => o.textContent);
 	const analysed = () => calls.filter(([name]) => name === "analyseFile").map(([, , images]) => images);
 
 	beforeEach(() => {
@@ -218,6 +219,7 @@ describe("choosing images of a dyld_shared_cache", () => {
 		await settle();
 		expect(analysed()).toEqual([["/usr/lib/a", "/usr/lib/c"]]);
 		expect([isShown("#tab-content"), isShown("#btn-choose-images")]).toEqual([true, true]);
+		expect(labels()).toEqual(["/usr/lib/a", "/usr/lib/c"]);
 
 		$("#btn-choose-images").click();
 		await settle();
