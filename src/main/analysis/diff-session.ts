@@ -55,6 +55,8 @@ export interface DiffOptions {
 	sections?: readonly SectionName[];
 	/** Slice to compare. By default arm64, or else the first one that both versions have. */
 	arch?: ArchPreference;
+	/** Stops the comparison, which then throws, when aborted. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -283,7 +285,8 @@ async function diffContainer(
 	section: (typeof CONTAINER_SECTIONS)[number],
 	old: LoadedSide,
 	next: LoadedSide,
-	isListedAsFile: (binary: LoadedBinary) => boolean
+	isListedAsFile: (binary: LoadedBinary) => boolean,
+	signal: AbortSignal | undefined
 ): Promise<FileDiff> {
 	const only = (items: DiffItem[]): FileDiff => ({ items, unreadable: [] });
 	switch (section) {
@@ -292,7 +295,7 @@ async function diffContainer(
 		case "infoPlist":
 			return only(diffInfoPlist(old.result.infoPlist, next.result.infoPlist));
 		case "electron": {
-			const files = await diffAsar(old.session.getAsarArchive(), next.session.getAsarArchive());
+			const files = await diffAsar(old.session.getAsarArchive(), next.session.getAsarArchive(), signal);
 			const items = sortItems([
 				...diffEntries(electronEntries(old.result.electron), electronEntries(next.result.electron)),
 				...diffPlist(
@@ -333,7 +336,7 @@ async function diffContainer(
 					...(libraries && { place: (file: string) => slicePlace(libraries, file) })
 				};
 			};
-			const files = await diffFiles(listing(old), listing(next));
+			const files = await diffFiles(listing(old), listing(next), signal);
 			return { ...files, items: sortItems(files.items) };
 		}
 	}
@@ -432,7 +435,7 @@ async function diffPair(
 	oldBinary: LoadedBinary,
 	newBinary: LoadedBinary,
 	sections: readonly SectionName[],
-	arch: ArchPreference | undefined
+	{ arch, signal }: DiffOptions
 ): Promise<BinaryDiff> {
 	const diff: BinaryDiff = {
 		name: newBinary.info.name,
@@ -477,7 +480,7 @@ async function diffPair(
 
 	const needed = sectionsToAnalyse(sections);
 	const load = async (side: LoadedSide, binary: LoadedBinary, info: DiffBinary, slice: Slice) => {
-		const result = await side.session.analyseForDiff(info.index, toPreference(slice), needed);
+		const result = await side.session.analyseForDiff(info.index, toPreference(slice), needed, signal);
 		if (result.overview.uuid) info.uuid = result.overview.uuid;
 		return snapshotBinary(result, sections, binary.info.architectures);
 	};
@@ -495,7 +498,7 @@ async function diffPair(
 	}
 	for (const section of diffBinarySnapshots(oldSnapshot, newSnapshot, sections)) {
 		diff.sections.push(section);
-		await yieldToEventLoop();
+		await yieldToEventLoop(signal);
 	}
 	diff.counts = sumCounts(diff.sections.map((section) => section.counts));
 	return diff;
@@ -517,6 +520,11 @@ export async function diffSessions(
 	options: DiffOptions = {},
 	progressCallback: (phase: string, percent: number) => void = () => {}
 ): Promise<VersionDiff> {
+	const { signal } = options;
+	const report = (phase: string, percent: number) => {
+		signal?.throwIfAborted();
+		progressCallback(phase, percent);
+	};
 	const requested = options.sections?.length ? options.sections : SECTION_NAMES;
 	const sections = SECTION_NAMES.filter((section) => requested.includes(section));
 	const old = await loadSide(oldSession);
@@ -534,9 +542,9 @@ export async function diffSessions(
 		const oldBinary = a === null ? null : old.binaries[a]!;
 		const newBinary = b === null ? null : next.binaries[b]!;
 		if (oldBinary && newBinary) {
-			progressCallback(`Comparing ${newBinary.info.name}...`, Math.round((index / pairs.length) * 90));
-			await yieldToEventLoop();
-			binaries.push(await diffPair(old, next, oldBinary, newBinary, binarySections, options.arch));
+			report(`Comparing ${newBinary.info.name}...`, Math.round((index / pairs.length) * 90));
+			await yieldToEventLoop(signal);
+			binaries.push(await diffPair(old, next, oldBinary, newBinary, binarySections, options));
 			continue;
 		}
 		binaries.push({
@@ -565,9 +573,9 @@ export async function diffSessions(
 	const container: DiffSection[] = [];
 	for (const section of CONTAINER_SECTIONS) {
 		if (!sections.includes(section)) continue;
-		progressCallback(section === "files" ? "Comparing files..." : "Comparing package...", 90);
-		await yieldToEventLoop();
-		const { items, unreadable } = await diffContainer(section, old, next, isListedAsFile);
+		report(section === "files" ? "Comparing files..." : "Comparing package...", 90);
+		await yieldToEventLoop(signal);
+		const { items, unreadable } = await diffContainer(section, old, next, isListedAsFile, signal);
 		const names = `${unreadable.slice(0, MAX_NAMES).join(", ")}${unreadable.length > MAX_NAMES ? ", …" : ""}`;
 		const folders = unreadable.filter((name) => name.endsWith("/")).length;
 		const amounts = [
@@ -579,7 +587,7 @@ export async function diffSessions(
 	}
 
 	const counts = sumCounts([...container, ...binaries].map((part) => part.counts));
-	progressCallback("Comparison complete", 100);
+	report("Comparison complete", 100);
 	return {
 		old: describeSide(old),
 		new: describeSide(next),

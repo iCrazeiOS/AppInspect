@@ -104,6 +104,28 @@ describe("Comparisons", () => {
 		}
 	});
 
+	it("stops reading open files for a comparison that was closed or replaced, but not their tabs", async () => {
+		const { open, comparisons, compare } = await setUp(a, b);
+		const read = spyOn(open.get(b)!, "analyseForDiff");
+		const untilRead = async () => {
+			while (read.mock.calls.length === 0) await Bun.sleep(0);
+			return read.mock.calls[0]![3]!;
+		};
+		const closed = compare(b);
+		const closedSignal = await untilRead();
+		comparisons.close(a);
+		expect(closedSignal.aborted).toBe(true);
+		expect(await closed).toBeNull();
+
+		read.mockClear();
+		const replaced = compare(b);
+		const replacedSignal = await untilRead();
+		const latest = compare(b, true);
+		expect(replacedSignal.aborted).toBe(true);
+		expect(await replaced).toBeNull();
+		expect(await latest).toEqual([a, b]);
+	});
+
 	it("disposes of a file at once when only a comparison that was closed still reads it", async () => {
 		const { open, disposed, comparisons, compare } = await setUp(a, b);
 		const result = compare(b);

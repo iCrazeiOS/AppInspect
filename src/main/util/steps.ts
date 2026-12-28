@@ -9,9 +9,10 @@
 
 export type Steps<T> = Generator<void, T>;
 
-/** Let the event loop have a turn, for example to show progress. */
-export function yieldToEventLoop(): Promise<void> {
-	return new Promise((resolve) => setImmediate(resolve));
+/** Let the event loop have a turn, for example to show progress. Throws if `signal` is aborted by then. */
+export async function yieldToEventLoop(signal?: AbortSignal): Promise<void> {
+	await new Promise((resolve) => setImmediate(resolve));
+	signal?.throwIfAborted();
 }
 
 /** Longest time to compute before the event loop gets its turn. */

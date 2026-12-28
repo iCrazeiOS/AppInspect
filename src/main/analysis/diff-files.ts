@@ -196,7 +196,7 @@ export interface FileDiff {
 	unreadable: string[];
 }
 
-export async function diffFiles(old: FileListing, next: FileListing): Promise<FileDiff> {
+export async function diffFiles(old: FileListing, next: FileListing, signal?: AbortSignal): Promise<FileDiff> {
 	const oldTree = readTree(old);
 	const newTree = readTree(next);
 	const { files: oldFiles } = oldTree;
@@ -226,7 +226,7 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Fi
 	}
 	let compared = 0;
 	const compare = async (name: string, oldPath: string, newPath: string): Promise<DiffItem | null> => {
-		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop();
+		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop(signal);
 		const result = compareFiles(name, oldPath, newPath);
 		if (result !== "unreadable") return result;
 		unreadable.push(name);
@@ -289,7 +289,11 @@ export async function diffFiles(old: FileListing, next: FileListing): Promise<Fi
 }
 
 /** Compare what two app.asar archives pack. Unpacked files are ordinary files of the bundle. */
-export async function diffAsar(old: AsarArchive | null, next: AsarArchive | null): Promise<FileDiff> {
+export async function diffAsar(
+	old: AsarArchive | null,
+	next: AsarArchive | null,
+	signal?: AbortSignal
+): Promise<FileDiff> {
 	const packed = (archive: AsarArchive | null) =>
 		new Map([...(archive?.files ?? [])].filter(([, record]) => !record.unpacked));
 	const oldFiles = packed(old);
@@ -304,7 +308,7 @@ export async function diffAsar(old: AsarArchive | null, next: AsarArchive | null
 			items.push({ change: "removed", kind: "archived file", name, before: oldValue });
 			continue;
 		}
-		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop();
+		if (++compared % FILES_PER_PAUSE === 0) await yieldToEventLoop(signal);
 		const newValue = after.link ?? after.size;
 		let contents: Contents = "different";
 		if (oldValue === newValue) {

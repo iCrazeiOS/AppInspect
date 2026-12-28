@@ -30,8 +30,6 @@ interface BackgroundFile {
 	report: Progress;
 }
 
-class SupersededError extends Error {}
-
 /** Whether a session has just these images open. Always, unless both it and `images` are of a dyld_shared_cache. */
 function hasImages(session: AnalysisSession, images: readonly string[]): boolean {
 	const own = session.getImages();
@@ -43,9 +41,10 @@ export class Comparisons {
 	private readonly background = new Map<string, Map<string, BackgroundFile>>();
 	/** Fingerprints of open files, from before they were read. */
 	private readonly opened = new WeakMap<AnalysisSession, Promise<string | null>>();
-	private readonly latest = new Map<string, ComparisonRequest>();
-	/** Sessions being read, by request. */
-	private readonly reading = new Map<ComparisonRequest, AnalysisSession[]>();
+	/** Stops the latest comparison of each open file. */
+	private readonly latest = new Map<string, AbortController>();
+	/** Sessions being read, by the signal that stops the comparison. */
+	private readonly reading = new Map<AbortSignal, AnalysisSession[]>();
 	/** Sessions to dispose of once nothing reads them. */
 	private readonly closing = new Set<AnalysisSession>();
 
@@ -59,13 +58,12 @@ export class Comparisons {
 	/** Compare two files. Null when a later request for the same open file, or `close`, made this one moot. */
 	async compare(request: ComparisonRequest, progress: Progress): Promise<VersionDiff | null> {
 		const { sessionId, oldPath, newPath } = request;
-		this.latest.set(sessionId, request);
-		const isCurrent = () => this.latest.get(sessionId) === request;
-		const checkCurrent = () => {
-			if (!isCurrent()) throw new SupersededError();
-		};
+		this.latest.get(sessionId)?.abort();
+		const controller = new AbortController();
+		const { signal } = controller;
+		this.latest.set(sessionId, controller);
 		const used: AnalysisSession[] = [];
-		this.reading.set(request, used);
+		this.reading.set(signal, used);
 		try {
 			// Held from the start: a tab may be closed while its file is looked at
 			const open = new Map<string, AnalysisSession>();
@@ -90,7 +88,7 @@ export class Comparisons {
 					return { path, current, hasChanged, session: isUsable ? session : undefined };
 				})
 			);
-			checkCurrent();
+			signal.throwIfAborted();
 
 			const inBackground = files.filter((file) => !file.session).map((file) => file.path);
 			for (const path of [...(this.background.get(sessionId)?.keys() ?? [])]) {
@@ -104,36 +102,33 @@ export class Comparisons {
 				}
 				const names = images.length > 0 ? images : (open.get(path)?.getImages() ?? []);
 				const file = this.openBackground(sessionId, path, current, names, (phase, percent) => {
-					if (isCurrent()) progress(phase, percent);
+					if (!signal.aborted) progress(phase, percent);
 				});
 				sessions.set(path, file.session);
 				used.push(file.session);
 				await file.analysis;
-				checkCurrent();
+				signal.throwIfAborted();
 			}
 
 			const [old, next] = [sessions.get(oldPath)!, sessions.get(newPath)!];
-			const diff = await diffSessions(old, next, {}, (phase, percent) => {
-				// Throwing is what stops the comparison
-				checkCurrent();
-				progress(phase, percent);
-			});
-			checkCurrent();
+			const diff = await diffSessions(old, next, { signal }, progress);
+			signal.throwIfAborted();
 			const isStale = (path: string) => files.some((file) => file.path === path && file.hasChanged);
 			if (isStale(oldPath)) diff.old.hasChangedSinceOpened = true;
 			if (isStale(newPath)) diff.new.hasChangedSinceOpened = true;
 			return diff;
 		} catch (err) {
-			if (!isCurrent()) return null;
+			if (signal.aborted) return null;
 			throw err;
 		} finally {
-			this.reading.delete(request);
+			this.reading.delete(signal);
 			for (const session of this.closing) this.disposeWhenIdle(session);
 		}
 	}
 
 	/** Stop an open file's comparison and let go of the file it was compared with. */
 	close(sessionId: string): void {
+		this.latest.get(sessionId)?.abort();
 		this.latest.delete(sessionId);
 		this.closeBackground(sessionId);
 		for (const session of this.closing) this.disposeWhenIdle(session);
@@ -146,9 +141,7 @@ export class Comparisons {
 
 	/** Dispose of an open file's session, after any comparison that still needs it. */
 	disposeWhenIdle(session: AnalysisSession): void {
-		const isNeeded = [...this.reading].some(
-			([request, used]) => this.latest.get(request.sessionId) === request && used.includes(session)
-		);
+		const isNeeded = [...this.reading].some(([signal, used]) => !signal.aborted && used.includes(session));
 		if (isNeeded) {
 			this.closing.add(session);
 			return;

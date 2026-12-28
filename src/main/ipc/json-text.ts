@@ -31,7 +31,7 @@ let answered: Promise<void> = Promise.resolve();
 export function writeSection(section: SectionData): Promise<string[]> {
 	const texts = writeJson(section);
 	// A turn later, they are on their way to the window
-	answered = Promise.allSettled([answered, texts]).then(yieldToEventLoop);
+	answered = Promise.allSettled([answered, texts]).then(() => yieldToEventLoop());
 	return texts;
 }
 

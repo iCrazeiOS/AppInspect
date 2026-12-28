@@ -236,8 +236,7 @@ export async function checkPrivacyManifests(
 	for (const binary of binaries) {
 		// Apps for older systems embed Apple's Swift runtime, which is not theirs to declare
 		if (/^libswift.*\.dylib$/.test(path.basename(binary.path))) continue;
-		await yieldToEventLoop();
-		signal?.throwIfAborted();
+		await yieldToEventLoop(signal);
 		const bundle = owningBundle(bundleRelativePath(bundlePath, binary.path));
 		const declared = manifests.filter((manifest) => owningBundle(manifest.path) === bundle);
 		const apis = new Set(declared.flatMap((manifest) => manifest.apis));

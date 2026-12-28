@@ -1200,24 +1200,23 @@ export class AnalysisSession {
 	/**
 	 * One slice of a binary for a version diff, with only its own findings and all of them. Reuses a
 	 * finished analysis where that covers `sections`; anything else is analysed afresh and not kept,
-	 * so a diff can go through every binary of a large app without holding them all.
+	 * so a diff can go through every binary of a large app without holding them all. Stops when either
+	 * `signal` is aborted or the session is disposed of.
 	 */
 	async analyseForDiff(
 		binaryIndex: number,
 		arch: ArchPreference,
-		sections: readonly SectionName[]
+		sections: readonly SectionName[],
+		signal?: AbortSignal
 	): Promise<AnalysisResult> {
 		await this.ensureComplete();
 		const kept = sections.every((s) => this.needsSection(s)) ? this.findAnalysis(binaryIndex, arch, false) : null;
 		const binaryResult =
 			kept ??
-			(await analyseBinaryFile(
-				this.binaries[binaryIndex]!.path,
-				() => {},
-				arch.cpuType,
-				arch.cpuSubtype,
-				this.scanOptions(new Set(sections))
-			));
+			(await analyseBinaryFile(this.binaries[binaryIndex]!.path, () => {}, arch.cpuType, arch.cpuSubtype, {
+				...this.scanOptions(new Set(sections)),
+				signal: signal ? AbortSignal.any([this.signal, signal]) : this.signal
+			}));
 		const result = this.composeBinaryResult(binaryIndex, binaryResult);
 		return { ...result, security: { ...result.security, findings: binaryResult.security.findings } };
 	}

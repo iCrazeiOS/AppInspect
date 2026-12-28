@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,6 +6,8 @@ import { CPU_SUBTYPE_ARM64E, CPU_TYPE_ARM64, CPU_TYPE_X86_64, parseArch } from "
 import { emptyCounts, type VersionDiff } from "../../../shared/diff";
 import type { BinaryInfo, SourceType } from "../../../shared/types";
 import { buildObjectFile } from "../../parser/__tests__/fixtures";
+import * as smallStrings from "../../parser/swift-small-strings";
+import * as diffFiles from "../diff-files";
 import { chooseSlices, type DiffOptions, diffSessions, pairBinaries } from "../diff-session";
 import { AnalysisSession } from "../session";
 
@@ -248,6 +250,57 @@ describe("diffSessions", () => {
 		await sessions[0].analyseBinary(1, () => {});
 		expect(await diffSessions(...sessions)).toEqual(expected);
 		expect(sessions[0].getActiveBinaryIndex()).toBe(1);
+	});
+
+	it("stops in the middle of a binary when aborted, and leaves the sessions usable", async () => {
+		const paths = ["old", "new"].map((version) => {
+			write(`stop/${version}/App.app/App`, machO(["main"]));
+			write(`stop/${version}/App.app/Frameworks/Kit.framework/Kit`, machO(["kit", version]));
+			return path.join(root, "stop", version, "App.app");
+		});
+		const sessions = [await open(paths[0]!), await open(paths[1]!)] as const;
+		const controller = new AbortController();
+		let isOver = false;
+		const scan = spyOn(smallStrings, "scanSwiftSmallStrings").mockImplementation(function* () {
+			const end = performance.now() + 5000;
+			while (performance.now() < end) yield;
+			isOver = true;
+			return [];
+		});
+		try {
+			const pending = diffSessions(...sessions, { signal: controller.signal });
+			while (scan.mock.calls.length === 0) await Bun.sleep(1);
+			controller.abort(new Error("stopped"));
+			await expect(pending).rejects.toThrow("stopped");
+			expect(isOver).toBe(false);
+		} finally {
+			scan.mockRestore();
+		}
+		expect((await diffSessions(...sessions)).binaries).toHaveLength(2);
+	});
+
+	it("stops in the middle of a bundle's files when aborted", async () => {
+		const paths = ["old", "new"].map((version) => {
+			write(`many/${version}/App.app/App`, machO(["main"]));
+			for (let i = 0; i < 250; i++) write(`many/${version}/App.app/files/${i}.txt`, version);
+			return path.join(root, "many", version, "App.app");
+		});
+		const controller = new AbortController();
+		const { signal } = controller;
+		const phases: string[] = [];
+		const compared = spyOn(diffFiles, "diffFiles");
+		try {
+			const pending = diffSessions(await open(paths[0]!), await open(paths[1]!), { signal }, (phase) => {
+				phases.push(phase);
+			});
+			while (compared.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
+			controller.abort("stopped");
+			// `expect().rejects` would keep Bun from running the immediates this waits for
+			expect(await pending.catch((reason) => reason)).toBe("stopped");
+			expect(phases.at(-1)).toBe("Comparing files...");
+		} finally {
+			compared.mockRestore();
+		}
 	});
 
 	it("notices a change in a slice it does not compare", async () => {
