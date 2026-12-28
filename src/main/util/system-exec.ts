@@ -106,7 +106,8 @@ export function runSystemTool(command: string, args: string[], options: SystemEx
 			settled = true;
 			signal?.removeEventListener("abort", kill);
 			if (child.pid !== undefined) activePids.delete(child.pid);
-			if (err) reject(err);
+			if (signal?.aborted) reject(signal.reason ?? new Error("Command stopped"));
+			else if (err) reject(err);
 			else resolve();
 		};
 

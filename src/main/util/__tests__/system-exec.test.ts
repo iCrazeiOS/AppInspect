@@ -38,6 +38,16 @@ describe("runSystemTool", () => {
 		).rejects.toThrow();
 	});
 
+	it("rejects when its signal is aborted as the command finishes", async () => {
+		const controller = new AbortController();
+		const stopped = runSystemTool(process.execPath, ["-e", "process.exit(0)"], {
+			timeoutMs: 10000,
+			signal: controller.signal
+		});
+		controller.abort(new Error("Stopped"));
+		await expect(stopped).rejects.toThrow("Stopped");
+	});
+
 	it("stops running tools when asked", async () => {
 		const pending = runSystemTool(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
 			timeoutMs: 60000
