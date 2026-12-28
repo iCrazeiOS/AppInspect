@@ -1,5 +1,5 @@
 /**
- * Best-effort Swift symbol demangling via swift-demangle-wasm.
+ * Best-effort Swift symbol demangling via wasm-swift-demangler.
  *
  * The wasm is compiled once and shared by all callers. If it cannot be located
  * or fails to load, every call returns null and symbols are left mangled.
@@ -8,15 +8,17 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import initSwiftDemangle from "swift-demangle-wasm/dist/index.browser.js";
+import initSwiftDemangle from "wasm-swift-demangler/dist/index.browser.js";
 import { errorMessage } from "../../shared/error";
 
 // ── Constants ─────────────────────────────────────────────────────────
 
 const WASM_FILENAME = "swift-demangle.wasm";
-const NODE_MODULES_WASM = path.join("node_modules", "swift-demangle-wasm", "dist", WASM_FILENAME);
+const NODE_MODULES_WASM = path.join("node_modules", "wasm-swift-demangler", "dist", WASM_FILENAME);
 
-const MANGLING_PREFIX = /^(?:_{0,2}\$[se]|_?\$S|_T[0t]|@__swiftmacro_)/;
+// Symbols of Swift 4.0 and earlier start with "_T", and Mach-O symbol tables add another underscore.
+// Without it, "_T" is also how a C function called "T..." starts.
+const MANGLING_PREFIX = /^(?:_{0,2}\$[se]|_?\$S|__T|_T[0t]|@__swiftmacro_)/;
 
 // ── State ─────────────────────────────────────────────────────────────
 

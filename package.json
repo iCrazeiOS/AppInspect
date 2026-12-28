@@ -21,7 +21,7 @@
     "dist:win:portable": "bun run dist --win portable",
     "dist:linux": "bun run dist --linux",
     "build:mcp": "bun build src/mcp/server.ts --outfile dist/mcp/server.js --target bun --external @modelcontextprotocol/sdk --external electron --external zod && bun scripts/copy-assets.ts dist/mcp",
-    "build:cli": "bun build src/cli/index.ts --outfile dist/cli/index.js --target bun --external electron --external swift-demangle-wasm && bun scripts/copy-assets.ts dist/cli",
+    "build:cli": "bun build src/cli/index.ts --outfile dist/cli/index.js --target bun --external electron --external wasm-swift-demangler && bun scripts/copy-assets.ts dist/cli",
     "mcp": "bun dist/mcp/server.js",
     "cli": "bun dist/cli/index.js",
     "typecheck": "tsc --noEmit",
@@ -88,7 +88,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "highlight.js": "^11.13.0",
     "prettier": "^3.10.3",
-    "swift-demangle-wasm": "^1.0.2",
+    "wasm-swift-demangler": "https://github.com/iCrazeiOS/wasm-swift-demangler/releases/download/v1.0.0/wasm-swift-demangler-1.0.0.tgz",
     "zod": "^4.6.7"
   }
 }

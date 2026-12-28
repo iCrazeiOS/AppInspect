@@ -1,4 +1,4 @@
-declare module "swift-demangle-wasm/dist/index.browser.js" {
+declare module "wasm-swift-demangler/dist/index.browser.js" {
 	export interface InitializeOptions {
 		module?: WebAssembly.Module | BufferSource | Response;
 	}

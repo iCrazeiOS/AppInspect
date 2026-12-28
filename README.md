@@ -353,5 +353,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed development guidelines.
 - **Bun** — bundler and package manager
 - **Biome** — linting and formatting
 - **@modelcontextprotocol/sdk** — MCP server for AI agent integration
-- **swift-demangle-wasm** — Swift symbol demangling (WebAssembly)
+- **wasm-swift-demangler** — Swift symbol demangling (WebAssembly)
 - **highlight.js** / **Prettier** — syntax highlighting and Beautify in file previews
