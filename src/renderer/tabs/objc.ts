@@ -35,6 +35,7 @@ import {
 } from "../components";
 import { showToast } from "../components/toast";
 import { copyText } from "../utils/clipboard";
+import { formatDeclaration } from "../utils/declaration";
 import { el } from "../utils/dom";
 import { countTitle, formatCount, plural } from "../utils/format";
 import { highlightLogos, highlightObjC } from "../utils/highlight";
@@ -103,7 +104,7 @@ function copyMemberItems(member: Member): ContextMenuItem[] {
 	}
 	return copyItems(
 		["name", member.value.name],
-		["declaration", text],
+		["declaration", formatDeclaration(text)],
 		["attributes", member.kind === "property" ? member.value.attributes : undefined]
 	);
 }
@@ -549,30 +550,30 @@ export function renderObjC(
 		title.append(el("span", "detail-name mono", selectionName(owner)), close);
 
 		const code = el("div", "code inspector-declaration");
-		code.innerHTML = highlightObjC(declaration(item));
+		code.innerHTML = highlightObjC(formatDeclaration(declaration(item)));
 		root.append(title, code);
 
-		if (item.kind !== "method") {
-			const facts = el("div", "card-body inspector-facts");
-			facts.appendChild(buildKV("Type", item.value.type || "id"));
-			if (item.kind === "ivar") {
-				facts.appendChild(buildKV("Offset", `${item.value.offset} (0x${item.value.offset.toString(16)})`));
-			} else {
-				if (item.value.attributeList.length > 0) {
-					facts.appendChild(buildKV("Attributes", item.value.attributeList.join(", ")));
-				}
-				if (item.value.ivar) facts.appendChild(buildKV("Backing ivar", item.value.ivar));
-			}
-			root.appendChild(facts);
+		const facts: HTMLElement[] = [];
+		if (item.kind === "ivar") {
+			facts.push(buildKV("Offset", `${item.value.offset} (0x${item.value.offset.toString(16)})`));
+		} else if (item.kind === "property" && item.value.ivar) {
+			facts.push(buildKV("Backing ivar", item.value.ivar));
+		}
+		if (facts.length > 0) {
+			const body = el("div", "card-body inspector-facts");
+			body.append(...facts);
+			root.appendChild(body);
 		}
 
 		const ownerItem =
 			owner.kind === "protocol"
 				? copyItems(["protocol name", owner.value.name])
 				: copyItems(["class name", owner.kind === "class" ? owner.value.name : owner.value.className]);
+		const actions = el("div", "toolbar inspector-actions");
 		for (const { label, action } of [...ownerItem, ...copyMemberItems(item)]) {
-			root.appendChild(buildButton(label, action, { variant: "block" }));
+			actions.appendChild(buildButton(label, action));
 		}
+		root.appendChild(actions);
 
 		if (item.kind === "method" && owner.kind !== "protocol") {
 			const className = owner.kind === "class" ? owner.value.name : owner.value.className;

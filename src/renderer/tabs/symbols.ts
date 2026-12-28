@@ -19,6 +19,7 @@ const TYPE_FILTERS: FilterChip<TypeFilter>[] = [
 ];
 
 const NAME_COLUMN: Column = { key: "name", label: "Symbol name" };
+const RAW_NAME_COLUMN: Column = { key: "nameRaw", label: "Raw name" };
 const TYPE_COLUMN: Column = { key: "type", label: "Type", width: "120px" };
 
 export function renderSymbols(
@@ -50,7 +51,12 @@ export function renderSymbols(
 		binaryCount,
 		nouns: ["symbol", "symbols"],
 		view: {
-			columns: [NAME_COLUMN, TYPE_COLUMN, { key: "addressHex", label: "Address", width: "140px" }],
+			columns: [
+				NAME_COLUMN,
+				RAW_NAME_COLUMN,
+				TYPE_COLUMN,
+				{ key: "addressHex", label: "Address", width: "140px" }
+			],
 			storageKey: "cols:symbols",
 			rows: entries.map(({ name, demangled, type, address }) => ({
 				name: demangled ?? name,
